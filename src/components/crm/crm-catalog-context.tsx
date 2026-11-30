@@ -27,11 +27,13 @@ type CatalogApi = {
   /** Active tags grouped by category, in order. */
   tagGroups: { id: string; label: string; tags: CrmTag[] }[];
   refresh: () => Promise<void>;
+  /** Whether this person edits Personalização (Administrador): can add a segment right from the field. */
+  canCustomize: boolean;
 };
 
 const Ctx = createContext<CatalogApi | null>(null);
 
-export function CrmCatalogProvider({ initial, children }: { initial: CrmCatalog; children: React.ReactNode }) {
+export function CrmCatalogProvider({ initial, canCustomize = false, children }: { initial: CrmCatalog; canCustomize?: boolean; children: React.ReactNode }) {
   const [catalog, setCatalog] = useState(initial);
   const refresh = useCallback(async () => {
     const res = await fetch("/api/crm/catalog/");
@@ -58,8 +60,9 @@ export function CrmCatalogProvider({ initial, children }: { initial: CrmCatalog;
         tags: catalog.tags.filter((t) => t.category === c.id && !t.archived).sort((a, b) => a.sort - b.sort),
       })),
       refresh,
+      canCustomize,
     };
-  }, [catalog, refresh]);
+  }, [catalog, refresh, canCustomize]);
   return <Ctx.Provider value={api}>{children}</Ctx.Provider>;
 }
 
@@ -129,7 +132,13 @@ export function TagChips({ ids, max = 3, small = true }: { ids: string[]; max?: 
   );
 }
 
-/** Select for a segment (stored as text): the list's active segments plus the record's current value. */
+const NEW_SEGMENT = "__novo_segmento__";
+
+/**
+ * Select for a segment (stored as text): the list's active segments plus the
+ * record's current value. The Administrador can add a new segment right here
+ * ("+ Novo segmento…"), which goes to the Personalização list for everyone.
+ */
 export function SegmentSelect({
   value,
   onChange,
@@ -143,10 +152,107 @@ export function SegmentSelect({
   label?: string;
   emptyLabel?: string;
 }) {
-  const { options } = useCatalog();
+  const { options, refresh, canCustomize } = useCatalog();
   const list = options("segment").map((o) => o.label);
+  const [adding, setAdding] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function create() {
+    const name = draft.trim();
+    if (!name || saving) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/crm/catalog/options/", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ kind: "segment", label: name }),
+      });
+      const data = (await res.json().catch(() => null)) as { option?: CrmOption; error?: string } | null;
+      if (!res.ok || !data?.option) {
+        setError(data?.error ?? "Não foi possível criar o segmento.");
+        return;
+      }
+      await refresh();
+      onChange(data.option.label);
+      setAdding(false);
+      setDraft("");
+    } catch {
+      setError("Não foi possível criar o segmento.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  if (adding) {
+    return (
+      <div className="space-y-1">
+        <div className="flex items-center gap-1.5">
+          <input
+            autoFocus
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              // Enter adds the segment (and never submits the form around it); Esc gives up.
+              if (e.key === "Enter") {
+                e.preventDefault();
+                void create();
+              } else if (e.key === "Escape") {
+                e.preventDefault();
+                setAdding(false);
+              }
+            }}
+            maxLength={60}
+            placeholder="Nome do novo segmento"
+            aria-label="Nome do novo segmento"
+            className={`${className ?? ""} min-w-0 flex-1`}
+          />
+          <button
+            type="button"
+            onClick={() => void create()}
+            disabled={saving || !draft.trim()}
+            className="shrink-0 rounded-full bg-crm-accent px-3 py-1.5 text-[12px] font-semibold text-crm-on-accent disabled:opacity-50"
+          >
+            {saving ? "Criando..." : "Criar"}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setAdding(false);
+              setError(null);
+            }}
+            aria-label="Cancelar novo segmento"
+            className="shrink-0 px-1 text-[18px] leading-none text-crm-dim hover:text-crm-text"
+          >
+            ×
+          </button>
+        </div>
+        {error && (
+          <p className="text-[11.5px] text-crm-red" role="alert">
+            {error}
+          </p>
+        )}
+      </div>
+    );
+  }
+
   return (
-    <select value={value} onChange={(e) => onChange(e.target.value)} aria-label={label} className={className}>
+    <select
+      value={value}
+      onChange={(e) => {
+        if (e.target.value === NEW_SEGMENT) {
+          setDraft("");
+          setError(null);
+          setAdding(true);
+          return;
+        }
+        onChange(e.target.value);
+      }}
+      aria-label={label}
+      className={className}
+    >
       <option value="">{emptyLabel}</option>
       {value && !list.includes(value) && <option value={value}>{value}</option>}
       {list.map((s) => (
@@ -154,6 +260,15 @@ export function SegmentSelect({
           {s}
         </option>
       ))}
+      {canCustomize ? (
+        <option value={NEW_SEGMENT}>+ Novo segmento…</option>
+      ) : (
+        list.length === 0 && (
+          <option value="" disabled>
+            Nenhum segmento cadastrado: o Administrador cadastra em Personalização
+          </option>
+        )
+      )}
     </select>
   );
 }

@@ -264,7 +264,7 @@ function DealCard({
 
 export default function CrmApp({ initialCatalog, ...props }: CrmAppProps) {
   return (
-    <CrmCatalogProvider initial={initialCatalog}>
+    <CrmCatalogProvider initial={initialCatalog} canCustomize={props.caps.customize}>
       <CrmAppInner {...props} />
     </CrmCatalogProvider>
   );

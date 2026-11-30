@@ -125,7 +125,9 @@ function DialogBody({ team, currentUserId, onClose, onCreated, onOpenExisting, c
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center bg-black/50 px-4 py-10 overflow-y-auto" onClick={onClose}>
+    // The overlay scrolls; the inner box centers only while the form fits, so a tall form never loses its top (title, ×).
+    <div className="fixed inset-0 z-50 bg-black/50 overflow-y-auto" onClick={onClose}>
+      <div className="min-h-full flex items-start sm:items-center justify-center px-4 py-10">
       <form
         onSubmit={submit}
         onClick={(e) => e.stopPropagation()}
@@ -314,6 +316,7 @@ function DialogBody({ team, currentUserId, onClose, onCreated, onOpenExisting, c
           </button>
         </div>
       </form>
+      </div>
     </div>
   );
 }

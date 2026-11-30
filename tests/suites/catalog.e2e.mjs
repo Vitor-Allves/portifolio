@@ -41,9 +41,33 @@ ok(true, "tag created");
 await shot(a, "f1-personalizacao");
 
 // ---- Gestor: no Personalização; new options in the forms; tags on a contact ----
+// ---- a new segment right from the field (Administrador), never for who can't edit the list ----
+await a.getByRole("button", { name: "Novo contato" }).first().click();
+const nd = a.getByRole("dialog", { name: "Novo contato" });
+const ndSeg = nd.getByLabel("Segmento", { exact: true });
+await ndSeg.selectOption({ label: "+ Novo segmento…" });
+await nd.getByLabel("Nome do novo segmento").fill("Odontologia");
+await nd.getByLabel("Nome do novo segmento").press("Enter");
+await nd.getByRole("alert").getByText(/Já existe/).waitFor();
+ok(await nd.isVisible(), "Enter adds the segment, never submits the form; a repeated name is refused");
+await nd.getByLabel("Nome do novo segmento").fill("Estética");
+await nd.getByRole("button", { name: "Criar", exact: true }).click();
+await ndSeg.waitFor();
+ok((await ndSeg.inputValue()) === "Estética", "new segment created and picked in the field");
+await nd.getByRole("button", { name: "Fechar" }).click();
+await go(a, "Contatos");
+await go(a, "Personalização");
+await a.getByRole("tab", { name: "Segmentos" }).click();
+await a.getByRole("list", { name: "Segmentos" }).getByText("Estética", { exact: true }).waitFor();
+ok(true, "…and it is in the Personalização list for everyone");
+
 const { page: g } = await login(browser, "vitor", { errors });
 ok((await nav(g).getByRole("button", { name: /^Personalização/ }).count()) === 0, "Gestor has no Personalização");
 ok(await nav(g).getByRole("button", { name: /^Usuários e permissões/ }).count() === 0, "…nor Usuários e permissões");
+await g.getByRole("button", { name: "Novo contato" }).first().click();
+const gd = g.getByRole("dialog", { name: "Novo contato" });
+ok((await gd.getByLabel("Segmento", { exact: true }).locator("option", { hasText: "Novo segmento" }).count()) === 0, "Gestor picks segments but doesn't create them from the field");
+await gd.getByRole("button", { name: "Fechar" }).click();
 await g.getByRole("button", { name: "Novo contato" }).click();
 const dialog = g.getByRole("dialog");
 const origemOptions = await dialog.locator("select").filter({ has: g.locator("option", { hasText: "Tráfego pago" }) }).first().locator("option").allTextContents();

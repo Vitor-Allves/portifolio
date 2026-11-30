@@ -360,6 +360,7 @@ export default function CrmContactPanel({
   const [form, setForm] = useState<ContactForm | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const messagesRef = useRef<HTMLDivElement | null>(null);
+  const composerRef = useRef<HTMLTextAreaElement | null>(null);
 
   const load = useCallback(async () => {
     const res = await fetch(`/api/crm/contacts/${contactId}/`);
@@ -392,6 +393,14 @@ export default function CrmContactPanel({
     // only once, when the contact first loads
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [detail?.id]);
+
+  // The reply box starts at two lines and grows with the text (up to ~8 lines), so the messages keep the room.
+  useEffect(() => {
+    const el = composerRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
+  }, [text]);
 
   const messageCount = detail?.messages.length ?? 0;
   useEffect(() => {
@@ -590,7 +599,7 @@ export default function CrmContactPanel({
           </div>
         ) : (
           <>
-            <header className="px-5 pt-4 pb-3 border-b border-crm-line space-y-3">
+            <header className="px-5 pt-3 pb-2.5 border-b border-crm-line space-y-2.5">
               <div className="flex items-start justify-between gap-3">
                 <div className="flex items-center gap-3 min-w-0">
                   <span className="h-10 w-10 shrink-0 rounded-full bg-crm-navy text-white text-[13px] font-semibold flex items-center justify-center ring-2 ring-crm-silver/60">
@@ -660,8 +669,9 @@ export default function CrmContactPanel({
                 }}
               />
               {deal ? (
-                <div className="rounded-xl border border-crm-line bg-crm-sunken p-2.5 space-y-2">
-                  <div className="flex items-center gap-2 min-w-0">
+                <div className="rounded-xl border border-crm-line bg-crm-sunken px-2.5 py-2 space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                  <div className="flex items-center gap-2 min-w-[8rem] flex-1">
                     <span className={`h-2.5 w-2.5 rounded-full shrink-0 ${stageDot(deal.stage)}`} aria-hidden="true" />
                     {detail.deals.length > 1 ? (
                       <select
@@ -683,17 +693,8 @@ export default function CrmContactPanel({
                       {formatBRL(deal.negotiatedCents ?? deal.valueCents) || <span className="text-crm-faint font-normal">sem valor</span>}
                     </span>
                   </div>
-                  {(deal.service || deal.temperature !== detail.temperature || (deal.negotiatedCents !== null && deal.valueCents !== null)) && (
-                    <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px] text-crm-dim">
-                      {/* the deal's own temperature, when it differs from the contact's (shown above) */}
-                      {deal.temperature !== detail.temperature && <TemperatureChip value={deal.temperature} />}
-                      {deal.service && <span>{label("service", deal.service)}</span>}
-                      {deal.negotiatedCents !== null && deal.valueCents !== null && <span className="tabular-nums">estimado {formatBRL(deal.valueCents)}</span>}
-                    </p>
-                  )}
-                  <div className="grid grid-cols-2 gap-2">
-                    <label className="block">
-                      <span className={CRM_LABEL}>Etapa</span>
+                    <label className="flex items-center gap-1.5">
+                      <span className={`${CRM_LABEL} hidden 2xl:inline`}>Etapa</span>
                       <select
                         value={deal.stage}
                         onChange={async (e) => {
@@ -703,8 +704,9 @@ export default function CrmContactPanel({
                           await patchDeal({ stage });
                         }}
                         aria-label="Etapa da oportunidade"
+                        title="Etapa da oportunidade"
                         disabled={!caps.editPipeline}
-                        className={`${CRM_INPUT} mt-1 !py-1.5 disabled:opacity-70`}
+                        className={`${CRM_INPUT} !w-auto max-w-[11rem] !py-1 !text-[12.5px] disabled:opacity-70`}
                       >
                         {stages(deal.stage).map((s) => (
                           <option key={s.id} value={s.id}>
@@ -713,14 +715,15 @@ export default function CrmContactPanel({
                         ))}
                       </select>
                     </label>
-                    <label className="block">
-                      <span className={CRM_LABEL}>Responsável</span>
+                    <label className="flex items-center gap-1.5">
+                      <span className={`${CRM_LABEL} hidden 2xl:inline`}>Responsável</span>
                       <select
                         value={deal.ownerId ?? ""}
                         onChange={(e) => void patchDeal({ ownerId: e.target.value || null })}
                         aria-label="Responsável pela oportunidade"
+                        title="Responsável pela oportunidade"
                         disabled={!caps.editPipeline}
-                        className={`${CRM_INPUT} mt-1 !py-1.5 disabled:opacity-70`}
+                        className={`${CRM_INPUT} !w-auto max-w-[11rem] !py-1 !text-[12.5px] disabled:opacity-70`}
                       >
                         <option value="">Sem responsável</option>
                         {(caps.assignAnyOwner ? team : team.filter((m) => m.id === currentUserId || m.id === deal.ownerId)).map((m) => (
@@ -731,6 +734,14 @@ export default function CrmContactPanel({
                       </select>
                     </label>
                   </div>
+                  {(deal.service || deal.temperature !== detail.temperature || (deal.negotiatedCents !== null && deal.valueCents !== null)) && (
+                    <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px] text-crm-dim">
+                      {/* the deal's own temperature, when it differs from the contact's (shown above) */}
+                      {deal.temperature !== detail.temperature && <TemperatureChip value={deal.temperature} />}
+                      {deal.service && <span>{label("service", deal.service)}</span>}
+                      {deal.negotiatedCents !== null && deal.valueCents !== null && <span className="tabular-nums">estimado {formatBRL(deal.valueCents)}</span>}
+                    </p>
+                  )}
                   {deal.stage === "ganho" && (
                     <p className="text-[11.5px] text-crm-green">
                       {WON_RESULTS.find((r) => r.id === deal.wonResult)?.label ?? "Venda realizada"}
@@ -782,38 +793,40 @@ export default function CrmContactPanel({
                   }}
                 />
               )}
-              <div className="flex flex-wrap items-center gap-2 text-[11.5px]">
-                {win ? (
-                  <span className="px-2.5 py-1 rounded-full bg-crm-green/10 text-crm-green border border-crm-green/25 font-medium">Janela de 24h: {win}</span>
-                ) : (
-                  <span className="px-2.5 py-1 rounded-full bg-crm-sunken text-crm-dim border border-crm-line">Janela de 24h fechada</span>
-                )}
-                {nextTask ? (
-                  <button type="button" onClick={() => setTab("negocio")} className="text-crm-dim hover:text-crm-text text-left">
-                    Próxima tarefa: <span className="text-crm-text">{nextTask.title}</span>{" "}
-                    <span className={TASK_STATE_TONE[taskState(nextTask.dueAt, nextTask.allDay, now)]}>· {taskDueLabel(nextTask.dueAt, nextTask.allDay, now)}</span>
-                  </button>
-                ) : null}
-                <span className="text-crm-faint">
-                  Última interação: {detail.lastInteractionAt ? shortDate(detail.lastInteractionAt) : "nenhuma ainda"}
-                </span>
-              </div>
-              <div className={`${CRM_SEGMENT_TRACK} w-fit`} role="tablist">
-                {(["conversa", "negocio", "detalhes"] as const).map((t) => (
-                  <button
-                    key={t}
-                    type="button"
-                    role="tab"
-                    aria-selected={tab === t}
-                    onClick={() => {
-                      setNewDealFromChat(false);
-                      setTab(t);
-                    }}
-                    className={crmSegment(tab === t)}
-                  >
-                    {t === "conversa" ? "Conversa" : t === "negocio" ? "Negócio e tarefas" : "Detalhes e histórico"}
-                  </button>
-                ))}
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                <div className={`${CRM_SEGMENT_TRACK} w-fit`} role="tablist">
+                  {(["conversa", "negocio", "detalhes"] as const).map((t) => (
+                    <button
+                      key={t}
+                      type="button"
+                      role="tab"
+                      aria-selected={tab === t}
+                      onClick={() => {
+                        setNewDealFromChat(false);
+                        setTab(t);
+                      }}
+                      className={crmSegment(tab === t)}
+                    >
+                      {t === "conversa" ? "Conversa" : t === "negocio" ? "Negócio e tarefas" : "Detalhes e histórico"}
+                    </button>
+                  ))}
+                </div>
+                <div className="ml-auto flex flex-wrap items-center justify-end gap-2 text-[11.5px]">
+                  {win ? (
+                    <span className="px-2.5 py-1 rounded-full bg-crm-green/10 text-crm-green border border-crm-green/25 font-medium">Janela de 24h: {win}</span>
+                  ) : (
+                    <span className="px-2.5 py-1 rounded-full bg-crm-sunken text-crm-dim border border-crm-line">Janela de 24h fechada</span>
+                  )}
+                  {nextTask ? (
+                    <button type="button" onClick={() => setTab("negocio")} className="text-crm-dim hover:text-crm-text text-left">
+                      Próxima tarefa: <span className="text-crm-text">{nextTask.title}</span>{" "}
+                      <span className={TASK_STATE_TONE[taskState(nextTask.dueAt, nextTask.allDay, now)]}>· {taskDueLabel(nextTask.dueAt, nextTask.allDay, now)}</span>
+                    </button>
+                  ) : null}
+                  <span className="text-crm-faint hidden 2xl:inline">
+                    Última interação: {detail.lastInteractionAt ? shortDate(detail.lastInteractionAt) : "nenhuma ainda"}
+                  </span>
+                </div>
               </div>
             </header>
 
@@ -851,7 +864,7 @@ export default function CrmContactPanel({
               </section>
             ) : tab === "conversa" ? (
               <>
-                <section aria-label="Atendimento" className="border-b border-crm-line px-5 py-2 space-y-1.5 text-[12px]">
+                <section aria-label="Atendimento" className="border-b border-crm-line px-5 py-1.5 text-[12px]">
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
                     <span className={attendedByOther ? "text-crm-amber font-medium" : "text-crm-dim"}>
                       {!detail.attendantId
@@ -871,7 +884,7 @@ export default function CrmContactPanel({
                         disabled={busyAttendance}
                         onChange={(e) => e.target.value && void attendance({ action: "transfer", toUserId: e.target.value })}
                         aria-label="Transferir atendimento"
-                        className="rounded-full border border-crm-line bg-crm-card px-2 py-0.5 text-[12px] text-crm-dim max-w-[11rem]"
+                        className="rounded-full border border-crm-line bg-crm-card px-2 py-0.5 text-[12px] text-crm-dim max-w-[9.5rem]"
                       >
                         <option value="">Transferir para…</option>
                         {team
@@ -888,6 +901,34 @@ export default function CrmContactPanel({
                         Encerrar
                       </button>
                     )}
+                    {(() => {
+                      const group = tagGroups.find((g) => g.id === "atendimento");
+                      const mine = detail.tagIds.map((id) => tagById(id)).filter((t) => t && t.category === "atendimento");
+                      const free = (group?.tags ?? []).filter((t) => !detail.tagIds.includes(t.id));
+                      if (!group || (mine.length === 0 && !caps.editContacts)) return null;
+                      return (
+                        <span className="flex flex-wrap items-center gap-1.5" aria-label="Etiquetas de atendimento">
+                          {mine.map((t) => (
+                            <TagChip key={t!.id} tag={t!} small onRemove={caps.editContacts ? () => void attendanceTag("DELETE", t!.id) : undefined} />
+                          ))}
+                          {caps.editContacts && free.length > 0 && (
+                            <select
+                              value=""
+                              onChange={(e) => e.target.value && void attendanceTag("POST", e.target.value)}
+                              aria-label="Etiqueta de atendimento"
+                              className="rounded-full border border-dashed border-crm-line bg-transparent px-2 py-0.5 text-[11px] text-crm-dim max-w-[8rem]"
+                            >
+                              <option value="">+ Etiqueta</option>
+                              {free.map((t) => (
+                                <option key={t.id} value={t.id}>
+                                  {t.label}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                        </span>
+                      );
+                    })()}
                     <span className="ml-auto flex items-center gap-3">
                       {onNewTask && caps.editPipeline && (
                         <button type="button" onClick={() => onNewTask({ contactId: detail.id, contactName: detail.name })} className={`${CRM_LINK_BTN} !text-[12px]`}>
@@ -908,34 +949,6 @@ export default function CrmContactPanel({
                       )}
                     </span>
                   </div>
-                  {(() => {
-                    const group = tagGroups.find((g) => g.id === "atendimento");
-                    const mine = detail.tagIds.map((id) => tagById(id)).filter((t) => t && t.category === "atendimento");
-                    const free = (group?.tags ?? []).filter((t) => !detail.tagIds.includes(t.id));
-                    if (!group || (mine.length === 0 && !caps.editContacts)) return null;
-                    return (
-                      <div className="flex flex-wrap items-center gap-1.5" aria-label="Etiquetas de atendimento">
-                        {mine.map((t) => (
-                          <TagChip key={t!.id} tag={t!} small onRemove={caps.editContacts ? () => void attendanceTag("DELETE", t!.id) : undefined} />
-                        ))}
-                        {caps.editContacts && free.length > 0 && (
-                          <select
-                            value=""
-                            onChange={(e) => e.target.value && void attendanceTag("POST", e.target.value)}
-                            aria-label="Etiqueta de atendimento"
-                            className="rounded-full border border-dashed border-crm-line bg-transparent px-2 py-0.5 text-[11px] text-crm-dim"
-                          >
-                            <option value="">+ Etiqueta</option>
-                            {free.map((t) => (
-                              <option key={t.id} value={t.id}>
-                                {t.label}
-                              </option>
-                            ))}
-                          </select>
-                        )}
-                      </div>
-                    );
-                  })()}
                 </section>
                 <div ref={messagesRef} className="flex-1 overflow-y-auto bg-crm-sunken px-5 py-4 space-y-2.5">
                   {detail.messages.length === 0 ? (
@@ -949,7 +962,7 @@ export default function CrmContactPanel({
                     detail.messages.map((m) => <MessageBubble key={m.id} message={m} />)
                   )}
                 </div>
-                <div className="border-t border-crm-line px-5 py-3 space-y-2.5">
+                <div className="border-t border-crm-line px-5 py-2.5 space-y-2">
                   {!caps.sendWhatsApp ? (
                     <p className="text-[12px] text-crm-dim">Seu perfil acompanha as conversas, mas não envia mensagens pelo CRM.</p>
                   ) : !detail.phone ? (
@@ -1008,10 +1021,11 @@ export default function CrmContactPanel({
                           // Taking over someone else's conversation stays a click on "Assumir e responder".
                           if (!sending && !attendedByOther) void sendText();
                         }}
-                        rows={3}
+                        ref={composerRef}
+                        rows={2}
                         placeholder="Escreva a resposta (Enter envia · Shift+Enter quebra a linha)"
                         aria-label="Mensagem"
-                        className={CRM_INPUT}
+                        className={`${CRM_INPUT} resize-none overflow-y-auto`}
                       />
                       {attendedByOther && (
                         <p className="text-[11.5px] text-crm-amber">
