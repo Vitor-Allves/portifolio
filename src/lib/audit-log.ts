@@ -46,6 +46,7 @@ export type AuditAction =
   | "crm.report_export"
   | "crm.goals_change"
   | "crm.intelligence_link"
+  | "crm.intelligence_import"
   | "crm.ai_request"
   | "crm.transfer_request"
   | "crm.transfer_decision"

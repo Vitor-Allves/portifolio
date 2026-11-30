@@ -33,7 +33,7 @@ const SYNC_COOLDOWN_SECONDS = 60;
 const todayBr = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
 
 /** Whether the person's Intelligence access covers every one of these ad accounts. */
-function covers(s: Pick<CrmSession, "intelligenceAccountIds">, accountIds: string[]): boolean {
+export function covers(s: Pick<CrmSession, "intelligenceAccountIds">, accountIds: string[]): boolean {
   const allowed = s.intelligenceAccountIds;
   if (allowed === null) return true;
   if (!allowed || accountIds.length === 0) return false;

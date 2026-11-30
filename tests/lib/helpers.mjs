@@ -52,9 +52,11 @@ export function launchBrowser() {
 }
 
 /** Logs in and opens /crm/. Returns the page (or null with open:false) and its API request context. */
-export async function login(browser, username, { width = 1440, height = 900, dark = false, open = true, errors = [] } = {}) {
+export async function login(browser, username, { width = 1440, height = 900, dark = false, open = true, errors = [], mobile = false } = {}) {
   const ctx = await browser.newContext({
     viewport: { width, height },
+    // A real phone: touch only, no mouse or touchpad.
+    ...(mobile ? { isMobile: true, hasTouch: true } : {}),
     deviceScaleFactor: process.env.CRM_TEST_SHOTS ? 2 : 1,
     colorScheme: dark ? "dark" : "light",
     timezoneId: "America/Sao_Paulo",

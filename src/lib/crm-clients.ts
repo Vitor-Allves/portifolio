@@ -455,6 +455,8 @@ export type ClientInput = {
   startedOn?: unknown;
   notes?: unknown;
   contract?: ContractInput | null;
+  /** Server-side only (the Intelligence import): a client that already existed, whose start date nobody has filled in yet. */
+  startedOnUnknown?: boolean;
 };
 
 type DealForClient = {
@@ -578,7 +580,7 @@ export async function createClientTx(q: Q, s: ClientActor, input: ClientInput): 
       if (!isCrmClientStatus(input.status) || input.status === "encerrado") throw new CrmInputError("Um cliente começa em Onboarding, Ativo ou Pausado.");
       status = input.status;
     }
-    const startedOn = parseDateOnly(input.startedOn, "Data de início") ?? deal?.closed_on ?? todayBr();
+    const startedOn = input.startedOnUnknown === true ? null : (parseDateOnly(input.startedOn, "Data de início") ?? deal?.closed_on ?? todayBr());
     const id = randomUUID();
     const ins = await q.query(
       `INSERT INTO crm_clients (id, company_id, owner_id, status, started_on, notes, deal_id, created_by)
@@ -591,13 +593,13 @@ export async function createClientTx(q: Q, s: ClientActor, input: ClientInput): 
       q,
       id,
       "created",
-      { via: deal ? "oportunidade" : "empresa", dealTitle: deal?.title ?? null, status: clientStatusLabel(status), owner: owner?.name ?? null, startedOn },
+      { via: input.startedOnUnknown === true ? "intelligence" : deal ? "oportunidade" : "empresa", dealTitle: deal?.title ?? null, status: clientStatusLabel(status), owner: owner?.name ?? null, startedOn },
       s
     );
     // Evolução v1.0 (item 9): a client in onboarding starts with the checklist.
     if (status === "onboarding") await seedOnboarding(q, id, owner?.id ?? null);
     if (deal || input.contract) {
-      const base = dealValues({ services: [], startsOn: startedOn, endsOn: null, valueCents: null, billing: "mensal", status: "vigente", notes: null });
+      const base = dealValues({ services: [], startsOn: startedOn ?? todayBr(), endsOn: null, valueCents: null, billing: "mensal", status: "vigente", notes: null });
       // From an opportunity the value is the negotiated one; a form may adjust it only with the right to see values.
       const k = await readContract(q, s, input.contract ?? {}, base);
       await insertContract(q, s, id, k, deal?.id ?? null, deal?.title ?? null);

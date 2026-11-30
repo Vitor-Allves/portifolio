@@ -1,7 +1,18 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { CRM_CLIENT_STATUSES, CRM_RENEWAL_FILTERS, formatBRL, type CrmClientRow, type CrmClientSuggestions, type CrmCompanyRow, type CrmPage, type CrmTeamMember } from "@/lib/crm-types";
+import {
+  CRM_CLIENT_STATUSES,
+  CRM_RENEWAL_FILTERS,
+  formatBRL,
+  type CrmClientRow,
+  type CrmClientSuggestions,
+  type CrmCompanyRow,
+  type CrmIntelligenceClient,
+  type CrmPage,
+  type CrmTeamMember,
+} from "@/lib/crm-types";
+import type { IntelligenceImportResult } from "@/lib/crm-intelligence-import";
 import type { CrmCapabilities } from "@/lib/crm-permissions";
 import { CRM_ALERT, CRM_BTN_OUTLINE, CRM_BTN_PRIMARY, CRM_FILTER, CRM_INPUT, CRM_LABEL, CRM_LINK_BTN, CRM_TD, CRM_TH } from "./crm-styles";
 import { OwnerAvatar } from "./CrmOwnerAvatar";
@@ -45,6 +56,8 @@ export default function CrmClientsView({
   const [q, setQ] = useState("");
   const [result, setResult] = useState<{ key: string; data: ListResponse | null; error: string | null } | null>(null);
   const [creating, setCreating] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [reload, setReload] = useState(0);
   const [actionError, setActionError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
@@ -59,7 +72,7 @@ export default function CrmClientsView({
   if (service) params.set("service", service);
   if (renewal) params.set("renewal", renewal);
   if (q) params.set("q", q);
-  const key = `${params.toString()}#${version}`;
+  const key = `${params.toString()}#${version}.${reload}`;
 
   useEffect(() => {
     let cancelled = false;
@@ -140,12 +153,19 @@ export default function CrmClientsView({
             </option>
           ))}
         </select>
+        {caps.editClients && caps.linkIntelligence && (
+          <button type="button" onClick={() => (setImporting(true), setCreating(false))} className={`ml-auto ${CRM_BTN_OUTLINE}`}>
+            Trazer do Intelligence
+          </button>
+        )}
         {caps.editClients && (
-          <button type="button" onClick={() => setCreating(true)} className={`ml-auto ${CRM_BTN_PRIMARY}`}>
+          <button type="button" onClick={() => (setCreating(true), setImporting(false))} className={`${caps.linkIntelligence ? "" : "ml-auto "}${CRM_BTN_PRIMARY}`}>
             + Novo cliente
           </button>
         )}
       </div>
+
+      {importing && <IntelligenceImport onClose={() => setImporting(false)} onImported={() => setReload((n) => n + 1)} />}
 
       {creating && (
         <NewClientForm
@@ -437,5 +457,175 @@ function NewClientForm({
         <span className="text-[11.5px] text-crm-faint basis-full">Sem data, vale hoje. Os contratos (serviços, vigência e valor) você registra no cadastro do cliente.</span>
       </div>
     </form>
+  );
+}
+
+const OUTCOME_LABEL: Record<IntelligenceImportResult["outcome"], string> = { criado: "Criado", ligado: "Ligado", ignorado: "Ignorado" };
+
+/**
+ * "Trazer do Intelligence": the Legado Intelligence clients not yet in the
+ * CRM, all checked; each becomes an active client already linked to the
+ * Intelligence (a company with the same name is reused). Start date and
+ * contracts are filled in afterwards, in each client.
+ */
+function IntelligenceImport({ onClose, onImported }: { onClose: () => void; onImported: () => void }) {
+  const [list, setList] = useState<CrmIntelligenceClient[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [chosen, setChosen] = useState<Set<string>>(new Set());
+  const [status, setStatus] = useState("ativo");
+  const [busy, setBusy] = useState(false);
+  const [results, setResults] = useState<IntelligenceImportResult[] | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/crm/intelligence/clients/")
+      .then(async (res) => {
+        const body = (await res.json().catch(() => null)) as { clients?: CrmIntelligenceClient[]; error?: string } | null;
+        if (cancelled) return;
+        if (!res.ok || !body?.clients) return setError(body?.error ?? "Não foi possível ler os clientes do Intelligence.");
+        setList(body.clients);
+        setChosen(new Set(body.clients.filter((c) => !c.linkedClientId).map((c) => c.id)));
+      })
+      .catch(() => !cancelled && setError("Não foi possível falar com o CRM agora."));
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const pending = (list ?? []).filter((c) => !c.linkedClientId);
+  const already = (list ?? []).filter((c) => c.linkedClientId);
+
+  async function submit() {
+    if (chosen.size === 0) return;
+    setBusy(true);
+    setError(null);
+    const res = await fetch("/api/crm/intelligence/import/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids: [...chosen], status }),
+    }).catch(() => null);
+    const body = (await res?.json().catch(() => null)) as { results?: IntelligenceImportResult[]; error?: string } | null;
+    setBusy(false);
+    if (!res?.ok || !body?.results) return setError(body?.error ?? "Não foi possível trazer os clientes agora.");
+    setResults(body.results);
+    onImported();
+  }
+
+  return (
+    <section aria-label="Trazer clientes do Intelligence" className="rounded-2xl border border-crm-line bg-crm-card shadow-[var(--crm-shadow)] p-4 space-y-3 max-w-2xl">
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <h2 className="text-[14px] font-semibold">Trazer clientes do Legado Intelligence</h2>
+          <p className="text-[12px] text-crm-dim mt-0.5">
+            Cada um vira um cliente ativo do CRM, já ligado ao Intelligence. Se já existir uma empresa com o mesmo nome, ela é usada. A data de início e os contratos você
+            completa depois, no cadastro de cada cliente.
+          </p>
+        </div>
+        <button type="button" onClick={onClose} aria-label="Fechar" className="text-crm-dim hover:text-crm-text text-[20px] leading-none px-1">
+          ×
+        </button>
+      </div>
+
+      {error && (
+        <p className={CRM_ALERT} role="alert">
+          {error}
+        </p>
+      )}
+
+      {results ? (
+        <>
+          <p className="text-[13px]">
+            <strong>{results.filter((r) => r.outcome === "criado").length}</strong> criados ·{" "}
+            <strong>{results.filter((r) => r.outcome === "ligado").length}</strong> ligados a clientes que já existiam ·{" "}
+            <strong>{results.filter((r) => r.outcome === "ignorado").length}</strong> ignorados
+          </p>
+          <ul aria-label="Resultado" className="rounded-xl border border-crm-line divide-y divide-crm-line max-h-72 overflow-y-auto">
+            {results.map((r) => (
+              <li key={r.clientAccessId} className="px-3 py-2 text-[12.5px] flex flex-wrap items-baseline gap-x-2">
+                <span className="font-semibold">{r.label}</span>
+                <span className={r.outcome === "ignorado" ? "text-crm-amber" : "text-crm-green"}>{OUTCOME_LABEL[r.outcome]}</span>
+                {r.reason && <span className="text-crm-faint basis-full">{r.reason}</span>}
+              </li>
+            ))}
+          </ul>
+          <button type="button" onClick={onClose} className={CRM_BTN_OUTLINE}>
+            Fechar
+          </button>
+        </>
+      ) : !list ? (
+        !error && <p className="text-[12.5px] text-crm-dim">Lendo os clientes do Intelligence...</p>
+      ) : list.length === 0 ? (
+        <p className="text-[12.5px] text-crm-dim">Nenhum cliente do Intelligence dentro do seu acesso.</p>
+      ) : (
+        <>
+          {pending.length === 0 ? (
+            <p className="text-[12.5px] text-crm-dim">Todos os clientes do Intelligence já estão no CRM.</p>
+          ) : (
+            <>
+              <div className="flex flex-wrap items-center gap-3 text-[12px]">
+                <span className="text-crm-dim">
+                  {chosen.size} de {pending.length} marcados
+                </span>
+                <button type="button" onClick={() => setChosen(new Set(pending.map((c) => c.id)))} className={CRM_LINK_BTN}>
+                  Marcar todos
+                </button>
+                <button type="button" onClick={() => setChosen(new Set())} className={CRM_LINK_BTN}>
+                  Desmarcar todos
+                </button>
+              </div>
+              <ul aria-label="Clientes do Intelligence" className="rounded-xl border border-crm-line divide-y divide-crm-line max-h-72 overflow-y-auto">
+                {pending.map((c) => (
+                  <li key={c.id}>
+                    <label className="flex items-center gap-2.5 px-3 py-2 text-[12.5px] cursor-pointer hover:bg-crm-hover">
+                      <input
+                        type="checkbox"
+                        checked={chosen.has(c.id)}
+                        onChange={(e) =>
+                          setChosen((cur) => {
+                            const next = new Set(cur);
+                            if (e.target.checked) next.add(c.id);
+                            else next.delete(c.id);
+                            return next;
+                          })
+                        }
+                      />
+                      <span className="font-semibold">{c.label}</span>
+                      <span className="text-crm-faint">
+                        {c.accountCount} {c.accountCount === 1 ? "conta de anúncio" : "contas de anúncio"}
+                      </span>
+                    </label>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          {already.length > 0 && (
+            <p className="text-[11.5px] text-crm-faint">
+              Já no CRM: {already.map((c) => `${c.label}${c.linkedClientName && c.linkedClientName !== c.label ? ` (${c.linkedClientName})` : ""}`).join(", ")}.
+            </p>
+          )}
+          {pending.length > 0 && (
+            <div className="flex flex-wrap items-end gap-2">
+              <label className="block">
+                <span className={CRM_LABEL}>Situação</span>
+                <select value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Situação dos clientes trazidos" className={`${CRM_INPUT} mt-1 !w-auto`}>
+                  {CRM_CLIENT_STATUSES.filter((x) => x.id !== "encerrado").map((x) => (
+                    <option key={x.id} value={x.id}>
+                      {x.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button type="button" onClick={() => void submit()} disabled={busy || chosen.size === 0} className={CRM_BTN_PRIMARY}>
+                {busy ? "Trazendo..." : `Trazer ${chosen.size} ${chosen.size === 1 ? "cliente" : "clientes"}`}
+              </button>
+              <button type="button" onClick={onClose} className={CRM_BTN_OUTLINE}>
+                Cancelar
+              </button>
+            </div>
+          )}
+        </>
+      )}
+    </section>
   );
 }

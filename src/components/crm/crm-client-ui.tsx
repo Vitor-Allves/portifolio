@@ -45,7 +45,9 @@ export function clientEventText(e: CrmClientEvent): string {
   const str = (v: unknown) => (typeof v === "string" ? v : "");
   switch (e.kind) {
     case "created":
-      return `Virou cliente ${p.via === "oportunidade" ? `pela oportunidade ganha “${str(p.dealTitle)}”` : "a partir da empresa"}${p.status ? ` · ${str(p.status)}` : ""}${
+      return `Virou cliente ${
+        p.via === "oportunidade" ? `pela oportunidade ganha “${str(p.dealTitle)}”` : p.via === "intelligence" ? "trazido do Legado Intelligence" : "a partir da empresa"
+      }${p.status ? ` · ${str(p.status)}` : ""}${
         p.owner ? ` · responsável ${str(p.owner)}` : ""
       }`;
     case "status": {

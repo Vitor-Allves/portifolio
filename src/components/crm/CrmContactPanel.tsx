@@ -351,6 +351,8 @@ export default function CrmContactPanel({
   const [analysisOpen, setAnalysisOpen] = useState(false);
   const [stagePending, setStagePending] = useState<string | null>(null);
   const [text, setText] = useState("");
+  /** Enter was pressed on a conversation someone else attends: say how to take it over. */
+  const [takeoverHint, setTakeoverHint] = useState(false);
   const [sending, setSending] = useState(false);
   const [showTemplates, setShowTemplates] = useState(false);
   /** Mensagem agendada: null = send now; else the datetime-local value to send at. */
@@ -1013,13 +1015,19 @@ export default function CrmContactPanel({
                         onChange={(e) => setText(e.target.value)}
                         onKeyDown={(e) => {
                           // Enter sends, like WhatsApp Web; Shift+Enter breaks the line. Not while an
-                          // accent / IME composition is open, and not on a touch keyboard (no Shift
-                          // there: its Enter keeps breaking the line, and the Enviar button sends).
+                          // accent / IME composition is open, and not on a phone or tablet without a
+                          // mouse or touchpad (no Shift on a touch keyboard: its Enter keeps breaking
+                          // the line, and the Enviar button sends). A notebook with a touch screen
+                          // still has a touchpad, so Enter sends there.
                           if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
-                          if (!e.ctrlKey && !e.metaKey && window.matchMedia("(pointer: coarse)").matches) return;
+                          if (!e.ctrlKey && !e.metaKey && !window.matchMedia("(any-pointer: fine)").matches) return;
                           e.preventDefault();
-                          // Taking over someone else's conversation stays a click on "Assumir e responder".
-                          if (!sending && !attendedByOther) void sendText();
+                          // Taking over someone else's conversation stays a click on "Assumir e responder" — Enter points at it.
+                          if (attendedByOther) {
+                            setTakeoverHint(true);
+                            return;
+                          }
+                          if (!sending) void sendText();
                         }}
                         ref={composerRef}
                         rows={2}
@@ -1028,8 +1036,9 @@ export default function CrmContactPanel({
                         className={`${CRM_INPUT} resize-none overflow-y-auto`}
                       />
                       {attendedByOther && (
-                        <p className="text-[11.5px] text-crm-amber">
-                          {detail.attendantName} está atendendo esta conversa. Ao enviar, você assume o atendimento (fica no histórico).
+                        <p className={`text-[11.5px] text-crm-amber ${takeoverHint ? "font-semibold" : ""}`} role={takeoverHint ? "alert" : undefined}>
+                          {detail.attendantName} está atendendo esta conversa.{" "}
+                          {takeoverHint ? "Para responder, clique em “Assumir e responder”: o Enter não assume a conversa de outra pessoa." : "Ao enviar, você assume o atendimento (fica no histórico)."}
                         </p>
                       )}
                       <div className="flex flex-wrap items-center gap-2">
