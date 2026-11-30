@@ -250,7 +250,8 @@ export default function CrmConversationsView({
           )}
         </section>
       )}
-      <div className="grid grid-cols-1 lg:grid-cols-[minmax(320px,400px)_minmax(0,1fr)] rounded-2xl border border-crm-line bg-crm-card shadow-[var(--crm-shadow)] overflow-hidden h-[calc(100dvh-13.5rem)] min-h-[460px]">
+      {/* The list stays narrow so the open conversation gets the width; on short screens the page scrolls rather than squeezing the messages. */}
+      <div className="grid grid-cols-1 lg:grid-cols-[minmax(280px,340px)_minmax(0,1fr)] 2xl:grid-cols-[minmax(320px,380px)_minmax(0,1fr)] rounded-2xl border border-crm-line bg-crm-card shadow-[var(--crm-shadow)] overflow-hidden h-[calc(100dvh-12rem)] min-h-[560px]">
         <div className="flex flex-col min-h-0 min-w-0 lg:border-r lg:border-crm-line">
           <div className="p-3 space-y-2 border-b border-crm-line">
             <input

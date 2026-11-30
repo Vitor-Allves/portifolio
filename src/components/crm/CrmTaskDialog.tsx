@@ -288,7 +288,9 @@ export default function CrmTaskDialog({
   const heading = editing ? (task ? task.title : "Tarefa") : "Nova tarefa";
 
   return (
-    <div className="fixed inset-0 z-[55] flex items-start sm:items-center justify-center bg-black/50 px-3 py-4 overflow-y-auto" onClick={onClose}>
+    // The overlay scrolls; the inner box centers only while the form fits, so a tall form never loses its top (title, ×).
+    <div className="fixed inset-0 z-[55] bg-black/50 overflow-y-auto" onClick={onClose}>
+      <div className="min-h-full flex items-start sm:items-center justify-center px-3 py-4">
       <form
         onSubmit={submit}
         onClick={(e) => e.stopPropagation()}
@@ -539,6 +541,7 @@ export default function CrmTaskDialog({
           </>
         )}
       </form>
+      </div>
     </div>
   );
 }
