@@ -15,6 +15,7 @@ import { CrmInputError, CrmNotFoundError, cleanText, iso } from "./crm-core";
 import { requireCap, type CrmSession } from "./crm-access";
 import { requireOptionId } from "./crm-options";
 import type { CrmCommissionRow, CrmCommissionRule, CrmFinance, CrmInstallment } from "./crm-finance-types";
+import { successSchedule } from "./crm-types";
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const BR = `(now() AT TIME ZONE 'America/Sao_Paulo')::date`;
@@ -63,11 +64,16 @@ const CONTRACTS = `
   LEFT JOIN crm_deals d ON d.id = k.deal_id
   LEFT JOIN internal_users u ON u.id = COALESCE(k.sales_owner_id, d.owner_id, cl.owner_id)`;
 
-/** The monthly part and the one-time part of a contract. */
+/** The monthly part and the one-time part of a contract (a success contract: only its entry; the fees come from its closings). */
 function parts(k: Pick<ContractRow, "billing" | "value_cents" | "one_time_cents">): { monthly: number; oneTime: number } {
   const v = k.value_cents === null ? 0 : Number(k.value_cents);
-  return k.billing === "mensal" ? { monthly: v, oneTime: k.one_time_cents === null ? 0 : Number(k.one_time_cents) } : { monthly: 0, oneTime: v };
+  const oneTime = k.one_time_cents === null ? 0 : Number(k.one_time_cents);
+  if (k.billing === "mensal") return { monthly: v, oneTime };
+  if (k.billing === "exito") return { monthly: 0, oneTime };
+  return { monthly: 0, oneTime: v };
 }
+
+type WinRow = { contract_number: number; client_id: string; client_name: string; closed_on: string; deal_cents: string; fee_cents: string; installments: number; first_offset: number };
 
 /** The most specific active rule for a seller, the contract's services and a part (salesperson > service > modality; then the newest). */
 export function pickRule(rules: CrmCommissionRule[], sellerId: string | null, services: string[], part: "mensal" | "unico"): CrmCommissionRule | null {
@@ -133,6 +139,18 @@ export async function getFinance(s: CrmSession, q: FinanceQuery): Promise<CrmFin
     listRules(),
     db.query<{ d: string }>(`SELECT ${BR}::text AS d`),
   ]);
+  // Closings under success contracts (not removed), with the same seller rule as the contracts.
+  const wins = await db.query<WinRow>(
+    `SELECT k.number AS contract_number, cl.id AS client_id, co.name AS client_name, w.closed_on::text AS closed_on, w.deal_cents, w.fee_cents, w.installments, w.first_offset
+     FROM crm_contract_wins w
+     JOIN crm_contracts k ON k.id = w.contract_id
+     JOIN crm_clients cl ON cl.id = k.client_id
+     JOIN crm_companies co ON co.id = cl.company_id
+     LEFT JOIN crm_deals d ON d.id = k.deal_id
+     WHERE w.removed_at IS NULL ${q.ownerId ? "AND COALESCE(k.sales_owner_id, d.owner_id, cl.owner_id) = $1" : ""}
+     ORDER BY w.closed_on`,
+    args()
+  );
   const todayDay = today.rows[0].d;
   const thisMonth = todayDay.slice(0, 7);
   const rows = contracts.rows;
@@ -168,6 +186,22 @@ export async function getFinance(s: CrmSession, q: FinanceQuery): Promise<CrmFin
       }
     }
   }
+
+  // Êxito: each closing's installments, in the months they fall.
+  const lastOf6 = addMonths(thisMonth, 5);
+  const lastOf12 = addMonths(thisMonth, 11);
+  let successNext12 = 0;
+  for (const w of wins.rows) {
+    for (const p of successSchedule(Number(w.fee_cents), w.installments, w.closed_on, w.first_offset)) {
+      if (p.month < thisMonth) continue;
+      if (p.month <= lastOf12) successNext12 += p.cents;
+      if (p.month <= lastOf6) {
+        installments.push({ month: p.month, clientId: w.client_id, clientName: w.client_name, contractNumber: w.contract_number, kind: "exito", cents: p.cents });
+      }
+    }
+  }
+  installments.sort((a, b) => a.month.localeCompare(b.month));
+  const winsInPeriod = wins.rows.filter((w) => w.closed_on >= q.from && w.closed_on <= q.to);
 
   // Sold in the period: new monthly and one-time revenue, and the commissions.
   const soldContracts = rows.filter((k) => k.sold_on >= q.from && k.sold_on <= q.to && k.status !== "cancelado");
@@ -236,6 +270,12 @@ export async function getFinance(s: CrmSession, q: FinanceQuery): Promise<CrmFin
     },
     lost: { deals: Number(lost.rows[0].n), dealsCents: Number(lost.rows[0].cents) },
     installments,
+    success: {
+      wins: winsInPeriod.length,
+      dealsCents: winsInPeriod.reduce((a, w) => a + Number(w.deal_cents), 0),
+      feeCents: winsInPeriod.reduce((a, w) => a + Number(w.fee_cents), 0),
+      next12Cents: successNext12,
+    },
     commissions: {
       rows: commissionRows,
       bySeller: [...bySeller.values()].sort((a, b) => b.commissionCents - a.commissionCents),

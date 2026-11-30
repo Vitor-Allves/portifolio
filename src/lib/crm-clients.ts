@@ -20,8 +20,11 @@ import {
   type CrmClientReport,
   type CrmFollowUpRow,
   clientStatusLabel,
+  contractBillingLabel,
   contractStatusLabel,
   formatBRL,
+  successSchedule,
+  successTermsText,
   isCrmClientStatus,
   isCrmContractBilling,
   isCrmContractStatus,
@@ -34,6 +37,7 @@ import {
   type CrmContract,
   type CrmContractBilling,
   type CrmContractStatus,
+  type CrmContractWin,
 } from "./crm-types";
 
 type Q = Pick<PoolClient, "query">;
@@ -196,6 +200,9 @@ type ContractDbRow = {
   signed_file_id: string | null;
   signed_file_name: string | null;
   signed_on: string | null;
+  success_pct: string | null;
+  success_installments: number | null;
+  success_first_offset: number | null;
 };
 
 const CONTRACT_SELECT = `
@@ -204,7 +211,8 @@ const CONTRACT_SELECT = `
          CASE WHEN k.status = 'vigente' AND k.ends_on IS NOT NULL THEN k.ends_on - ${TODAY_SQL} END AS days_left,
          k.number, k.proposal_id, p.number AS proposal_number, k.one_time_cents, k.payment_terms, k.due_day, k.term_months, k.renewal, k.cancellation_rules,
          k.sales_owner_id, COALESCE(su.name, du.name) AS sales_owner_name, k.ops_owner_id, ou.name AS ops_owner_name,
-         k.signed_file_id, f.name AS signed_file_name, k.signed_on::text AS signed_on
+         k.signed_file_id, f.name AS signed_file_name, k.signed_on::text AS signed_on,
+         k.success_pct, k.success_installments, k.success_first_offset
   FROM crm_contracts k LEFT JOIN crm_deals d ON d.id = k.deal_id
   LEFT JOIN crm_proposals p ON p.id = k.proposal_id
   LEFT JOIN internal_users su ON su.id = k.sales_owner_id
@@ -212,7 +220,59 @@ const CONTRACT_SELECT = `
   LEFT JOIN internal_users ou ON ou.id = k.ops_owner_id
   LEFT JOIN crm_files f ON f.id = k.signed_file_id`;
 
-function mapContract(r: ContractDbRow, showValues: boolean): CrmContract {
+type WinDbRow = {
+  id: string;
+  contract_id: string;
+  closed_on: string;
+  description: string | null;
+  deal_cents: string;
+  pct: string;
+  fee_cents: string;
+  installments: number;
+  first_offset: number;
+  created_by_name: string | null;
+  created_at: Date;
+  removed_at: Date | null;
+  removed_by_name: string | null;
+  remove_reason: string | null;
+};
+const WIN_SELECT = `SELECT w.id, w.contract_id, w.closed_on::text AS closed_on, w.description, w.deal_cents, w.pct, w.fee_cents, w.installments, w.first_offset,
+                           w.created_by_name, w.created_at, w.removed_at, w.removed_by_name, w.remove_reason
+                    FROM crm_contract_wins w`;
+
+function mapWin(w: WinDbRow, showValues: boolean): CrmContractWin {
+  return {
+    id: w.id,
+    closedOn: w.closed_on,
+    description: w.description,
+    dealCents: showValues ? Number(w.deal_cents) : null,
+    pct: Number(w.pct),
+    feeCents: showValues ? Number(w.fee_cents) : null,
+    installments: w.installments,
+    firstOffset: w.first_offset,
+    createdByName: w.created_by_name,
+    createdAt: iso(w.created_at)!,
+    removedAt: iso(w.removed_at),
+    removedByName: w.removed_by_name,
+    removeReason: w.remove_reason,
+  };
+}
+
+/** Closed, earned, already due (up to this month) and still to come, of the closings not removed. */
+function successTotals(wins: WinDbRow[], thisMonth: string): NonNullable<CrmContract["successTotals"]> {
+  let dealsCents = 0;
+  let feeCents = 0;
+  let receivedCents = 0;
+  for (const w of wins) {
+    if (w.removed_at) continue;
+    dealsCents += Number(w.deal_cents);
+    feeCents += Number(w.fee_cents);
+    for (const p of successSchedule(Number(w.fee_cents), w.installments, w.closed_on, w.first_offset)) if (p.month <= thisMonth) receivedCents += p.cents;
+  }
+  return { dealsCents, feeCents, receivedCents, toReceiveCents: feeCents - receivedCents };
+}
+
+function mapContract(r: ContractDbRow, showValues: boolean, wins: WinDbRow[] = [], thisMonth = todayBr().slice(0, 7)): CrmContract {
   return {
     id: r.id,
     clientId: r.client_id,
@@ -243,6 +303,11 @@ function mapContract(r: ContractDbRow, showValues: boolean): CrmContract {
     signedFileId: r.signed_file_id,
     signedFileName: r.signed_file_name,
     signedOn: r.signed_on,
+    successPct: r.success_pct === null ? null : Number(r.success_pct),
+    successInstallments: r.success_installments,
+    successFirstOffset: r.success_first_offset,
+    wins: wins.map((w) => mapWin(w, showValues)),
+    successTotals: r.billing === "exito" && showValues ? successTotals(wins, thisMonth) : null,
   };
 }
 
@@ -251,6 +316,7 @@ function eventForViewer(e: CrmClientEvent, showValues: boolean): CrmClientEvent 
   if (showValues) return e;
   const payload = { ...e.payload };
   delete payload.value;
+  delete payload.fee;
   if (Array.isArray(payload.changes)) payload.changes = (payload.changes as { money?: boolean }[]).filter((c) => !c.money);
   return { ...e, payload };
 }
@@ -271,11 +337,15 @@ export async function getClient(s: CrmSession, id: string): Promise<CrmClientDet
     ),
     db.query<ReportDbRow>(`${REPORT_SELECT} WHERE r.client_id = $1 ORDER BY r.month DESC`, [id]),
   ]);
+  const wins = contracts.rows.length
+    ? (await db.query<WinDbRow>(`${WIN_SELECT} WHERE w.contract_id = ANY($1) ORDER BY w.closed_on DESC, w.created_at DESC`, [contracts.rows.map((k) => k.id)])).rows
+    : [];
+  const thisMonth = todayBr().slice(0, 7);
   return {
     ...mapClient(r, show),
     dealId: r.deal_id,
     createdByName: r.created_by_name,
-    contracts: contracts.rows.map((k) => mapContract(k, show)),
+    contracts: contracts.rows.map((k) => mapContract(k, show, wins.filter((w) => w.contract_id === k.id), thisMonth)),
     reports: reports.rows.map(mapReport),
     events: events.rows.map((e) =>
       eventForViewer({ id: e.id, kind: e.kind, payload: e.payload ?? {}, userName: e.user_name, createdAt: iso(e.created_at)! }, show)
@@ -356,7 +426,20 @@ export async function requireActiveUser(q: Q, id: string | null): Promise<{ id: 
   return rows[0];
 }
 
-export type ContractInput = { services?: unknown; startsOn?: unknown; endsOn?: unknown; value?: unknown; billing?: unknown; status?: unknown; notes?: unknown };
+export type ContractInput = {
+  services?: unknown;
+  startsOn?: unknown;
+  endsOn?: unknown;
+  value?: unknown;
+  billing?: unknown;
+  status?: unknown;
+  notes?: unknown;
+  /** Êxito: percentage (e.g. "2,5"), installments (1–60), first installment in the closing's month (0) or the next (1), and an optional entry. */
+  successPct?: unknown;
+  successInstallments?: unknown;
+  successFirst?: unknown;
+  entry?: unknown;
+};
 
 type ContractValues = {
   services: string[];
@@ -366,7 +449,20 @@ type ContractValues = {
   billing: CrmContractBilling;
   status: CrmContractStatus;
   notes: string | null;
+  successPct?: number | null;
+  successInstallments?: number | null;
+  successFirstOffset?: number | null;
+  /** The entry of a success contract (one_time_cents). */
+  entryCents?: number | null;
 };
+
+/** "2", "2,5", "1.25" → a percentage above 0 and up to 100, three decimals at most. */
+function parsePct(value: unknown): number {
+  const raw = typeof value === "number" ? String(value) : typeof value === "string" ? value.trim().replace("%", "").replace(",", ".") : "";
+  const n = Number(raw);
+  if (!raw || !Number.isFinite(n) || n <= 0 || n > 100) throw new CrmInputError("Percentual do êxito inválido: entre 0 e 100.");
+  return Math.round(n * 1000) / 1000;
+}
 
 function parseMoney(value: unknown): number | null {
   try {
@@ -406,6 +502,36 @@ async function readContract(q: Q, s: ClientActor, input: ContractInput, base: Co
     out.status = input.status;
   }
   if (input.notes !== undefined) out.notes = cleanText(input.notes, 1000);
+  if (out.billing === "exito") {
+    if (input.successPct !== undefined) {
+      const pct = parsePct(input.successPct);
+      if (pct !== base.successPct && !s.caps.seeContractValues) throw new CrmForbiddenError("Seu perfil não vê os valores dos contratos.");
+      out.successPct = pct;
+    }
+    if (out.successPct === null || out.successPct === undefined) throw new CrmInputError("Informe o percentual do êxito.");
+    if (input.successInstallments !== undefined) {
+      const n = Number(input.successInstallments);
+      if (!Number.isInteger(n) || n < 1 || n > 60) throw new CrmInputError("Parcelas do êxito: de 1 a 60.");
+      out.successInstallments = n;
+    }
+    out.successInstallments ??= 1;
+    if (input.successFirst !== undefined) {
+      if (input.successFirst !== 0 && input.successFirst !== 1 && input.successFirst !== "0" && input.successFirst !== "1") throw new CrmInputError("Primeira parcela: no mês do fechamento ou no seguinte.");
+      out.successFirstOffset = Number(input.successFirst);
+    }
+    out.successFirstOffset ??= 0;
+    if (input.entry !== undefined) {
+      const cents = parseMoney(input.entry);
+      if (cents !== (base.entryCents ?? null) && !s.caps.seeContractValues) throw new CrmForbiddenError("Seu perfil não vê os valores dos contratos.");
+      out.entryCents = cents;
+    }
+    // A success contract has no fixed value: what it earns comes from the closings.
+    out.valueCents = null;
+  } else {
+    out.successPct = null;
+    out.successInstallments = null;
+    out.successFirstOffset = null;
+  }
   return out;
 }
 
@@ -421,9 +547,26 @@ async function insertContract(q: Q, s: ClientActor, clientId: string, k: Contrac
   const id = randomUUID();
   try {
     await q.query(
-      `INSERT INTO crm_contracts (id, client_id, services, starts_on, ends_on, value_cents, billing, status, notes, deal_id, created_by)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-      [id, clientId, k.services, k.startsOn, k.endsOn, k.valueCents, k.billing, k.status, k.notes, dealId, s.userId]
+      `INSERT INTO crm_contracts (id, client_id, services, starts_on, ends_on, value_cents, billing, status, notes, deal_id, created_by,
+                                  success_pct, success_installments, success_first_offset, one_time_cents)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+      [
+        id,
+        clientId,
+        k.services,
+        k.startsOn,
+        k.endsOn,
+        k.valueCents,
+        k.billing,
+        k.status,
+        k.notes,
+        dealId,
+        s.userId,
+        k.successPct ?? null,
+        k.successInstallments ?? null,
+        k.successFirstOffset ?? null,
+        k.billing === "exito" ? (k.entryCents ?? null) : null,
+      ]
     );
   } catch (err) {
     if ((err as { code?: string }).code === "23505") throw new CrmConflictError("Esta oportunidade já virou contrato.");
@@ -437,8 +580,9 @@ async function insertContract(q: Q, s: ClientActor, clientId: string, k: Contrac
       contractId: id,
       services: await serviceLabels(q, k.services),
       period: period(k),
-      value: k.valueCents,
+      value: k.billing === "exito" ? (k.entryCents ?? null) : k.valueCents,
       billing: k.billing,
+      success: k.billing === "exito" ? successTermsText(k.successPct ?? null, k.successInstallments ?? null, k.successFirstOffset ?? null) : null,
       status: k.status,
       dealTitle,
     },
@@ -763,6 +907,10 @@ export async function updateContract(s: CrmSession, clientId: string, contractId
       billing: isCrmContractBilling(cur.billing) ? cur.billing : "mensal",
       status: isCrmContractStatus(cur.status) ? cur.status : "vigente",
       notes: cur.notes,
+      successPct: cur.success_pct === null ? null : Number(cur.success_pct),
+      successInstallments: cur.success_installments,
+      successFirstOffset: cur.success_first_offset,
+      entryCents: cur.one_time_cents === null ? null : Number(cur.one_time_cents),
     };
     const after = await readContract(q, s, input, before);
     if (input.services !== undefined && after.services.length === 0) throw new CrmInputError("Escolha pelo menos um serviço do contrato.");
@@ -777,14 +925,36 @@ export async function updateContract(s: CrmSession, clientId: string, contractId
     if (after.valueCents !== before.valueCents) {
       changes.push({ field: "Valor", from: before.valueCents === null ? "sem valor" : formatBRL(before.valueCents), to: after.valueCents === null ? "sem valor" : formatBRL(after.valueCents), money: true });
     }
-    if (after.billing !== before.billing) changes.push({ field: "Cobrança", from: before.billing === "mensal" ? "Mensal" : "Valor único", to: after.billing === "mensal" ? "Mensal" : "Valor único" });
+    if (after.billing !== before.billing) changes.push({ field: "Cobrança", from: contractBillingLabel(before.billing), to: contractBillingLabel(after.billing) });
+    const terms = (k: ContractValues) => successTermsText(k.successPct ?? null, k.successInstallments ?? null, k.successFirstOffset ?? null);
+    if (after.billing === "exito" && terms(after) !== terms(before)) changes.push({ field: "Êxito", from: terms(before) || "—", to: terms(after), money: true });
+    const entryChanged = after.billing === "exito" && (after.entryCents ?? null) !== (before.entryCents ?? null);
+    if (entryChanged) {
+      changes.push({ field: "Entrada", from: before.entryCents == null ? "sem entrada" : formatBRL(before.entryCents), to: after.entryCents == null ? "sem entrada" : formatBRL(after.entryCents), money: true });
+    }
     if (after.status !== before.status) changes.push({ field: "Situação", from: contractStatusLabel(before.status), to: contractStatusLabel(after.status) });
     if (after.notes !== before.notes) changes.push({ field: "Observações do contrato", from: null, to: null });
     if (changes.length === 0) return null;
     await q.query(
       `UPDATE crm_contracts SET services = $2, starts_on = $3, ends_on = $4, value_cents = $5, billing = $6, status = $7, notes = $8,
+              success_pct = $9, success_installments = $10, success_first_offset = $11,
+              one_time_cents = CASE WHEN $12::boolean THEN $13::bigint ELSE one_time_cents END,
               status_changed_at = CASE WHEN status IS DISTINCT FROM $7 THEN now() ELSE status_changed_at END, updated_at = now() WHERE id = $1`,
-      [contractId, after.services, after.startsOn, after.endsOn, after.valueCents, after.billing, after.status, after.notes]
+      [
+        contractId,
+        after.services,
+        after.startsOn,
+        after.endsOn,
+        after.valueCents,
+        after.billing,
+        after.status,
+        after.notes,
+        after.successPct ?? null,
+        after.successInstallments ?? null,
+        after.successFirstOffset ?? null,
+        entryChanged,
+        after.entryCents ?? null,
+      ]
     );
     await q.query(`UPDATE crm_clients SET updated_at = now() WHERE id = $1`, [clientId]);
     await addClientEvent(q, clientId, "contract_edited", { contractId, label: `Contrato de ${brDate(before.startsOn)}`, changes }, s);
@@ -802,6 +972,106 @@ export async function updateContract(s: CrmSession, clientId: string, contractId
       metadata: { contractId, action: "editado", fields: out.fields },
     });
   }
+}
+
+export type WinInput = { closedOn?: unknown; value?: unknown; description?: unknown };
+
+/**
+ * Êxito: a deal the client closed. The fee (the contract's percentage of the
+ * deal) and how it is received (installments, first month) are kept as the
+ * contract says now, so changing the contract later never rewrites what was
+ * already earned. Only who edits the client and sees contract values.
+ */
+export async function addContractWin(s: CrmSession, clientId: string, contractId: string, input: WinInput): Promise<void> {
+  requireCap(s, "seeContractValues");
+  const out = await withTransaction(async (q) => {
+    const cl = await lockClient(q, s, clientId);
+    const { rows } = await q.query<{
+      number: number;
+      billing: string;
+      status: string;
+      starts_on: string;
+      ends_on: string | null;
+      success_pct: string | null;
+      success_installments: number | null;
+      success_first_offset: number | null;
+    }>(
+      `SELECT number, billing, status, starts_on::text AS starts_on, ends_on::text AS ends_on, success_pct, success_installments, success_first_offset
+       FROM crm_contracts WHERE id = $1 AND client_id = $2 FOR UPDATE`,
+      [contractId, clientId]
+    );
+    const k = rows[0];
+    if (!k) throw new CrmNotFoundError("Contrato não encontrado.");
+    if (k.billing !== "exito" || k.success_pct === null) throw new CrmInputError("Este contrato não é por êxito: fechamentos só entram em contrato de êxito.");
+    const closedOn = parseDateOnly(input.closedOn, "Data do fechamento");
+    if (!closedOn) throw new CrmInputError("Informe a data do fechamento.");
+    if (closedOn < k.starts_on) throw new CrmInputError("O fechamento não pode ser antes do início do contrato.");
+    if (closedOn > todayBr()) throw new CrmInputError("O fechamento não pode ser numa data futura.");
+    if (k.status !== "vigente" && (!k.ends_on || closedOn > k.ends_on)) throw new CrmInputError("O contrato não está vigente: só entram fechamentos de antes do fim dele.");
+    const dealCents = parseMoney(input.value);
+    if (!dealCents || dealCents <= 0) throw new CrmInputError("Informe o valor do contrato fechado.");
+    const pct = Number(k.success_pct);
+    const installments = k.success_installments ?? 1;
+    const firstOffset = k.success_first_offset ?? 0;
+    const feeCents = Math.round((dealCents * pct) / 100);
+    const description = cleanText(input.description, 300);
+    await q.query(
+      `INSERT INTO crm_contract_wins (id, contract_id, closed_on, deal_cents, pct, fee_cents, installments, first_offset, description, created_by, created_by_name)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+      [randomUUID(), contractId, closedOn, dealCents, pct, feeCents, installments, firstOffset, description, s.userId, s.userName]
+    );
+    await addClientEvent(
+      q,
+      clientId,
+      "contract_win",
+      { contractId, contractNumber: k.number, closedOn, value: dealCents, fee: feeCents, terms: successTermsText(pct, installments, firstOffset), description },
+      s
+    );
+    await q.query(`UPDATE crm_clients SET updated_at = now() WHERE id = $1`, [clientId]);
+    return { name: cl.company_name, closedOn };
+  });
+  await writeAudit({
+    actorUserId: s.userId,
+    actorLabel: s.userName,
+    actorKind: "admin",
+    action: "crm.contract_change",
+    targetType: "crm_client",
+    targetId: clientId,
+    targetLabel: out.name,
+    metadata: { contractId, action: "fechamento registrado", closedOn: out.closedOn },
+  });
+}
+
+/** Takes a closing out of the totals (typed wrong, deal undone). Never deleted: it stays, marked, with who and why. */
+export async function removeContractWin(s: CrmSession, clientId: string, contractId: string, winId: string, reasonRaw: unknown): Promise<void> {
+  requireCap(s, "seeContractValues");
+  const reason = cleanText(reasonRaw, 300);
+  if (!reason) throw new CrmInputError("Diga por que este fechamento sai da conta.");
+  const out = await withTransaction(async (q) => {
+    const cl = await lockClient(q, s, clientId);
+    const { rows } = await q.query<{ closed_on: string; deal_cents: string; number: number }>(
+      `UPDATE crm_contract_wins w SET removed_at = now(), removed_by_name = $4, remove_reason = $5
+       FROM crm_contracts k
+       WHERE w.id = $1 AND w.contract_id = $2 AND k.id = w.contract_id AND k.client_id = $3 AND w.removed_at IS NULL
+       RETURNING w.closed_on::text AS closed_on, w.deal_cents, k.number`,
+      [winId, contractId, clientId, s.userName, reason]
+    );
+    const w = rows[0];
+    if (!w) throw new CrmNotFoundError("Fechamento não encontrado (ou já retirado).");
+    await addClientEvent(q, clientId, "contract_win_removed", { contractId, contractNumber: w.number, closedOn: w.closed_on, value: Number(w.deal_cents), reason }, s);
+    await q.query(`UPDATE crm_clients SET updated_at = now() WHERE id = $1`, [clientId]);
+    return { name: cl.company_name, closedOn: w.closed_on };
+  });
+  await writeAudit({
+    actorUserId: s.userId,
+    actorLabel: s.userName,
+    actorKind: "admin",
+    action: "crm.contract_change",
+    targetType: "crm_client",
+    targetId: clientId,
+    targetLabel: out.name,
+    metadata: { contractId, action: "fechamento retirado", closedOn: out.closedOn, reason },
+  });
 }
 
 /** "Registrar no histórico": a note about the relationship (a meeting, a call, a complaint...). */

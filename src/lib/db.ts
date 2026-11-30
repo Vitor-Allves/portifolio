@@ -54,7 +54,7 @@ export function withExplicitSslMode(connectionString: string): string {
 // — on Vercel Hobby's 10s function timeout, running the whole sequence on
 // every cold start was enough by itself to time out requests (observed in
 // production as 504s on GET /analise/, no code involved past getDb()).
-const SCHEMA_VERSION = 28;
+const SCHEMA_VERSION = 29;
 
 /**
  * Whether this deployment may change the database structure. Vercel preview
@@ -990,7 +990,7 @@ async function ensureSchema(): Promise<void> {
         -- NULL = sem prazo
         ends_on DATE,
         value_cents BIGINT,
-        -- mensal | unico
+        -- mensal | unico | exito (v29)
         billing TEXT NOT NULL DEFAULT 'mensal',
         -- vigente | encerrado | cancelado
         status TEXT NOT NULL DEFAULT 'vigente',
@@ -1525,6 +1525,43 @@ async function ensureSchema(): Promise<void> {
     await db.query(`ALTER TABLE internal_users ADD COLUMN IF NOT EXISTS totp_last_step BIGINT`);
     await db.query(`ALTER TABLE crm_contacts ADD COLUMN IF NOT EXISTS anonymized_at TIMESTAMPTZ`);
     await done(28);
+  }
+
+  if (current < 29) {
+    // v29 — Contrato por êxito: a client who pays a percentage of each deal
+    // it closes (optionally an entry, kept in one_time_cents), received in
+    // installments. Each closing ("fechamento") is a row with the percentage,
+    // installments and first month as they were then, so editing the
+    // contract later never rewrites what was already earned. Only additions.
+    await db.query(`
+      ALTER TABLE crm_contracts
+        ADD COLUMN IF NOT EXISTS success_pct NUMERIC(6,3) CHECK (success_pct > 0 AND success_pct <= 100),
+        ADD COLUMN IF NOT EXISTS success_installments SMALLINT CHECK (success_installments BETWEEN 1 AND 60),
+        -- 0 = first installment in the month of the closing, 1 = in the following month
+        ADD COLUMN IF NOT EXISTS success_first_offset SMALLINT CHECK (success_first_offset IN (0, 1))
+    `);
+    await db.query(`
+      CREATE TABLE IF NOT EXISTS crm_contract_wins (
+        id TEXT PRIMARY KEY,
+        contract_id TEXT NOT NULL REFERENCES crm_contracts (id) ON DELETE CASCADE,
+        closed_on DATE NOT NULL,
+        deal_cents BIGINT NOT NULL CHECK (deal_cents > 0),
+        pct NUMERIC(6,3) NOT NULL CHECK (pct > 0 AND pct <= 100),
+        fee_cents BIGINT NOT NULL CHECK (fee_cents >= 0),
+        installments SMALLINT NOT NULL CHECK (installments BETWEEN 1 AND 60),
+        first_offset SMALLINT NOT NULL DEFAULT 0 CHECK (first_offset IN (0, 1)),
+        description TEXT,
+        created_by TEXT REFERENCES internal_users (id) ON DELETE SET NULL,
+        created_by_name TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        -- never deleted: a wrong entry is removed with a reason and stays in the history
+        removed_at TIMESTAMPTZ,
+        removed_by_name TEXT,
+        remove_reason TEXT
+      )
+    `);
+    await db.query(`CREATE INDEX IF NOT EXISTS crm_contract_wins_contract_idx ON crm_contract_wins (contract_id, closed_on)`);
+    await done(29);
   }
 }
 

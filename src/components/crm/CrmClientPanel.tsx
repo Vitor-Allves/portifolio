@@ -9,6 +9,7 @@ import {
   formatBRL,
   monthLabel,
   monthTitle,
+  successTermsText,
   type CrmClientDetail,
   type CrmClientReport,
   type CrmContract,
@@ -20,6 +21,7 @@ import { OwnerAvatar } from "./CrmOwnerAvatar";
 import { Mascot } from "./crm-brand";
 import { TagChips, useCatalog } from "./crm-catalog-context";
 import { brDay, centsToInput } from "./crm-fields";
+import CrmContractWins from "./CrmContractWins";
 import { dateTime, todaySp } from "./crm-format";
 import { shiftMonth } from "./CrmFollowUpView";
 import { ClientStatusChip, clientEventText, contractDue, contractValue } from "./crm-client-ui";
@@ -356,7 +358,11 @@ export default function CrmClientPanel({
                                   <span className="block text-[13px] font-semibold">{k.services.map((s) => label("service", s)).join(", ") || "Sem serviço"}</span>
                                   <span className="block text-[11.5px] text-crm-dim">
                                     {brDay(k.startsOn)} → {k.endsOn ? brDay(k.endsOn) : "sem prazo"}
-                                    {k.valueCents !== null ? ` · ${contractValue(k.valueCents, k.billing)}` : ""}
+                                    {k.billing === "exito"
+                                      ? ` · êxito ${successTermsText(k.successPct, k.successInstallments, k.successFirstOffset)}${k.oneTimeCents !== null ? ` · entrada de ${formatBRL(k.oneTimeCents)}` : ""}`
+                                      : k.valueCents !== null
+                                        ? ` · ${contractValue(k.valueCents, k.billing)}`
+                                        : ""}
                                     {k.dealTitle ? ` · da oportunidade “${k.dealTitle}”` : ""}
                                   </span>
                                   {k.notes && <span className="block text-[11.5px] text-crm-faint whitespace-pre-wrap">{k.notes}</span>}
@@ -371,6 +377,15 @@ export default function CrmClientPanel({
                                   Editar
                                 </button>
                               )}
+                              <CrmContractWins
+                                clientId={client.id}
+                                contract={k}
+                                canEdit={canEdit && caps.seeContractValues}
+                                onSaved={(c) => {
+                                  setClient(c);
+                                  onChanged();
+                                }}
+                              />
                               <CrmContractDetails
                                 clientId={client.id}
                                 contract={k}
@@ -455,6 +470,10 @@ function ContractForm({
   const [endsOn, setEndsOn] = useState(contract?.endsOn ?? "");
   const [value, setValue] = useState(centsToInput(contract?.valueCents ?? null));
   const [billing, setBilling] = useState<string>(contract?.billing ?? "mensal");
+  const [successPct, setSuccessPct] = useState(contract?.successPct != null ? String(contract.successPct).replace(".", ",") : "");
+  const [successInstallments, setSuccessInstallments] = useState(String(contract?.successInstallments ?? 1));
+  const [successFirst, setSuccessFirst] = useState(String(contract?.successFirstOffset ?? 0));
+  const [entry, setEntry] = useState(centsToInput(contract?.billing === "exito" ? (contract?.oneTimeCents ?? null) : null));
   const [status, setStatus] = useState<string>(contract?.status ?? "vigente");
   const [notes, setNotes] = useState(contract?.notes ?? "");
   const [busy, setBusy] = useState(false);
@@ -469,7 +488,12 @@ function ContractForm({
         e.preventDefault();
         setBusy(true);
         const body: Record<string, unknown> = { services, startsOn, endsOn: endsOn || null, billing, notes };
-        if (showValues) body.value = value;
+        if (billing === "exito") {
+          body.successPct = successPct;
+          body.successInstallments = Number(successInstallments);
+          body.successFirst = Number(successFirst);
+          if (showValues) body.entry = entry;
+        } else if (showValues) body.value = value;
         if (contract) body.status = status;
         await onSave(body);
         setBusy(false);
@@ -500,7 +524,7 @@ function ContractForm({
           <span className={CRM_LABEL}>Fim</span>
           <input type="date" value={endsOn} onChange={(e) => setEndsOn(e.target.value)} aria-label="Fim do contrato" className={`${CRM_INPUT} mt-1`} />
         </label>
-        {showValues && (
+        {showValues && billing !== "exito" && (
           <label className="block min-w-0">
             <span className={CRM_LABEL}>Valor (R$)</span>
             <input value={value} onChange={(e) => setValue(e.target.value)} inputMode="decimal" placeholder="0,00" aria-label="Valor do contrato" className={`${CRM_INPUT} mt-1`} />
@@ -529,10 +553,39 @@ function ContractForm({
           </label>
         )}
       </div>
+      {billing === "exito" && (
+        <fieldset className="grid grid-cols-2 sm:grid-cols-4 gap-2 rounded-lg border border-crm-line bg-crm-card p-2">
+          <legend className={`${CRM_LABEL} px-1`}>Êxito: a Legado recebe um percentual de cada contrato que o cliente fechar</legend>
+          <label className="block min-w-0">
+            <span className={CRM_LABEL}>Percentual (%)</span>
+            <input value={successPct} onChange={(e) => setSuccessPct(e.target.value)} required inputMode="decimal" placeholder="Ex.: 2" aria-label="Percentual do êxito" className={`${CRM_INPUT} mt-1`} />
+          </label>
+          <label className="block min-w-0">
+            <span className={CRM_LABEL}>Parcelas</span>
+            <input type="number" min={1} max={60} value={successInstallments} onChange={(e) => setSuccessInstallments(e.target.value)} aria-label="Parcelas do êxito" className={`${CRM_INPUT} mt-1`} />
+          </label>
+          <label className="block min-w-0">
+            <span className={CRM_LABEL}>Primeira parcela</span>
+            <select value={successFirst} onChange={(e) => setSuccessFirst(e.target.value)} aria-label="Primeira parcela do êxito" className={`${CRM_INPUT} mt-1`}>
+              <option value="0">No mês do fechamento</option>
+              <option value="1">No mês seguinte</option>
+            </select>
+          </label>
+          {showValues && (
+            <label className="block min-w-0">
+              <span className={CRM_LABEL}>Entrada (R$)</span>
+              <input value={entry} onChange={(e) => setEntry(e.target.value)} inputMode="decimal" placeholder="Opcional" aria-label="Entrada do contrato" className={`${CRM_INPUT} mt-1`} />
+            </label>
+          )}
+          <p className="col-span-2 sm:col-span-4 text-[11px] text-crm-faint">
+            Cada fechamento do cliente é registrado no contrato; o CRM calcula o êxito e as parcelas. A entrada conta no mês de início do contrato.
+          </p>
+        </fieldset>
+      )}
       <textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={2} maxLength={1000} aria-label="Observações do contrato" placeholder="Observações do contrato (reajuste, multa, entregas...)" className={CRM_INPUT} />
       <p className="text-[11px] text-crm-faint">Sem data de fim = contrato sem prazo. Contratos não são apagados: encerre ou cancele.</p>
       <div className="flex gap-2">
-        <button type="submit" disabled={busy || services.length === 0 || !startsOn} className={CRM_BTN_PRIMARY}>
+        <button type="submit" disabled={busy || services.length === 0 || !startsOn || (billing === "exito" && !successPct.trim())} className={CRM_BTN_PRIMARY}>
           {busy ? "Salvando..." : contract ? "Salvar contrato" : "Registrar contrato"}
         </button>
         <button type="button" onClick={onCancel} className={CRM_BTN_OUTLINE}>

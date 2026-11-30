@@ -54,7 +54,7 @@ async function structure(name) {
   const cons = await query(name, `SELECT conname, pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE connamespace = 'public'::regnamespace ORDER BY 1`);
   return JSON.stringify({ cols, idx, cons });
 }
-const LATEST = 28;
+const LATEST = 29;
 
 // The task types v9 seeded (the rest of DEFAULT_OPTIONS.task_kind came with v13).
 const V9_TASK_KINDS = ["ligacao", "reuniao", "whatsapp", "email", "tarefa"];
@@ -63,8 +63,19 @@ const V9_TASK_KINDS = ["ligacao", "reuniao", "whatsapp", "email", "tarefa"];
 const V21_REASONS = ["preco", "desistencia", "sem_interesse", "contato_invalido", "desqualificado", "duplicado", "retornar", "aguardando_decisao", "aguardando_orcamento", "retomar_data"];
 const V9_REASON_LABELS = { sem_orcamento: "Sem orçamento", concorrente: "Escolheu outra empresa", sem_resposta: "Parou de responder", sem_perfil: "Sem perfil para o serviço", adiou: "Adiou o projeto", outro: "Outro" };
 
-// Back to v27: undo exactly what v28 (2FA e LGPD) added.
+// Back to v28: undo exactly what v29 (contrato por êxito) added.
+async function downgradeToV28(name) {
+  await query(
+    name,
+    `DROP TABLE crm_contract_wins;
+     ALTER TABLE crm_contracts DROP COLUMN success_pct, DROP COLUMN success_installments, DROP COLUMN success_first_offset;
+     DELETE FROM schema_migrations WHERE version = 29;`
+  );
+}
+
+// Back to v27: undo exactly what v29 and v28 (2FA e LGPD) added.
 async function downgradeToV27(name) {
+  await downgradeToV28(name);
   await query(name, `ALTER TABLE internal_users DROP COLUMN totp_last_step; ALTER TABLE crm_contacts DROP COLUMN anonymized_at; DELETE FROM schema_migrations WHERE version = 28;`);
 }
 
@@ -458,6 +469,22 @@ ok(
   (await query(db25, `SELECT (SELECT count(*) FROM internal_users WHERE totp_last_step IS NOT NULL) + (SELECT count(*) FROM crm_contacts WHERE anonymized_at IS NOT NULL) AS n`))[0].n === "0",
   "v28: no 2FA step kept, no contact anonymized"
 );
+// v29: existing contracts keep their billing and have no success terms; no closing yet.
+await downgradeToV28(db25);
+await query(db25, `INSERT INTO crm_companies (id, name, name_key) VALUES ('co-x', 'Cliente X', 'cliente x') ON CONFLICT DO NOTHING`);
+await query(db25, `INSERT INTO crm_clients (id, company_id, status) VALUES ('cl-x', 'co-x', 'ativo') ON CONFLICT DO NOTHING`);
+await query(db25, `INSERT INTO crm_contracts (id, client_id, starts_on, value_cents, billing) VALUES ('k-x', 'cl-x', '2026-05-01', 249700, 'mensal')`);
+ok(migrate(db25, { VERCEL_ENV: "production" }).version === LATEST, `production upgrades v28 → v${LATEST}`);
+const kx = (await query(db25, `SELECT billing, value_cents, success_pct, success_installments, success_first_offset FROM crm_contracts WHERE id = 'k-x'`))[0];
+ok(kx.billing === "mensal" && kx.value_cents === "249700" && kx.success_pct === null && kx.success_installments === null && kx.success_first_offset === null, "v29: an existing contract is untouched");
+ok((await query(db25, `SELECT count(*)::int AS n FROM crm_contract_wins`))[0].n === 0, "v29: no closings yet");
+let refusedPct = false;
+try {
+  await query(db25, `UPDATE crm_contracts SET success_pct = 0 WHERE id = 'k-x'`);
+} catch {
+  refusedPct = true;
+}
+ok(refusedPct, "v29: a success percentage must be above zero");
 await admin(`DROP DATABASE IF EXISTS ${db25} WITH (FORCE)`);
 
 await admin(`DROP DATABASE IF EXISTS ${A} WITH (FORCE)`);

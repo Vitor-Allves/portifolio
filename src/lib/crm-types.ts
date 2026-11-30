@@ -995,11 +995,58 @@ export function contractStatusLabel(id: string | null | undefined): string {
 export const CRM_CONTRACT_BILLINGS = [
   { id: "mensal", label: "Mensal" },
   { id: "unico", label: "Valor único" },
+  { id: "exito", label: "Êxito (% dos fechamentos)" },
 ] as const;
 export type CrmContractBilling = (typeof CRM_CONTRACT_BILLINGS)[number]["id"];
 export function isCrmContractBilling(value: unknown): value is CrmContractBilling {
   return CRM_CONTRACT_BILLINGS.some((t) => t.id === value);
 }
+export function contractBillingLabel(id: string | null | undefined): string {
+  return id === "mensal" ? "Mensal" : id === "unico" ? "Valor único" : id === "exito" ? "Êxito" : "";
+}
+
+/** "1% · 13 parcelas a partir do mês seguinte" — the terms of a success contract. */
+export function successTermsText(pct: number | null, installments: number | null, firstOffset: number | null): string {
+  if (pct === null) return "";
+  const n = installments ?? 1;
+  const pctText = `${pct.toLocaleString("pt-BR", { maximumFractionDigits: 3 })}%`;
+  const when = firstOffset === 1 ? "a partir do mês seguinte" : "a partir do mês do fechamento";
+  return n === 1 ? `${pctText} · à vista, ${firstOffset === 1 ? "no mês seguinte" : "no mês do fechamento"}` : `${pctText} · ${n} parcelas ${when}`;
+}
+
+const addMonth = (month: string, n: number) => {
+  const [y, m] = month.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1 + n, 1)).toISOString().slice(0, 7);
+};
+
+/**
+ * When a closing's success fee is received: `installments` equal parts (the
+ * cents left over go to the last one), one per month, starting in the month
+ * of the closing (firstOffset 0) or the next one (1).
+ */
+export function successSchedule(feeCents: number, installments: number, closedOn: string, firstOffset: number): { month: string; cents: number }[] {
+  const n = Math.max(1, Math.trunc(installments));
+  const part = Math.floor(feeCents / n);
+  const start = addMonth(closedOn.slice(0, 7), firstOffset === 1 ? 1 : 0);
+  return Array.from({ length: n }, (_, i) => ({ month: addMonth(start, i), cents: i === n - 1 ? feeCents - part * (n - 1) : part }));
+}
+
+/** One deal the client closed, under a success contract (v29). Money is null for whoever doesn't see contract values. */
+export type CrmContractWin = {
+  id: string;
+  closedOn: string;
+  description: string | null;
+  dealCents: number | null;
+  pct: number;
+  feeCents: number | null;
+  installments: number;
+  firstOffset: number;
+  createdByName: string | null;
+  createdAt: string;
+  removedAt: string | null;
+  removedByName: string | null;
+  removeReason: string | null;
+};
 
 /** "Vence em 30 / 60 dias" and "Vencido" in the Clientes filter. */
 export const CRM_RENEWAL_FILTERS = [
@@ -1045,6 +1092,14 @@ export type CrmContract = {
   signedFileId: string | null;
   signedFileName: string | null;
   signedOn: string | null;
+  /** Êxito (v29): percentage of each closing, installments and first month (0 = month of the closing, 1 = next). */
+  successPct: number | null;
+  successInstallments: number | null;
+  successFirstOffset: number | null;
+  /** The client's closings under this contract, newest first (removed ones included, marked). */
+  wins: CrmContractWin[];
+  /** Totals of the closings not removed; null when not a success contract or values are hidden. */
+  successTotals: { dealsCents: number; feeCents: number; receivedCents: number; toReceiveCents: number } | null;
 };
 
 export type CrmClientRow = {
@@ -1075,7 +1130,21 @@ export type CrmClientRow = {
 
 export type CrmClientEvent = {
   id: string;
-  kind: "created" | "edited" | "status" | "contract_added" | "contract_edited" | "note" | "report" | "intelligence" | "onboarding" | "deliverable" | "satisfaction" | "contract_details";
+  kind:
+    | "created"
+    | "edited"
+    | "status"
+    | "contract_added"
+    | "contract_edited"
+    | "note"
+    | "report"
+    | "intelligence"
+    | "onboarding"
+    | "deliverable"
+    | "satisfaction"
+    | "contract_details"
+    | "contract_win"
+    | "contract_win_removed";
   payload: Record<string, unknown>;
   userName: string | null;
   createdAt: string;

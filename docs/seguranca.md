@@ -188,7 +188,7 @@ inclusive valores e etapas das oportunidades.
 | Outras dependências vulneráveis (`@vercel/functions`, `sharp`, `zod`…) | Alta | **Corrigido** (`npm audit` zerado) |
 | Testes fora do repositório, sem verificação automática | Alta | **Corrigido**: `tests/` + CI |
 | Sem execução agendada no servidor (automações, filas) | Alta | Em parte: `/api/cron/automations` e `/api/cron/scheduled-messages` prontos, só aceitam `Bearer <CRON_SECRET>` e ficam desligados sem a variável; falta aprovar o agendamento na Vercel e criar `CRON_SECRET`. Mensagens agendadas também saem pela consulta do sino de quem estiver com o CRM aberto |
-| Plano Hobby da Vercel é para uso não comercial | Alta | Pendente: decisão de plano |
+| Plano Hobby da Vercel é para uso não comercial | Alta | **Resolvido** (30/11/2026): projeto no plano Pro. Com ele dá para ligar o agendamento frequente (falta `CRON_SECRET`) e a Skew Protection |
 | 2FA não obrigatório para Administrador/Gestor do CRM | Média | **Corrigido** para Administradores (Fase 2); Gestor fica opcional |
 | Código 2FA pode ser reutilizado dentro da mesma janela de 30s | Baixa | **Corrigido** (evolução v1.0): último passo aceito guardado por pessoa (v28) |
 | Limite de tentativas por instância, não global | Média | Pendente (exige Redis/Upstash) |
