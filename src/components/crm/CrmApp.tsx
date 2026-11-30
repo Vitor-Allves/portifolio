@@ -295,6 +295,29 @@ function CrmAppInner({
   const [inbox, setInbox] = useState(initialInbox);
   const [quickReplies, setQuickReplies] = useState(initialQuickReplies);
   const [view, setView] = useState<CrmView>("dashboard");
+  // A newer release went live while this tab was open: offer a reload (never forced: someone may be typing).
+  const [newRelease, setNewRelease] = useState(false);
+  useEffect(() => {
+    const mine = process.env.CRM_BUILD_ID;
+    if (!mine) return;
+    let stopped = false;
+    const check = () => {
+      if (stopped || document.visibilityState !== "visible") return;
+      fetch("/api/crm/version/", { cache: "no-store" })
+        .then((res) => (res.ok ? (res.json() as Promise<{ build?: string }>) : null))
+        .then((v) => {
+          if (!stopped && v?.build && v.build !== mine) setNewRelease(true);
+        })
+        .catch(() => {});
+    };
+    const timer = setInterval(check, 5 * 60_000);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, []);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(initialSidebarCollapsed);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   // The conversation open beside the Conversas list (wide screens only).
@@ -556,6 +579,16 @@ function CrmAppInner({
         </header>
 
       <div className="px-4 sm:px-6 py-5 space-y-4">
+        {newRelease && (
+          <div className="flex flex-wrap items-center gap-3 rounded-xl border border-crm-accent/30 bg-crm-accent/[0.06] px-4 py-2.5 text-[12.5px]" role="status">
+            <span className="text-crm-text">
+              <strong>O CRM foi atualizado.</strong> Recarregue a página para usar a versão nova (o que você já salvou continua aqui).
+            </span>
+            <button type="button" onClick={() => window.location.reload()} className="ml-auto text-[12.5px] font-semibold text-crm-accent hover:opacity-80">
+              Recarregar
+            </button>
+          </div>
+        )}
         {totpPending && (
           <div className="flex flex-wrap items-center gap-3 rounded-xl border border-crm-amber/35 bg-crm-amber/[0.08] px-4 py-2.5 text-[12.5px]" role="alert">
             <span className="text-crm-text">

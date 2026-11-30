@@ -73,6 +73,8 @@ ok(
   (await panel.getByLabel("Mensagem", { exact: true }).inputValue()) === "Oi Eva, aqui é o Vitor, gestor da conta",
   "Enter doesn't take over someone else's conversation: that stays a click",
 );
+await panel.getByRole("alert").getByText(/Para responder, clique em “Assumir e responder”/).waitFor();
+ok(true, "…and Enter says how to take it over");
 await panel.getByRole("button", { name: "Assumir e responder" }).click();
 await bar.getByText(/Você está atendendo desde/).waitFor();
 ok(true, "\"Assumir e responder\" takes it over");
@@ -98,8 +100,8 @@ await list.getByLabel("Filtrar por atendimento").selectOption("mine");
 await list.getByRole("button", { name: /Bruno Souza/ }).waitFor({ state: "detached" });
 ok(await list.getByRole("button", { name: /Eva Prado/ }).isVisible(), "filter: meus atendimentos");
 
-// ---- phone + dark ----
-const { page: p } = await login(browser, "vitor", { width: 390, height: 844, dark: true, errors });
+// ---- phone + dark (a real phone: touch only) ----
+const { page: p } = await login(browser, "vitor", { width: 390, height: 844, dark: true, mobile: true, errors });
 await p.getByRole("button", { name: "Abrir menu" }).click();
 await go(p, "Conversas");
 await p.getByRole("region", { name: "Conversas" }).getByRole("button", { name: /Eva Prado/ }).waitFor();
@@ -109,6 +111,14 @@ await p.getByRole("dialog", { name: "Contato Eva Prado" }).getByRole("region", {
 await p.waitForTimeout(300);
 ok((await p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0, "conversation: no horizontal scroll on the phone");
 await shot(p, "f4e1-conversa-celular-escuro");
+// On a phone's keyboard there's no Shift: Enter breaks the line and the Enviar button sends.
+const phoneBox = p.getByRole("dialog", { name: "Contato Eva Prado" }).getByLabel("Mensagem", { exact: true });
+const beforePhone = await outbound();
+await phoneBox.fill("Linha um");
+await phoneBox.press("Enter");
+await phoneBox.pressSequentially("linha dois");
+await p.waitForTimeout(500);
+ok((await phoneBox.inputValue()) === "Linha um\nlinha dois" && (await outbound()) === beforePhone, "phone: Enter breaks the line, nothing is sent");
 
 ok(errors.length === 0, `no page errors (${errors.join(" | ")})`);
 await browser.close();

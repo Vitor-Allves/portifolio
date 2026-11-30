@@ -2,6 +2,12 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   trailingSlash: true,
+  // Which release this bundle is (the commit on Vercel; empty locally): the
+  // CRM, open all day, compares it with the server's and offers a reload
+  // when a newer release is live (see /api/crm/version).
+  env: {
+    CRM_BUILD_ID: process.env.VERCEL_GIT_COMMIT_SHA || process.env.VERCEL_DEPLOYMENT_ID || "",
+  },
   images: {
     unoptimized: true,
   },
