@@ -178,6 +178,11 @@ export default function CrmFinanceView({
               hint={`${f.active.contracts} ${f.active.contracts === 1 ? "contrato ativo" : "contratos ativos"} hoje`}
             />
             <Tile label="Contratado (12 meses)" value={brl(f.contractedNext12Cents)} hint="mensalidades até o fim de cada contrato" />
+            <Tile
+              label="Êxito no período"
+              value={brl(f.success.feeCents)}
+              hint={`${f.success.wins} ${f.success.wins === 1 ? "fechamento" : "fechamentos"} de clientes (${brl(f.success.dealsCents)}) · ${brl(f.success.next12Cents)} a receber em 12 meses`}
+            />
             <Tile label="Previsto no funil" value={brl(f.pipeline.weightedCents)} hint={`ponderado pela probabilidade · bruto ${brl(f.pipeline.cents)}`} />
             <Tile
               label="Descontos"
@@ -214,7 +219,7 @@ export default function CrmFinanceView({
                         <ul className="px-4 pb-3 space-y-1 text-[12.5px]">
                           {items.map((i, n) => (
                             <li key={n} className="flex gap-2">
-                              <span className="flex-1">{`${i.clientName} · contrato nº ${String(i.contractNumber).padStart(4, "0")} · ${i.kind === "mensal" ? "mensalidade" : "valor único"}`}</span>
+                              <span className="flex-1">{`${i.clientName} · contrato nº ${String(i.contractNumber).padStart(4, "0")} · ${i.kind === "mensal" ? "mensalidade" : i.kind === "exito" ? "parcela de êxito" : "valor único"}`}</span>
                               <span className="tabular-nums">{brl(i.cents)}</span>
                             </li>
                           ))}

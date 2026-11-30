@@ -3,6 +3,7 @@
 // Small pieces shared by the Clientes ativos list and the client panel.
 
 import { clientStatusLabel, formatBRL, type CrmClientEvent, type CrmClientStatus, type CrmContractBilling } from "@/lib/crm-types";
+import { brDay } from "./crm-fields";
 
 const CLIENT_STATUS_TONE: Record<CrmClientStatus, string> = {
   onboarding: "bg-crm-accent/10 text-crm-accent border-crm-accent/25",
@@ -58,9 +59,19 @@ export function clientEventText(e: CrmClientEvent): string {
       return changesText(p.changes);
     case "contract_added": {
       const services = Array.isArray(p.services) && p.services.length ? (p.services as string[]).join(", ") : "sem serviço";
+      if (p.billing === "exito") {
+        const entry = typeof p.value === "number" ? ` · entrada de ${formatBRL(p.value)}` : "";
+        return `Novo contrato por êxito: ${services} · ${str(p.period)}${p.success ? ` · ${str(p.success)}` : ""}${entry}`;
+      }
       const value = typeof p.value === "number" ? ` · ${contractValue(p.value, p.billing === "unico" ? "unico" : "mensal")}` : "";
       return `Novo contrato: ${services} · ${str(p.period)}${value}${p.dealTitle ? ` · da oportunidade “${str(p.dealTitle)}”` : ""}`;
     }
+    case "contract_win": {
+      const money = typeof p.value === "number" && typeof p.fee === "number" ? ` · contrato de ${formatBRL(p.value)} → êxito de ${formatBRL(p.fee)}` : "";
+      return `Fechamento de ${brDay(str(p.closedOn))}${p.description ? ` (${str(p.description)})` : ""}${money}${p.terms ? ` · ${str(p.terms)}` : ""}`;
+    }
+    case "contract_win_removed":
+      return `Fechamento de ${brDay(str(p.closedOn))} retirado da conta${p.reason ? `: ${str(p.reason)}` : ""}`;
     case "contract_edited":
       return `${str(p.label) || "Contrato"} — ${changesText(p.changes) || "editado"}`;
     case "note":

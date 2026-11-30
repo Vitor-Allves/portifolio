@@ -506,7 +506,7 @@ export async function runReport(s: CrmSession, id: CrmReportId, q: ReportQuery):
               r.ends_on,
               daysTo(r.ends_on),
               CONTRACT_RENEWALS.find((x) => x.id === r.renewal)?.label ?? "Não informada",
-              r.billing === "unico" ? "Valor único" : "Mensal",
+              r.billing === "unico" ? "Valor único" : r.billing === "exito" ? "Êxito" : "Mensal",
               seeValues && r.value !== null ? n(r.value) : null,
             ],
           })),

@@ -186,6 +186,14 @@ WhatsApp está em [`whatsapp-crm-setup.md`](./whatsapp-crm-setup.md).
   livre ou modelo aprovado (nome, idioma, campos), contato, horário, quem
   agendou, situação (`pendente` → `enviando` → `enviada` ou `falhou`, com o
   motivo; ou `cancelada`, com quem cancelou) e o id da mensagem no WhatsApp.
+- Contrato por êxito (v29): `crm_contracts.billing = 'exito'` com
+  `success_pct` (percentual de cada fechamento do cliente),
+  `success_installments` (1–60) e `success_first_offset` (primeira parcela no
+  mês do fechamento = 0, no seguinte = 1); a entrada fica em `one_time_cents`.
+  `crm_contract_wins` — cada fechamento do cliente: data, valor, e o
+  percentual, o êxito calculado, as parcelas e o primeiro mês **como estavam
+  ao registrar** (mudar o contrato depois não reescreve o que já foi ganho).
+  Nunca é apagado: retirar marca `removed_at`, quem e o motivo.
 - `crm_commission_rules` (v26) — regras de comissão: nome, vendedor (ou
   todos), serviço (ou todos), modalidade (mensalidades, valores únicos ou
   ambos), percentual e quantas mensalidades contam. `crm_contracts.status_changed_at`
@@ -557,6 +565,31 @@ WhatsApp está em [`whatsapp-crm-setup.md`](./whatsapp-crm-setup.md).
    trabalhados ficam e são informados.
 
 ## Registro de alterações
+
+### Contrato por êxito e clientes do Intelligence (schema v29)
+
+- **Contrato por êxito:** além de Mensal e Valor único, o contrato pode ser
+  **Êxito** — a Legado recebe um percentual de cada contrato que o cliente
+  fecha. No contrato: percentual, número de parcelas (1–60), primeira
+  parcela no mês do fechamento ou no seguinte, e uma entrada opcional (conta
+  no mês de início, como valor único).
+- **Fechamentos** (no cartão do contrato): data, valor fechado pelo cliente e
+  descrição. O CRM calcula o êxito (percentual × valor, arredondado ao
+  centavo) e as parcelas (iguais; os centavos que sobram vão na última) e
+  mostra, antes de registrar, quanto e quando entra. Totais do contrato:
+  fechado pelo cliente, êxito da Legado, já vencido (até este mês) e a
+  receber. Um fechamento errado é **retirado** com motivo (fica no histórico,
+  fora da conta). Data futura, antes do início ou depois do fim do contrato
+  é recusada. Quem registra: quem edita o cliente e vê valores de contratos;
+  o histórico esconde os valores de quem não os vê.
+- **Financeiro:** "Êxito no período" (fechamentos e êxito do período, a
+  receber em 12 meses); as parcelas de êxito entram em "Parcelas previstas"
+  e na exportação. Comissões não se aplicam aos fechamentos (só à entrada,
+  pela regra de valores únicos).
+- **Trazer do Intelligence** (Clientes ativos): ver Permissões.
+- Banco v29: só acréscimos (três colunas em `crm_contracts`, a tabela
+  `crm_contract_wins`). Testes: `success-api` (API, Financeiro e tela),
+  `intelligence-import`; o teste de banco confere a v29.
 
 ### Evolução v1.0 — segurança: 2FA de uso único e LGPD (schema v28)
 

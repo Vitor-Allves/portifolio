@@ -33,7 +33,7 @@ export type CrmCommissionRow = {
   commissionCents: number;
 };
 
-export type CrmInstallment = { month: string; clientId: string; clientName: string; contractNumber: number; kind: "mensal" | "unico"; cents: number };
+export type CrmInstallment = { month: string; clientId: string; clientName: string; contractNumber: number; kind: "mensal" | "unico" | "exito"; cents: number };
 
 export type CrmFinance = {
   from: string;
@@ -60,8 +60,10 @@ export type CrmFinance = {
   };
   /** Lost in the period: opportunities (estimated value) and cancelled monthly revenue. */
   lost: { deals: number; dealsCents: number };
-  /** Next 6 months of expected charges. */
+  /** Next 6 months of expected charges (monthly, one-time and success-fee installments). */
   installments: CrmInstallment[];
+  /** Êxito (v29): closings of the clients in the period (deal value and the Legado's fee), and the installments due in the next 12 months. */
+  success: { wins: number; dealsCents: number; feeCents: number; next12Cents: number };
   commissions: {
     rows: CrmCommissionRow[];
     bySeller: { sellerId: string | null; sellerName: string | null; contracts: number; commissionCents: number }[];
