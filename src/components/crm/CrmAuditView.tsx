@@ -44,6 +44,7 @@ const ACTION_LABEL: Record<string, string> = {
   "crm.report_export": "Exportou relatório",
   "crm.goals_change": "Mudou as metas",
   "crm.intelligence_link": "Ligou cliente ao Intelligence",
+  "crm.intelligence_import": "Trouxe clientes do Intelligence",
   "crm.ai_request": "Pediu análise à IA",
   "crm.transfer_request": "Pediu transferência de lead",
   "crm.lgpd_export": "Exportou dados de titular (LGPD)",
@@ -147,7 +148,9 @@ function details(r: AdminRow): string {
     case "crm.goals_change":
       return `${String(m.monthLabel ?? m.month ?? "")} · ${n(m.changed, "meta alterada", "metas alteradas")}`;
     case "crm.client_create":
-      return m.via === "oportunidade" ? "a partir de uma oportunidade ganha" : "a partir da empresa";
+      return m.via === "oportunidade" ? "a partir de uma oportunidade ganha" : m.via === "intelligence" ? "trazido do Legado Intelligence" : "a partir da empresa";
+    case "crm.intelligence_import":
+      return `${n(m.created, "cliente criado", "clientes criados")} · ${n(m.linked, "ligado", "ligados")} · ${n(m.skipped, "ignorado", "ignorados")}`;
     case "crm.client_update":
       return [m.status ? `situação: ${String(m.status)}${m.reason ? ` (${String(m.reason)})` : ""}` : "", m.owner ? `responsável: ${String(m.owner)}` : ""].filter(Boolean).join(" · ") || "—";
     case "crm.contract_change":

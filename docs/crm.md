@@ -269,6 +269,16 @@ WhatsApp está em [`whatsapp-crm-setup.md`](./whatsapp-crm-setup.md).
   liga, sincroniza ou vê os números quem lá vê todas as contas de anúncio do
   cliente. Investimento e custos seguem "ver valores".
 
+  **Trazer do Intelligence** (Clientes ativos, Administrador e Gestor): os
+  clientes do Intelligence que ainda não estão no CRM viram clientes ativos
+  já ligados, num clique. Uma empresa com o mesmo nome é reaproveitada; um
+  cliente que já existia só ganha a ligação; cliente revogado no
+  Intelligence, fora do acesso da pessoa ou com a empresa arquivada fica de
+  fora, com o motivo. A data de início fica em branco (preencha no cadastro)
+  e os contratos são registrados depois. Pedir de novo não cria nada
+  repetido. Fica no histórico do cliente e na auditoria
+  (`crm.intelligence_import` e `crm.client_create` com `via: intelligence`).
+
   **Assistente de IA (Fase 7):** "Pedir resumos e análises ao assistente de
   IA" — Administrador e Gestor por padrão; outros perfis por exceção. Só
   funciona com a IA configurada no servidor (`ANTHROPIC_API_KEY`).
