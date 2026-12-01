@@ -21,6 +21,7 @@ import { writeAudit } from "./audit-log";
 import { CrmConflictError, CrmForbiddenError, CrmInputError, CrmNotFoundError, iso } from "./crm-core";
 import { canAct, requireCap, visibleTo, type CrmSession } from "./crm-access";
 import { getDashboardData } from "./meta-ads";
+import { isGoogleAccountId } from "./google-ads-types";
 import { costPerConversation, cpc, cpm, ctr, sumTotals } from "./metrics";
 import { shiftDay } from "./crm-dashboard";
 import { isMonth, type CrmClientMedia, type CrmIntelligenceClient, type CrmMediaCampaign, type CrmMediaSync, type CrmMediaTotals } from "./crm-types";
@@ -219,14 +220,19 @@ export async function syncClientMedia(s: CrmSession, clientId: string, month: un
   const [y, m] = month.split("-").map(Number);
   const last = shiftDay(m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, "0")}-01`, -1);
   const to = last < today ? last : today;
-  const data = await getDashboardData({ kind: "custom", range: { since: from, until: to } }, accountIds);
+  // Media in the CRM still comes from Meta only: a client's Google Ads
+  // accounts ("gads_…", see google-ads-types.ts) are left out here instead
+  // of being reported as accounts Meta couldn't read.
+  const metaIds = accountIds.filter((a) => !isGoogleAccountId(a));
+  if (metaIds.length === 0) throw new CrmInputError("Esse cliente só tem contas do Google Ads: a mídia no CRM ainda vem só da Meta.");
+  const data = await getDashboardData({ kind: "custom", range: { since: from, until: to } }, metaIds);
   const read = new Set(data.accounts.map((a) => a.id));
   const failed = new Set(data.partialAccounts.map((a) => a.id));
-  const missing = accountIds.filter((a) => !read.has(a) || failed.has(a));
-  if (missing.length === accountIds.length) {
+  const missing = metaIds.filter((a) => !read.has(a) || failed.has(a));
+  if (missing.length === metaIds.length) {
     throw new CrmInputError("Nenhuma conta de anúncio deste cliente pôde ser lida no Meta agora. Confira o acesso no Intelligence e tente de novo.");
   }
-  const scope = new Set(accountIds);
+  const scope = new Set(metaIds);
   const campaigns = data.campaigns.filter((x) => scope.has(x.accountId));
   const sum = sumTotals(campaigns);
   const reach = data.accountReach.filter((r) => scope.has(r.accountId)).reduce((acc, r) => acc + r.reach, 0);
@@ -258,7 +264,7 @@ export async function syncClientMedia(s: CrmSession, clientId: string, month: un
   await db.query(
     `INSERT INTO crm_media_syncs (id, client_id, client_access_id, client_access_label, month, period_from, period_to, source, account_ids, missing_accounts, totals, campaigns, synced_by, synced_by_name)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
-    [randomUUID(), clientId, c.client_access_id, c.label ?? "", from, from, to, MEDIA_SOURCE, accountIds, missing, JSON.stringify(totals), JSON.stringify(rows), s.userId, s.userName]
+    [randomUUID(), clientId, c.client_access_id, c.label ?? "", from, from, to, MEDIA_SOURCE, metaIds, missing, JSON.stringify(totals), JSON.stringify(rows), s.userId, s.userName]
   );
   return getClientMedia(s, clientId, month);
 }
