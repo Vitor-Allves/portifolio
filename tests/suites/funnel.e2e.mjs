@@ -83,7 +83,11 @@ ok(await rep.getByText("1 reaberta", { exact: false }).isVisible(), "this month:
 ok(await rep.getByRole("table", { name: "Encerramentos por motivo" }).getByText("Sem interesse").isVisible(), "by reason");
 ok(await rep.getByRole("table", { name: "Encerramentos por vendedor" }).getByRole("rowheader", { name: "João" }).isVisible(), "by seller");
 ok((await rep.getByRole("link", { name: "Baixar PDF" }).getAttribute("href"))?.includes("format=pdf"), "PDF and planilha to download");
-await rep.getByLabel("Período").selectOption("mes_passado");
+// October 2026 by its dates (the fixture's month), not "mês passado": that
+// stopped being October on 2026-12-01.
+await rep.getByLabel("Período").selectOption("custom");
+await rep.getByLabel("Data inicial").fill("2026-10-01");
+await rep.getByLabel("Data final").fill("2026-10-31");
 await rep.getByRole("table", { name: "Oportunidades encerradas" }).getByRole("button", { name: "d2" }).waitFor();
 ok(await rep.getByRole("table", { name: "Encerramentos por motivo" }).getByText("Fechamento com concorrente").isVisible(), "October: the loss to a competitor");
 await rep.getByRole("button", { name: /Perda comercial/ }).click();
