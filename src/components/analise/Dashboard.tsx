@@ -6,13 +6,14 @@ import type { AdSetInsight, CampaignInsight, DashboardData, Period } from "@/lib
 import type { ClientPermissions, ResolvedReportSettings } from "@/lib/client-permissions";
 import type { ReportIndicatorId } from "@/lib/report-indicators";
 import { objectiveLabel, statusLabel, buildDisplayNameMap } from "@/lib/campaign-labels";
-import { formatCurrencyBRL, formatInteger, formatPercent } from "@/lib/format";
+import { formatCurrencyBRL, formatDecimalCount, formatInteger, formatPercent } from "@/lib/format";
 import {
   sumTotals,
   ctr,
   cpc,
   cpm,
   costPerConversation,
+  costPerGoogleConversion,
   pctChange,
   aggregateDailyByDate,
   primaryResultKind,
@@ -42,11 +43,12 @@ import StrategicInsightsCompact from "./StrategicInsightsCompact";
 import IntelligenceBanner from "./IntelligenceBanner";
 import ReportsPanel from "./ReportsPanel";
 import IntegrationsPanel from "./IntegrationsPanel";
-import GoogleAdsPanel from "./GoogleAdsPanel";
 import { MascotTabBanner, MascotState } from "./Mascot";
 import ConsultantWhatsAppButton from "./ConsultantWhatsAppButton";
 import type { ConsultantInfo } from "@/lib/consultant-whatsapp";
 import BudgetCard from "./BudgetCard";
+import PlatformSplit from "./PlatformSplit";
+import { matchesPlatform, platformOfAccount, sanitizePlatformFilter, type PlatformFilter } from "@/lib/ad-platforms";
 
 type DashboardProps = {
   initialData: DashboardData;
@@ -62,10 +64,8 @@ type DashboardProps = {
   reportSettings: ResolvedReportSettings;
   /** The global "uso interno" flag list (admin-set, see internal-indicators.ts) — which indicator ids the Montar relatório drawer must show locked/with a warning. */
   internalIndicatorIds: ReportIndicatorId[];
-  /** GOOGLE_ADS_* credentials are set on the server — drives the Integrações card. */
+  /** GOOGLE_ADS_* credentials are set on the server — drives the Integrações card. Google Ads data itself comes inside initialData (ads-data.ts). */
   googleAdsConfigured: boolean;
-  /** Configured AND this viewer may see at least one Google Ads account — drives whether the "Google Ads" section exists at all. */
-  googleAdsEnabled: boolean;
 };
 
 const fadeUp: Variants = {
@@ -79,6 +79,13 @@ const fadeUp: Variants = {
 
 const NONE_KEY = OBJECTIVE_NONE_KEY;
 
+const META_ONLY_KPIS = new Set<KpiId>(["conversations", "costPerConversation", "reach", "linkClicks"]);
+
+/** Restores a previous session's Plataforma choice (anything unknown reads as "Meta + Google"). */
+function restorePlatform(value: unknown, setter: (next: PlatformFilter) => void) {
+  setter(sanitizePlatformFilter(value));
+}
+
 /** localStorage key for remembering the live dashboard's own filter selection (not the same thing as a saved report template) — restores on reload, survives switching between Visão geral/Campanhas/etc. since those never unmount this component anyway. */
 const FILTERS_STORAGE_KEY = "legado-analise-filters-v1";
 
@@ -90,6 +97,7 @@ type PersistedFilters = {
   adSetFilter: string[] | null;
   objectiveFilter: string[] | null;
   statusFilter: string[] | null;
+  platformFilter?: PlatformFilter;
 };
 
 function uniqueOptions(campaigns: CampaignInsight[], key: (c: CampaignInsight) => string, label: (c: CampaignInsight) => string) {
@@ -109,11 +117,31 @@ function uniqueAdSetOptions(adSets: AdSetInsight[]) {
   return [...seen.entries()].map(([id, l]) => ({ id, label: l }));
 }
 
-type DailyAgg = { spend: number; impressions: number; clicks: number; linkClicks: number; conversations: number | null; reach: number };
+type DailyAgg = {
+  spend: number;
+  impressions: number;
+  clicks: number;
+  linkClicks: number;
+  conversations: number | null;
+  reach: number;
+  googleConversions?: number | null;
+};
 
 function sparklineFor(
   daily: DailyAgg[],
-  metric: "spend" | "impressions" | "clicks" | "ctr" | "cpc" | "cpm" | "linkClicks" | "conversations" | "costPerConversation" | "reach"
+  metric:
+    | "spend"
+    | "impressions"
+    | "clicks"
+    | "ctr"
+    | "cpc"
+    | "cpm"
+    | "linkClicks"
+    | "conversations"
+    | "costPerConversation"
+    | "reach"
+    | "googleConversions"
+    | "costPerGoogleConversion"
 ) {
   return daily.map((d) => {
     switch (metric) {
@@ -137,6 +165,10 @@ function sparklineFor(
         return d.conversations !== null && d.conversations > 0 ? d.spend / d.conversations : 0;
       case "reach":
         return d.reach;
+      case "googleConversions":
+        return d.googleConversions ?? 0;
+      case "costPerGoogleConversion":
+        return d.googleConversions && d.googleConversions > 0 ? d.spend / d.googleConversions : 0;
     }
   });
 }
@@ -152,15 +184,10 @@ export default function Dashboard({
   reportSettings,
   internalIndicatorIds,
   googleAdsConfigured,
-  googleAdsEnabled,
 }: DashboardProps) {
   const hiddenFilterIds = useMemo(() => new Set<string>(clientPermissions?.hiddenFilters ?? []), [clientPermissions]);
   const hiddenColumnIds = useMemo(() => new Set<string>(clientPermissions?.hiddenColumns ?? []), [clientPermissions]);
-  const hiddenSectionIds = useMemo(() => {
-    const hidden = new Set<string>(clientPermissions?.hiddenSections ?? []);
-    if (!googleAdsEnabled) hidden.add("googleAds");
-    return hidden;
-  }, [clientPermissions, googleAdsEnabled]);
+  const hiddenSectionIds = useMemo(() => new Set<string>(clientPermissions?.hiddenSections ?? []), [clientPermissions]);
 
   const [data, setData] = useState(initialData);
   const [period, setPeriod] = useState<Period>(initialData.period);
@@ -169,14 +196,7 @@ export default function Dashboard({
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
 
-  // How many Google accounts the Google Ads tab loaded (null until it has):
-  // the top bar counts those instead of Meta's while that tab is open.
-  const [googleAccountsCount, setGoogleAccountsCount] = useState<number | null>(null);
-  // A client whose only accounts are on Google would otherwise land on the
-  // empty Meta overview.
-  const [section, setSection] = useState<SectionId>(
-    initialData.accounts.length === 0 && googleAdsEnabled ? "googleAds" : "overview"
-  );
+  const [section, setSection] = useState<SectionId>("overview");
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [trendMetric, setTrendMetric] = useState<TrendMetric>("spend");
@@ -194,6 +214,9 @@ export default function Dashboard({
   const [adSetFilter, setAdSetFilter] = useState<string[] | null>(null);
   const [objectiveFilter, setObjectiveFilter] = useState<string[] | null>(null);
   const [statusFilter, setStatusFilter] = useState<string[] | null>(null);
+  // Meta + Google (ad-platforms.ts): narrows every number on screen to one
+  // platform — offered only when this viewer has accounts on both.
+  const [platformFilter, setPlatformFilter] = useState<PlatformFilter>("all");
   // Short-lived notice for the one allowed exception: a filter selection
   // that became impossible (e.g. a selected campaign's account was just
   // deselected) gets pruned automatically, and this says what/why.
@@ -262,6 +285,7 @@ export default function Dashboard({
       setObjectiveFilter
     );
     applyIfValid(saved.statusFilter, initialData.campaigns.map((c) => c.status), setStatusFilter);
+    restorePlatform(saved.platformFilter, setPlatformFilter);
 
     if (
       saved.period &&
@@ -338,19 +362,32 @@ export default function Dashboard({
     return data.comparison.campaigns.map((c) => ({ ...c, campaignName: names.get(c.campaignId) ?? c.campaignName }));
   }, [data.comparison, isInternal]);
 
-  const accountOptions = useMemo(() => data.accounts.map((a) => ({ id: a.id, label: a.name })), [data.accounts]);
+  const hasMetaAccounts = useMemo(() => data.accounts.some((a) => platformOfAccount(a.id) === "meta"), [data.accounts]);
+  const hasGoogleAccounts = useMemo(() => data.accounts.some((a) => platformOfAccount(a.id) === "google"), [data.accounts]);
+  const showPlatformFilter = hasMetaAccounts && hasGoogleAccounts;
+  // A stored "Só Google" can't narrow a dataset that has only one platform.
+  const platform: PlatformFilter = showPlatformFilter ? platformFilter : "all";
+  const platformCampaigns = useMemo(
+    () => (platform === "all" ? viewCampaigns : viewCampaigns.filter((c) => matchesPlatform(c.accountId, platform))),
+    [viewCampaigns, platform]
+  );
+
+  const accountOptions = useMemo(
+    () => data.accounts.filter((a) => matchesPlatform(a.id, platform)).map((a) => ({ id: a.id, label: a.name })),
+    [data.accounts, platform]
+  );
   const campaignOptions = useMemo(
-    () => uniqueOptions(viewCampaigns, (c) => c.campaignId, (c) => c.campaignName),
-    [viewCampaigns]
+    () => uniqueOptions(platformCampaigns, (c) => c.campaignId, (c) => c.campaignName),
+    [platformCampaigns]
   );
   const adSetOptions = useMemo(() => uniqueAdSetOptions(viewAdSets), [viewAdSets]);
   const objectiveOptions = useMemo(
-    () => uniqueOptions(viewCampaigns, (c) => c.objective ?? NONE_KEY, (c) => objectiveLabel(c.objective)),
-    [viewCampaigns]
+    () => uniqueOptions(platformCampaigns, (c) => c.objective ?? NONE_KEY, (c) => objectiveLabel(c.objective)),
+    [platformCampaigns]
   );
   const statusOptions = useMemo(
-    () => uniqueOptions(viewCampaigns, (c) => c.status, (c) => statusLabel(c.status)),
-    [viewCampaigns]
+    () => uniqueOptions(platformCampaigns, (c) => c.status, (c) => statusLabel(c.status)),
+    [platformCampaigns]
   );
 
   // The actual Sets every filter/derived memo below consumes — re-resolved
@@ -489,13 +526,14 @@ export default function Dashboard({
       adSetFilter,
       objectiveFilter,
       statusFilter,
+      platformFilter,
     };
     try {
       localStorage.setItem(FILTERS_STORAGE_KEY, JSON.stringify(toSave));
     } catch {
       // localStorage unavailable (private browsing, quota) — filters simply won't survive a reload.
     }
-  }, [period, compare, accountFilter, campaignFilter, adSetFilter, objectiveFilter, statusFilter]);
+  }, [period, compare, accountFilter, campaignFilter, adSetFilter, objectiveFilter, statusFilter, platformFilter]);
 
   // Shared with the report-template generation flow (ReportsPanel.tsx) via
   // campaign-filters.ts, so a generated report's campaign selection always
@@ -751,18 +789,47 @@ export default function Dashboard({
   const totalCtr = ctr(totals);
   const totalCpc = cpc(totals);
   const totalCpm = cpm(totals);
-  const totalCostPerConversation = costPerConversation(totals);
 
+  // Per platform: Meta's conversations and Google's conversions are shown
+  // side by side, each with its own cost — a Google conversion's cost is
+  // Google's spend over Google's conversions, never the combined spend.
+  const metaCampaignsInView = useMemo(() => filteredCampaigns.filter((c) => platformOfAccount(c.accountId) === "meta"), [filteredCampaigns]);
+  const googleCampaignsInView = useMemo(() => filteredCampaigns.filter((c) => platformOfAccount(c.accountId) === "google"), [filteredCampaigns]);
+  const googleInView = googleCampaignsInView.length > 0;
+  const metaTotals = useMemo(() => sumTotals(metaCampaignsInView), [metaCampaignsInView]);
+  const googleTotals = useMemo(() => sumTotals(googleCampaignsInView), [googleCampaignsInView]);
+  const comparisonGoogleTotals = useMemo(
+    () => (comparisonCampaigns ? sumTotals(comparisonCampaigns.filter((c) => platformOfAccount(c.accountId) === "google")) : null),
+    [comparisonCampaigns]
+  );
+  const totalCostPerGoogleConversion = costPerGoogleConversion(googleTotals);
+  // Meta's cost per conversation divides Meta's spend only (Google's spend
+  // never buys a Meta conversation); same for its comparison and its daily
+  // line in the trend chart.
+  const totalCostPerConversation = costPerConversation(metaTotals);
+  const comparisonMetaTotals = useMemo(
+    () => (comparisonCampaigns ? sumTotals(comparisonCampaigns.filter((c) => platformOfAccount(c.accountId) === "meta")) : null),
+    [comparisonCampaigns]
+  );
+
+  // Análises estratégicas stay on Meta's numbers (decided with Vitor): their
+  // rules read Meta objectives, frequency and conversations.
+  const metaAccountIdsInView = useMemo(() => new Set([...accountIds].filter((id) => platformOfAccount(id) === "meta")), [accountIds]);
+  const metaDailyFiltered = useMemo(() => aggregateDailyByDate(data.daily, metaAccountIdsInView), [data.daily, metaAccountIdsInView]);
+  const metaComparisonCampaigns = useMemo(
+    () => (comparisonCampaigns ? comparisonCampaigns.filter((c) => platformOfAccount(c.accountId) === "meta") : null),
+    [comparisonCampaigns]
+  );
   const insights = useMemo(
     () =>
       computeStrategicInsights({
-        campaigns: filteredCampaigns,
-        comparisonCampaigns,
-        daily: dailyFiltered,
+        campaigns: metaCampaignsInView,
+        comparisonCampaigns: metaComparisonCampaigns,
+        daily: metaDailyFiltered,
         resolvedRange: data.resolvedRange,
-        partialAccountNames: data.partialAccounts.map((a) => a.name),
+        partialAccountNames: data.partialAccounts.filter((a) => platformOfAccount(a.id) === "meta").map((a) => a.name),
       }),
-    [filteredCampaigns, comparisonCampaigns, dailyFiltered, data.resolvedRange, data.partialAccounts]
+    [metaCampaignsInView, metaComparisonCampaigns, metaDailyFiltered, data.resolvedRange, data.partialAccounts]
   );
 
   // One card per result KIND actually present among the filtered campaigns
@@ -837,7 +904,9 @@ export default function Dashboard({
       delta: compare && !isPending ? (comparisonTotals ? pctChange(totals.clicks, comparisonTotals.clicks) : null) : undefined,
       deltaPolarity: "higher-better",
       sparkline: sparklineFor(dailyFiltered, "clicks"),
-      tooltip: "Campo “clicks” da Meta: todo tipo de clique no anúncio, não apenas cliques no link de destino.",
+      tooltip: googleInView
+        ? "Meta: campo “clicks”, todo tipo de clique no anúncio. Google Ads: cliques no anúncio. Somados entre as plataformas filtradas."
+        : "Campo “clicks” da Meta: todo tipo de clique no anúncio, não apenas cliques no link de destino.",
     },
     {
       id: "linkClicks",
@@ -846,12 +915,13 @@ export default function Dashboard({
       delta: compare && !isPending ? (comparisonTotals ? pctChange(totals.linkClicks, comparisonTotals.linkClicks) : null) : undefined,
       deltaPolarity: "higher-better",
       sparkline: sparklineFor(dailyFiltered, "linkClicks"),
-      tooltip:
-        "Campo inline_link_clicks da Meta: cliques que levam ao destino do anúncio. Não é o mesmo que uma conversa iniciada — veja o indicador “Conversa iniciada” para isso.",
+      tooltip: googleInView
+        ? "Meta: campo inline_link_clicks, cliques que levam ao destino. Google Ads: todo clique no anúncio leva ao destino, então entra aqui inteiro. Não é o mesmo que uma conversa ou conversão."
+        : "Campo inline_link_clicks da Meta: cliques que levam ao destino do anúncio. Não é o mesmo que uma conversa iniciada — veja o indicador “Conversa iniciada” para isso.",
     },
     {
       id: "conversations",
-      label: "Conversa iniciada",
+      label: googleInView ? "Conversa iniciada (Meta)" : "Conversa iniciada",
       value: totals.conversations === null ? "Não disponível" : formatInteger(totals.conversations),
       unavailableReason:
         totals.conversations === null
@@ -872,7 +942,7 @@ export default function Dashboard({
     },
     {
       id: "costPerConversation",
-      label: "Custo/Conversa",
+      label: googleInView ? "Custo/Conversa (Meta)" : "Custo/Conversa",
       value: totalCostPerConversation === null ? "—" : formatCurrencyBRL(totalCostPerConversation),
       unavailableReason:
         totalCostPerConversation === null
@@ -884,13 +954,13 @@ export default function Dashboard({
         compare && !isPending && totalCostPerConversation !== null
           ? comparisonTotals
             ? (() => {
-                const prev = costPerConversation(comparisonTotals);
+                const prev = comparisonMetaTotals ? costPerConversation(comparisonMetaTotals) : null;
                 return prev === null ? null : pctChange(totalCostPerConversation, prev);
               })()
             : null
           : undefined,
       deltaPolarity: "lower-better",
-      sparkline: sparklineFor(dailyFiltered, "costPerConversation"),
+      sparkline: sparklineFor(metaDailyFiltered, "costPerConversation"),
       tooltip:
         "Custo por conversa iniciada = investimento total ÷ total de conversas iniciadas válidas (onsite_conversion.messaging_conversation_started_7d), usando apenas o investimento do mesmo escopo filtrado.",
     },
@@ -950,7 +1020,7 @@ export default function Dashboard({
     },
     {
       id: "reach",
-      label: "Alcance",
+      label: googleInView ? "Alcance (Meta)" : "Alcance",
       value:
         totalReachOutcome.status === "ok" && totalReachOutcome.value !== null
           ? formatInteger(totalReachOutcome.value)
@@ -983,6 +1053,42 @@ export default function Dashboard({
         ? "Pessoas únicas estimadas pela Meta para exatamente esta seleção de campanhas, recalculado a partir da origem para preservar a deduplicação — não é uma soma de alcances individuais. Ainda deduplicado apenas dentro de cada conta, não entre contas diferentes."
         : "Pessoas únicas estimadas pela Meta, somadas entre as contas selecionadas. É deduplicado dentro de cada conta, mas não entre contas diferentes — a mesma pessoa pode contar mais de uma vez se aparecer em mais de uma conta selecionada.",
     },
+    ...(googleInView
+      ? [
+          {
+            id: "googleConversions" as const,
+            label: "Conversões (Google)",
+            value: googleTotals.googleConversions == null ? "Não disponível" : formatDecimalCount(googleTotals.googleConversions),
+            delta:
+              compare && !isPending && googleTotals.googleConversions != null
+                ? comparisonGoogleTotals && comparisonGoogleTotals.googleConversions != null
+                  ? pctChange(googleTotals.googleConversions, comparisonGoogleTotals.googleConversions)
+                  : null
+                : undefined,
+            deltaPolarity: "higher-better" as DeltaPolarity,
+            sparkline: sparklineFor(aggregateDailyByDate(data.daily, new Set(googleCampaignsInView.map((c) => c.accountId))), "googleConversions"),
+            tooltip:
+              "Conversões do Google Ads (metrics.conversions): as ações de conversão principais configuradas em cada conta — formulário, ligação, clique no WhatsApp, compra, conforme a conta. Não são somadas às conversas da Meta, que medem outra coisa. Podem ser fracionadas quando o Google divide o crédito entre campanhas.",
+          },
+          {
+            id: "costPerGoogleConversion" as const,
+            label: "Custo/Conversão (Google)",
+            value: totalCostPerGoogleConversion === null ? "—" : formatCurrencyBRL(totalCostPerGoogleConversion),
+            unavailableReason: totalCostPerGoogleConversion === null ? "Sem conversões do Google no período" : undefined,
+            delta:
+              compare && !isPending && totalCostPerGoogleConversion !== null
+                ? comparisonGoogleTotals
+                  ? (() => {
+                      const prev = costPerGoogleConversion(comparisonGoogleTotals);
+                      return prev === null ? null : pctChange(totalCostPerGoogleConversion, prev);
+                    })()
+                  : null
+                : undefined,
+            deltaPolarity: "lower-better" as DeltaPolarity,
+            tooltip: "Investimento nas campanhas do Google Ads ÷ conversões do Google Ads, no escopo filtrado. Usa só o investimento do Google.",
+          },
+        ]
+      : []),
   ];
 
   // Which 4 indicators lead depends on what the filtered campaigns are
@@ -992,14 +1098,26 @@ export default function Dashboard({
   // removed, just organized by importance. Ordered by primaryKpiIds' own
   // ranking (e.g. Alcance leads for an awareness objective), not by the
   // kpis array's fixed declaration order.
-  const kpisById = new Map(kpis.map((k) => [k.id, k]));
+  // Only Google in view: Meta-only indicators (conversations, reach) would
+  // read as a zero they aren't, and "cliques no link" would just repeat
+  // "cliques" — they step aside instead.
+  const metaInView = metaCampaignsInView.length > 0;
+  const visibleKpis = metaInView || !googleInView ? kpis : kpis.filter((k) => !META_ONLY_KPIS.has(k.id));
+  const kpisById = new Map(visibleKpis.map((k) => [k.id, k]));
   const primaryOrder = primaryKpiIds(filteredCampaigns);
   const primaryKpis = primaryOrder.map((id) => kpisById.get(id)!).filter(Boolean);
   const primaryIds = new Set(primaryOrder);
-  const secondaryKpis = kpis.filter((k) => !primaryIds.has(k.id));
+  const secondaryKpis = visibleKpis.filter((k) => !primaryIds.has(k.id));
 
-  const trendCurrent = dailyFiltered;
-  const trendComparison = compare ? comparisonDailyFiltered : null;
+  // Conversations exist only on Meta: their line (and their cost's) reads
+  // Meta's days alone, so Google's spend never inflates a Meta cost.
+  const metaOnlyTrend = trendMetric === "conversations" || trendMetric === "costPerConversation";
+  const metaComparisonDailyFiltered = useMemo(
+    () => (data.comparison ? aggregateDailyByDate(data.comparison.daily, metaAccountIdsInView) : null),
+    [data.comparison, metaAccountIdsInView]
+  );
+  const trendCurrent = metaOnlyTrend ? metaDailyFiltered : dailyFiltered;
+  const trendComparison = compare ? (metaOnlyTrend ? metaComparisonDailyFiltered : comparisonDailyFiltered) : null;
 
   const sectionLabel = SECTIONS.find((s) => s.id === section)?.label ?? "Legado Intelligence";
   const connectionState: "ok" | "partial" | "down" =
@@ -1028,7 +1146,7 @@ export default function Dashboard({
           sectionLabel={sectionLabel}
           clientLabel={reportClientLabel}
           isMultiClient={reportIsMultiClient}
-          accountsCount={section === "googleAds" && googleAccountsCount !== null ? googleAccountsCount : data.accounts.length}
+          accountsCount={data.accounts.length}
           lastSyncIso={data.generatedAt}
           connectionState={connectionState}
           onOpenMobileMenu={() => setMobileNavOpen(true)}
@@ -1041,19 +1159,14 @@ export default function Dashboard({
         <main
           className={`flex-1 px-4 sm:px-6 lg:px-8 py-6 max-w-[1500px] w-full mx-auto${privacyMode ? " intel-privacy" : ""}`}
         >
-          {section === "googleAds" && googleAdsEnabled && (
-            <GoogleAdsPanel
-              period={period}
-              compare={compare}
-              onPeriodChange={(p) => refetch(p, compare)}
-              onCompareChange={(c) => refetch(period, c)}
-              isInternal={isInternal}
-              hideCompare={hiddenFilterIds.has("compare")}
-              onAccountsLoaded={setGoogleAccountsCount}
-            />
+          {data.googleError && (
+            <div className="mb-5 rounded-xl border border-amber-400/20 bg-amber-400/[0.06] px-4 py-3 text-[13px] text-amber-300" role="status">
+              Os dados do Google Ads não puderam ser carregados agora — os números abaixo mostram só a Meta.
+              {isInternal ? ` (${data.googleError})` : " Tente atualizar a página em instantes."}
+            </div>
           )}
 
-          {section !== "googleAds" && data.partialAccounts.length > 0 && (
+          {data.partialAccounts.length > 0 && (
             <div className="mb-5 rounded-xl border border-amber-400/20 bg-amber-400/[0.06] px-4 py-3 text-[13px] text-amber-300">
               {data.partialAccounts.length === 1 ? "1 conta não pôde" : `${data.partialAccounts.length} contas não puderam`}{" "}
               ser carregada(s) agora ({data.partialAccounts.map((a) => a.name).join(", ")}). Os números acima estão
@@ -1061,7 +1174,7 @@ export default function Dashboard({
             </div>
           )}
 
-          {section !== "googleAds" && error && (
+          {error && (
             <div className="mb-5 rounded-xl border border-intel-red/25 bg-intel-red/[0.06] px-4">
               <MascotState
                 pose="titan-duvida"
@@ -1091,22 +1204,13 @@ export default function Dashboard({
             </div>
           )}
 
-          {section === "googleAds" ? null : data.accounts.length === 0 ? (
+          {data.accounts.length === 0 ? (
             <div className="rounded-2xl border border-white/[0.08] bg-intel-surface-1 p-10 text-center max-w-xl mx-auto">
-              <p className="font-sans text-lg font-semibold text-intel-text mb-2">Nenhuma conta de anúncios da Meta disponível</p>
+              <p className="font-sans text-lg font-semibold text-intel-text mb-2">Nenhuma conta de anúncios disponível</p>
               <p className="text-sm text-intel-text-dim leading-relaxed mb-5">
-                Este acesso não está associado a nenhuma conta de anúncios ativa da Meta. Fale com o administrador para
-                verificar as contas liberadas no Business Manager.
+                Este acesso não está associado a nenhuma conta de anúncios ativa da Meta ou do Google Ads. Fale com o
+                administrador para verificar as contas liberadas.
               </p>
-              {googleAdsEnabled && (
-                <button
-                  type="button"
-                  onClick={() => goToSection("googleAds")}
-                  className="mb-4 inline-flex items-center justify-center bg-intel-cyan text-[#04121a] text-[13px] tracking-[0.06em] uppercase font-semibold px-5 py-2.5 rounded-full hover:brightness-110 transition-[filter] duration-200"
-                >
-                  Ver dados do Google Ads
-                </button>
-              )}
               <ConsultantWhatsAppButton
                 consultant={consultant}
                 clientLabel={reportClientLabel}
@@ -1142,6 +1246,9 @@ export default function Dashboard({
                 onStatusIdsChange={setStatusIds}
                 hiddenFilterIds={hiddenFilterIds}
                 disabled={isPending}
+                showPlatform={showPlatformFilter}
+                platform={platform}
+                onPlatformChange={setPlatformFilter}
               />
 
               {filterWarning && (
@@ -1205,6 +1312,12 @@ export default function Dashboard({
                       </div>
                     </div>
 
+                    {metaInView && googleInView && (
+                      <m.div custom={6.2} initial="hidden" animate="visible" variants={fadeUp}>
+                        <PlatformSplit meta={metaTotals} google={googleTotals} />
+                      </m.div>
+                    )}
+
                     {resultsByObjective.length > 0 && (
                       <m.div custom={6.5} initial="hidden" animate="visible" variants={fadeUp}>
                         <p className="text-[10.5px] tracking-[0.12em] uppercase text-intel-text-dim mb-2.5">
@@ -1215,7 +1328,7 @@ export default function Dashboard({
                             <div key={r.kind} className="rounded-xl border border-white/[0.07] bg-intel-surface-1 px-4 py-3.5">
                               <p className="text-[10px] tracking-[0.08em] uppercase text-intel-text-dim mb-1.5">{r.label}</p>
                               <p className="text-[18px] font-semibold text-intel-text tabular-nums">
-                                {r.value === null ? "Não disponível" : formatInteger(r.value)}
+                                {r.value === null ? "Não disponível" : r.kind === "googleConversions" ? formatDecimalCount(r.value) : formatInteger(r.value)}
                               </p>
                               <p className="mt-0.5 text-[12px] text-intel-text-dim tabular-nums">
                                 {r.costPerResult === null ? "—" : `${formatCurrencyBRL(r.costPerResult)} cada`}
@@ -1269,7 +1382,7 @@ export default function Dashboard({
                     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                       <m.div custom={11} initial="hidden" animate="visible" variants={fadeUp}>
                         <BreakdownAnalysis
-                          title="Público por idade"
+                          title={googleInView ? "Público por idade (Meta)" : "Público por idade"}
                           bucketColumnLabel="Idade"
                           segments={filteredAudience}
                           bucketKey={(s) => s.age}
@@ -1278,7 +1391,7 @@ export default function Dashboard({
                       </m.div>
                       <m.div custom={12} initial="hidden" animate="visible" variants={fadeUp}>
                         <BreakdownAnalysis
-                          title="Público por gênero"
+                          title={googleInView ? "Público por gênero (Meta)" : "Público por gênero"}
                           bucketColumnLabel="Gênero"
                           segments={filteredAudience}
                           bucketKey={(s) => s.gender}
@@ -1290,7 +1403,7 @@ export default function Dashboard({
 
                     <m.div custom={13} initial="hidden" animate="visible" variants={fadeUp}>
                       <BreakdownAnalysis
-                        title="Público por região"
+                        title={googleInView ? "Público por região (Meta)" : "Público por região"}
                         bucketColumnLabel="Região"
                         segments={filteredRegions}
                         bucketKey={(s) => s.region}
@@ -1301,7 +1414,7 @@ export default function Dashboard({
                     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                       <m.div custom={14} initial="hidden" animate="visible" variants={fadeUp}>
                         <BreakdownAnalysis
-                          title="Distribuição por plataforma"
+                          title={googleInView ? "Distribuição por plataforma (Meta)" : "Distribuição por plataforma"}
                           bucketColumnLabel="Plataforma"
                           segments={filteredPlatforms}
                           bucketKey={(s) => s.platform}
@@ -1310,7 +1423,7 @@ export default function Dashboard({
                       </m.div>
                       <m.div custom={15} initial="hidden" animate="visible" variants={fadeUp}>
                         <BreakdownAnalysis
-                          title="Distribuição por dispositivo"
+                          title={googleInView ? "Distribuição por dispositivo (Meta)" : "Distribuição por dispositivo"}
                           bucketColumnLabel="Dispositivo"
                           segments={filteredDevices}
                           bucketKey={(s) => s.device}
@@ -1394,6 +1507,8 @@ export default function Dashboard({
                       objectiveOptions={objectiveOptions}
                       statusIds={statusIds}
                       statusOptions={statusOptions}
+                      platform={platform}
+                      showPlatform={showPlatformFilter}
                     />
                   </div>
                 )}

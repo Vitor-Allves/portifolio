@@ -17,6 +17,7 @@ export const FILTER_OPTIONS: { id: FilterKey; label: string }[] = [
 // so admin-configured hidden columns can never name one that doesn't exist.
 export type CampaignColumnId =
   | "account"
+  | "platform"
   | "status"
   | "objective"
   | "primaryResult"
@@ -46,10 +47,13 @@ export type CampaignColumnId =
   | "outboundClicks"
   | "uniqueClicks"
   | "estimatedAdRecallRate"
-  | "estimatedAdRecallers";
+  | "estimatedAdRecallers"
+  | "googleConversions"
+  | "costPerGoogleConversion";
 
 export const CAMPAIGN_COLUMN_OPTIONS: { id: CampaignColumnId; label: string }[] = [
   { id: "account", label: "Conta" },
+  { id: "platform", label: "Plataforma (Meta/Google)" },
   { id: "status", label: "Status" },
   { id: "objective", label: "Objetivo" },
   { id: "primaryResult", label: "Resultado principal" },
@@ -80,6 +84,8 @@ export const CAMPAIGN_COLUMN_OPTIONS: { id: CampaignColumnId; label: string }[] 
   { id: "uniqueClicks", label: "Cliques únicos" },
   { id: "estimatedAdRecallRate", label: "Taxa de lembrança do anúncio" },
   { id: "estimatedAdRecallers", label: "Pessoas que lembrarão do anúncio" },
+  { id: "googleConversions", label: "Conversões (Google Ads)" },
+  { id: "costPerGoogleConversion", label: "Custo por conversão (Google Ads)" },
 ];
 
 // "Visão geral" is deliberately excluded — it's the landing section and

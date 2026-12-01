@@ -6,7 +6,8 @@ import { formatShortDate, formatSelectionSummary } from "@/lib/format";
 import MultiSelectFilter, { type FilterOption } from "./MultiSelectFilter";
 import PeriodFilter from "./PeriodFilter";
 import ComparisonToggle from "./ComparisonToggle";
-import { INTEL_CHIP } from "./intel-styles";
+import { INTEL_CHIP, INTEL_PILL_ACTIVE, INTEL_PILL_BASE, INTEL_PILL_INACTIVE } from "./intel-styles";
+import { PLATFORM_LABEL, type PlatformFilter } from "@/lib/ad-platforms";
 
 type Chip = { key: string; label: string; onRemove: () => void };
 
@@ -44,6 +45,17 @@ export type FilterBarProps = {
   hiddenFilterIds: Set<string>;
 
   disabled?: boolean;
+
+  /** Meta + Google: which platform(s) every number on screen covers. Only offered when the viewer has accounts on both. */
+  platform?: PlatformFilter;
+  showPlatform?: boolean;
+  onPlatformChange?: (next: PlatformFilter) => void;
+};
+
+const PLATFORM_FILTER_LABEL: Record<PlatformFilter, string> = {
+  all: "Meta + Google",
+  meta: `Só ${PLATFORM_LABEL.meta}`,
+  google: `Só ${PLATFORM_LABEL.google}`,
 };
 
 export default function FilterBar({
@@ -70,10 +82,17 @@ export default function FilterBar({
   onStatusIdsChange,
   hiddenFilterIds,
   disabled,
+  platform = "all",
+  showPlatform = false,
+  onPlatformChange,
 }: FilterBarProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
 
   const chips: Chip[] = [];
+
+  if (showPlatform && platform !== "all" && onPlatformChange) {
+    chips.push({ key: "platform", label: `Plataforma: ${PLATFORM_FILTER_LABEL[platform]}`, onRemove: () => onPlatformChange("all") });
+  }
 
   if (accountOptions.length > 1 && accountIds.size !== accountOptions.length) {
     chips.push({
@@ -136,6 +155,7 @@ export default function FilterBar({
   const hasActiveFilters = chips.length > 0;
 
   function clearAll() {
+    onPlatformChange?.("all");
     onAccountIdsChange(new Set(accountOptions.map((o) => o.id)));
     onPeriodChange(defaultPeriod);
     onCompareChange(false);
@@ -147,6 +167,22 @@ export default function FilterBar({
 
   const controls = (
     <div className="flex flex-wrap items-center gap-2">
+      {showPlatform && onPlatformChange && (
+        <select
+          value={platform}
+          onChange={(e) => onPlatformChange(e.target.value as PlatformFilter)}
+          disabled={disabled}
+          aria-label="Plataforma"
+          className={`${INTEL_PILL_BASE} appearance-none pr-4 disabled:cursor-not-allowed ${platform === "all" ? INTEL_PILL_INACTIVE : INTEL_PILL_ACTIVE}`}
+        >
+          {(Object.keys(PLATFORM_FILTER_LABEL) as PlatformFilter[]).map((p) => (
+            <option key={p} value={p} className="bg-intel-surface-2 text-intel-text">
+              {PLATFORM_FILTER_LABEL[p]}
+            </option>
+          ))}
+        </select>
+      )}
+
       {accountOptions.length > 1 && (
         <MultiSelectFilter
           placeholder="Todos os clientes"

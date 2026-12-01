@@ -5,6 +5,7 @@
 
 import { isValidDatePreset, isValidDateRange, type Period } from "./meta-ads-types";
 import { sanitizeIndicatorIds, type ReportIndicatorId, type ReportType } from "./report-indicators";
+import { sanitizePlatformFilter, type PlatformFilter } from "./ad-platforms";
 
 /** What a saved report template applies. `null` on any id list means "no restriction" — resolved against whatever's available at generation time, never a frozen snapshot of today's ids. */
 export type ReportFilters = {
@@ -15,6 +16,8 @@ export type ReportFilters = {
   adSetIds: string[] | null;
   objectiveIds: string[] | null;
   statusIds: string[] | null;
+  /** Meta + Google ("all", the default — also for templates saved before this existed), "Só Meta" or "Só Google". */
+  platforms: PlatformFilter;
 };
 
 export type ReportTemplateSummary = {
@@ -66,6 +69,7 @@ export function sanitizeReportFilters(input: unknown): ReportFilters | null {
     adSetIds: sanitizeIdList(obj.adSetIds),
     objectiveIds: sanitizeIdList(obj.objectiveIds),
     statusIds: sanitizeIdList(obj.statusIds),
+    platforms: sanitizePlatformFilter(obj.platforms),
   };
 }
 

@@ -2,9 +2,9 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { sessionScopeFromCookieStore } from "@/lib/auth-context";
 import { isFullAdmin, resolveAllowedAccountIds, STAFF_ROLE_LABELS } from "@/lib/session-scope";
-import { getDashboardData, MetaConfigError, MetaApiError, type Period } from "@/lib/meta-ads";
+import { MetaConfigError, MetaApiError, type Period } from "@/lib/meta-ads";
+import { getAdsDashboardData } from "@/lib/ads-data";
 import { isGoogleAdsConfigured } from "@/lib/google-ads";
-import { isGoogleAccountId } from "@/lib/google-ads-types";
 import { getClientConsultantInfo } from "@/lib/client-access";
 import { resolveReportSettings, type ReportSettingsRoleKind } from "@/lib/client-permissions";
 import { listInternalIndicatorIds } from "@/lib/internal-indicators";
@@ -52,12 +52,9 @@ export default async function AnalisePage() {
 
   const allowedAccountIds = resolveAllowedAccountIds(scope) ?? undefined;
   const clientPermissions = scope.permissions;
-  // The Google Ads section only exists for a viewer who can actually see a
-  // Google account: a full admin (every account) or anyone with a "gads_"
-  // id among their authorized accounts.
+  // Drives only the Integrações card: Google Ads data itself comes in the
+  // same dataset as Meta's (ads-data.ts), for whoever has a Google account.
   const googleAdsConfigured = isGoogleAdsConfigured();
-  const googleAdsEnabled =
-    googleAdsConfigured && (allowedAccountIds === undefined || allowedAccountIds.some(isGoogleAccountId));
   // Internal Legado viewer — distinct from isFullAdmin, which gates the
   // admin panel specifically. Used only to decide how much technical/infra
   // detail a viewer is shown, never data access.
@@ -82,10 +79,10 @@ export default async function AnalisePage() {
       ? await getClientConsultantInfo(scope.clientAccessId).catch(() => null)
       : null;
 
-  let data: Awaited<ReturnType<typeof getDashboardData>> | null = null;
+  let data: Awaited<ReturnType<typeof getAdsDashboardData>> | null = null;
   let loadError: unknown = null;
   try {
-    data = await getDashboardData(DEFAULT_PERIOD, allowedAccountIds);
+    data = await getAdsDashboardData(DEFAULT_PERIOD, allowedAccountIds);
   } catch (err) {
     console.error("[analise] failed to load dashboard data", err);
     loadError = err;
@@ -115,7 +112,6 @@ export default async function AnalisePage() {
       reportSettings={reportSettings}
       internalIndicatorIds={internalIndicatorIds}
       googleAdsConfigured={googleAdsConfigured}
-      googleAdsEnabled={googleAdsEnabled}
     />
   );
 }

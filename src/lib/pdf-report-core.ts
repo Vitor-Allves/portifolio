@@ -27,6 +27,7 @@ import type {
   AdSetInsight,
   AudienceSegment,
   CampaignInsight,
+  DailyMetrics,
   DateRange,
   RegionSegment,
   PlatformSegment,
@@ -38,6 +39,7 @@ import { objectiveLabel, statusLabel, qualityRankingLabel } from "./campaign-lab
 import type { ReportIndicatorId } from "./report-indicators";
 import {
   formatCurrencyBRL,
+  formatDecimalCount,
   formatInteger,
   formatPercent,
   formatSignedPercent,
@@ -52,12 +54,14 @@ import {
   cpc,
   cpm,
   costPerConversation,
+  costPerGoogleConversion,
   frequency,
   roas,
   pctChange,
   aggregateDailyByDate,
   primaryResultKind,
   primaryResultFor,
+  primaryResultPhrase,
   PRIMARY_RESULT_LABEL,
   type Totals,
 } from "./metrics";
@@ -150,6 +154,24 @@ export type ReportPdfInput = {
   /** The resolved single client's own consultant — simplified report's closing page only. null for a multi-client report or when no consultant is configured (falls back to Legado's general number). */
   consultant: { name: string | null; whatsapp: string | null } | null;
   /** Accounts that failed to load for this request — surfaced so totals are never mistaken for "genuinely zero". */
+  partialAccountNames: string[];
+  /**
+   * Meta Ads + Google Ads (ad-platforms.ts). Every Meta field above carries
+   * Meta rows only; Google's own rows come here and get their own section
+   * after Meta's ("primeiro a Meta, depois o Google"), opened by a summary
+   * page when both are in the report. null/absent = no Google in it.
+   */
+  google?: GoogleReportSection | null;
+  /** false = "Só Google": the Meta part (and the summary page) is left out. Absent = true. */
+  includeMeta?: boolean;
+};
+
+export type GoogleReportSection = {
+  accounts: { id: string; name: string }[];
+  campaigns: CampaignInsight[];
+  comparisonCampaigns: CampaignInsight[] | null;
+  daily: DailyMetrics[];
+  comparisonDaily: DailyMetrics[] | null;
   partialAccountNames: string[];
 };
 
@@ -393,6 +415,8 @@ const METRIC_DEFS: Record<KpiId, MetricColDef> = {
   cpc: { id: "cpc", label: "CPC", format: formatCurrencyBRL, unavailableText: "—", value: (t) => cpc(t) },
   conversations: { id: "conversations", label: "Conversa iniciada", format: formatInteger, unavailableText: "Não disponível", value: (t) => t.conversations },
   costPerConversation: { id: "costPerConversation", label: "Custo/conversa", format: formatCurrencyBRL, unavailableText: "—", value: (t) => costPerConversation(t) },
+  googleConversions: { id: "googleConversions", label: "Conversões (Google)", format: formatDecimalCount, unavailableText: "Não disponível", value: (t) => t.googleConversions ?? null },
+  costPerGoogleConversion: { id: "costPerGoogleConversion", label: "Custo/conversão (Google)", format: formatCurrencyBRL, unavailableText: "—", value: (t) => costPerGoogleConversion(t) },
 };
 
 /** "Entrega" vs. "Interação e resultado" — the same two logical groups the campaign table has always used, reused now for ad sets too so the split (when there are enough allowed metrics to need one) reads consistently at both levels. */
@@ -415,6 +439,8 @@ function isAllowed(allowed: AllowedColumns, id: CampaignColumnId): boolean {
 const STRUCTURAL_GATE: Partial<Record<CampaignColumnId, (t: Totals) => boolean>> = {
   conversations: (t) => t.conversations !== null,
   costPerConversation: (t) => t.conversations !== null,
+  googleConversions: (t) => (t.googleConversions ?? null) !== null,
+  costPerGoogleConversion: (t) => (t.googleConversions ?? null) !== null,
   purchases: (t) => t.purchases !== null,
   purchaseValue: (t) => t.purchaseValue !== null,
   roas: (t) => t.purchaseValue !== null,
@@ -829,7 +855,7 @@ function drawBarList(
 // ---------------------------------------------------------------------------
 
 function derivedDailySeries(
-  daily: { date: string; spend: number; impressions: number; clicks: number; linkClicks: number; conversations: number | null }[],
+  daily: { date: string; spend: number; impressions: number; clicks: number; linkClicks: number; conversations: number | null; googleConversions?: number | null }[],
   kpi: KpiId
 ): (number | null)[] {
   return daily.map((d) => {
@@ -868,6 +894,10 @@ function derivedDailySeries(
         return d.conversations !== null && d.conversations > 0 ? d.spend / d.conversations : 0;
       case "reach":
         return null; // daily reach isn't part of DailyMetrics' derivable set here
+      case "googleConversions":
+        return d.googleConversions ?? 0;
+      case "costPerGoogleConversion":
+        return d.googleConversions && d.googleConversions > 0 ? d.spend / d.googleConversions : 0;
     }
   });
 }
@@ -883,6 +913,8 @@ const KPI_LABEL: Record<KpiId, string> = {
   cpc: "CPC",
   cpm: "CPM",
   reach: "Alcance",
+  googleConversions: "Conversões (Google)",
+  costPerGoogleConversion: "Custo por conversão (Google)",
 };
 
 const KPI_FORMAT: Record<KpiId, (n: number) => string> = {
@@ -896,6 +928,8 @@ const KPI_FORMAT: Record<KpiId, (n: number) => string> = {
   cpc: formatCurrencyBRL,
   cpm: formatCurrencyBRL,
   reach: formatInteger,
+  googleConversions: formatDecimalCount,
+  costPerGoogleConversion: formatCurrencyBRL,
 };
 
 // ---------------------------------------------------------------------------
@@ -1195,7 +1229,7 @@ function drawCampaignInfoCard(doc: jsPDF, ctx: Ctx, y: number, campaign: Campaig
       parts.push(
         kind === "undefined"
           ? "Resultado principal: não definido"
-          : `Resultado principal: ${value === null ? "não disponível" : `${formatInteger(value)} ${PRIMARY_RESULT_LABEL[kind].toLowerCase()}`}`
+          : `Resultado principal: ${value === null ? "não disponível" : primaryResultPhrase(kind, value)}`
       );
     }
     if (allowed.has("costPerResult") && kind !== "undefined") {
@@ -1923,7 +1957,9 @@ function buildSimplifiedBody(
   comparisonTotals: Totals | null,
   comparisonReach: number | null,
   dailyAgg: { date: string; spend: number; impressions: number; clicks: number; linkClicks: number; conversations: number | null; reach: number }[],
-  insights: ReturnType<typeof computeStrategicInsights>
+  insights: ReturnType<typeof computeStrategicInsights>,
+  /** false when a Google Ads part follows — the closing moves to the very end. */
+  drawClosing = true
 ): number {
   const { fonts, assets } = ctx;
   let y = HEADER_BOTTOM + 8;
@@ -1937,7 +1973,7 @@ function buildSimplifiedBody(
   doc.setFont(fonts.heading, "bold");
   doc.setFontSize(17);
   setColor(doc, "setTextColor", NAVY);
-  doc.text("O resumo do período", MARGIN_X, y);
+  doc.text(input.google && input.google.accounts.length > 0 ? "O resumo do período — Meta Ads" : "O resumo do período", MARGIN_X, y);
   y += 9;
 
   doc.setFont(fonts.body, "normal");
@@ -2105,7 +2141,7 @@ function buildSimplifiedBody(
   }
 
   y += 4;
-  if (assets.legacyOlaDataUrl) {
+  if (drawClosing && assets.legacyOlaDataUrl) {
     const h = 36;
     const w = h * LEGACY_ASPECT_WH;
     y = ensureSpace(doc, ctx, y, h + 6);
@@ -2125,6 +2161,291 @@ function buildSimplifiedBody(
   }
 
   return y;
+}
+
+// ---------------------------------------------------------------------------
+// Google Ads section and the Meta + Google summary page
+// ---------------------------------------------------------------------------
+
+const GOOGLE_KPI_DEFS: KpiDef[] = [
+  { id: "spend", label: "Investimento", polarity: "neutral", isPercent: false, value: (t) => t.spend, format: formatCurrencyBRL },
+  { id: "impressions", label: "Impressões", polarity: "neutral", isPercent: false, value: (t) => t.impressions, format: formatInteger },
+  { id: "clicks", label: "Cliques", polarity: "higher-better", isPercent: false, value: (t) => t.clicks, format: formatInteger },
+  { id: "ctr", label: "CTR", polarity: "higher-better", isPercent: true, value: (t) => ctr(t), format: (n) => formatPercent(n) },
+  { id: "cpc", label: "CPC", polarity: "lower-better", isPercent: false, value: (t) => cpc(t), format: formatCurrencyBRL },
+  { id: "cpm", label: "CPM", polarity: "lower-better", isPercent: false, value: (t) => cpm(t), format: formatCurrencyBRL },
+  { id: "googleConversions", label: "Conversões", polarity: "higher-better", isPercent: false, value: (t) => t.googleConversions ?? null, format: formatDecimalCount },
+  { id: "costPerGoogleConversion", label: "Custo por conversão", polarity: "lower-better", isPercent: false, value: (t) => costPerGoogleConversion(t), format: formatCurrencyBRL },
+];
+
+const GOOGLE_TABLE_METRICS: KpiId[] = ["spend", "impressions", "clicks", "ctr", "cpc", "googleConversions", "costPerGoogleConversion"];
+
+/** One point per day of the period, zero-filled: Google omits days without delivery, and a gap would break the line (and misalign the comparison series, which is matched by position). */
+function fillDailyRange(points: ReturnType<typeof aggregateDailyByDate>, range: DateRange): ReturnType<typeof aggregateDailyByDate> {
+  const byDate = new Map(points.map((p) => [p.date, p]));
+  const out: ReturnType<typeof aggregateDailyByDate> = [];
+  const cursor = new Date(`${range.since}T12:00:00Z`);
+  const end = new Date(`${range.until}T12:00:00Z`);
+  for (let i = 0; cursor <= end && i < 400; i++) {
+    const date = cursor.toISOString().slice(0, 10);
+    out.push(byDate.get(date) ?? { date, spend: 0, impressions: 0, clicks: 0, linkClicks: 0, conversations: null, reach: 0, googleConversions: 0 });
+    cursor.setUTCDate(cursor.getUTCDate() + 1);
+  }
+  return out;
+}
+
+function drawSectionNote(doc: jsPDF, ctx: Ctx, y: number, text: string): number {
+  doc.setFont(ctx.fonts.body, "normal");
+  doc.setFontSize(7.4);
+  setColor(doc, "setTextColor", TEXT_MUTED);
+  const lines = wrapText(doc, text, CONTENT_W);
+  y = ensureSpace(doc, ctx, y, lines.length * 3.8 + 2);
+  doc.text(lines, MARGIN_X, y);
+  return y + lines.length * 3.8 + 3;
+}
+
+/** Page opening "Meta Ads + Google Ads": what each platform got and brought back, side by side. Results stay in their own units (conversa iniciada ≠ conversão) and each cost divides only its own platform's spend. */
+function drawPlatformSummary(doc: jsPDF, ctx: Ctx, input: ReportPdfInput, google: GoogleReportSection, permitted: AllowedColumns): void {
+  let y = HEADER_BOTTOM + 8;
+  doc.setFont(ctx.fonts.heading, "bold");
+  doc.setFontSize(17);
+  setColor(doc, "setTextColor", NAVY);
+  doc.text("Resumo por plataforma", MARGIN_X, y);
+  y += 6;
+  doc.setFont(ctx.fonts.body, "normal");
+  doc.setFontSize(9.5);
+  setColor(doc, "setTextColor", TEXT_MUTED);
+  doc.text(`${input.title} · ${input.periodLabel}`, MARGIN_X, y);
+  y += 9;
+
+  const meta = sumTotals(input.campaigns);
+  const g = sumTotals(google.campaigns);
+  const total = meta.spend + g.spend;
+  const pct = (spend: number) => (total > 0 ? formatPercent((spend / total) * 100, 0) : "—");
+  const money = (n: number | null) => (n === null ? "—" : formatCurrencyBRL(n));
+
+  type Col = { label: string; meta: string; google: string; total: string; show: boolean };
+  const cols: Col[] = [
+    { label: "Investimento", meta: formatCurrencyBRL(meta.spend), google: formatCurrencyBRL(g.spend), total: formatCurrencyBRL(total), show: isAllowed(permitted, "spend") },
+    { label: "% do investimento", meta: pct(meta.spend), google: pct(g.spend), total: total > 0 ? "100%" : "—", show: isAllowed(permitted, "spend") },
+    { label: "Impressões", meta: formatInteger(meta.impressions), google: formatInteger(g.impressions), total: formatInteger(meta.impressions + g.impressions), show: isAllowed(permitted, "impressions") },
+    { label: "Cliques", meta: formatInteger(meta.clicks), google: formatInteger(g.clicks), total: formatInteger(meta.clicks + g.clicks), show: isAllowed(permitted, "clicks") },
+    {
+      label: "CTR",
+      meta: ctr(meta) === null ? "—" : formatPercent(ctr(meta)!),
+      google: ctr(g) === null ? "—" : formatPercent(ctr(g)!),
+      total: meta.impressions + g.impressions > 0 ? formatPercent(((meta.clicks + g.clicks) / (meta.impressions + g.impressions)) * 100) : "—",
+      show: isAllowed(permitted, "ctr"),
+    },
+    {
+      label: "Resultado",
+      meta: meta.conversations === null ? "Não disponível" : `${formatInteger(meta.conversations)} conversas iniciadas`,
+      google: (g.googleConversions ?? null) === null ? "Não disponível" : `${formatDecimalCount(g.googleConversions!)} conversões`,
+      total: "—",
+      show: isAllowed(permitted, "conversations") || isAllowed(permitted, "googleConversions"),
+    },
+    {
+      label: "Custo por resultado",
+      meta: money(costPerConversation(meta)),
+      google: money(costPerGoogleConversion(g)),
+      total: "—",
+      show: isAllowed(permitted, "costPerConversation") || isAllowed(permitted, "costPerGoogleConversion"),
+    },
+  ];
+  const shown = cols.filter((c) => c.show);
+
+  autoTable(doc, {
+    startY: y,
+    margin: { left: MARGIN_X, right: MARGIN_X, top: HEADER_BOTTOM + 9, bottom: 16 },
+    styles: { font: ctx.fonts.body, ...BODY_STYLES, fontSize: 8.6, cellPadding: 3 },
+    headStyles: { font: ctx.fonts.body, ...HEAD_STYLES },
+    alternateRowStyles: { fillColor: SILVER_TINT },
+    columnStyles: { 0: { cellWidth: 36, fontStyle: "bold" } },
+    head: [["Plataforma", ...shown.map((c) => c.label)]],
+    body: [
+      ["Meta Ads", ...shown.map((c) => c.meta)],
+      ["Google Ads", ...shown.map((c) => c.google)],
+      ["Total", ...shown.map((c) => c.total)],
+    ],
+    didDrawPage: () => drawHeader(doc, ctx),
+  });
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  y = (doc as any).lastAutoTable.finalY + 8;
+
+  y = drawSectionNote(
+    doc,
+    ctx,
+    y,
+    "Na Meta, o resultado é a conversa iniciada por mensagem; no Google Ads, as conversões configuradas em cada conta (formulário, ligação, clique no WhatsApp, compra...). São medidas diferentes, por isso aparecem lado a lado e não somadas. A seguir, primeiro os números da Meta e depois os do Google Ads."
+  );
+  void y;
+}
+
+/** The Google Ads part of a report — KPIs (with comparison), daily evolution and every campaign. `withIntro` opens it like the report's first page when there is no Meta part before it. */
+function drawGoogleSection(
+  doc: jsPDF,
+  ctx: Ctx,
+  input: ReportPdfInput,
+  google: GoogleReportSection,
+  permitted: AllowedColumns,
+  showComparison: boolean,
+  withIntro: boolean
+): number {
+  const { fonts } = ctx;
+  let y = HEADER_BOTTOM + 8;
+
+  doc.setFont(fonts.heading, "bold");
+  doc.setFontSize(19);
+  setColor(doc, "setTextColor", NAVY);
+  doc.text(withIntro ? (input.isMultiClient ? "Múltiplas contas" : input.clientLabel ?? "Google Ads") : "Google Ads", MARGIN_X, y);
+  y += 6;
+  doc.setFont(fonts.body, "normal");
+  doc.setFontSize(9.5);
+  setColor(doc, "setTextColor", TEXT_MUTED);
+  doc.text(`Google Ads · ${input.title} · ${input.periodLabel}`, MARGIN_X, y);
+  y += 7;
+
+  doc.setFontSize(8.2);
+  setColor(doc, "setTextColor", TEXT);
+  const accountsLine = `Contas do Google Ads: ${google.accounts.length === 0 ? "nenhuma" : google.accounts.map((a) => a.name.replace(/^Google Ads · /, "")).join(", ")}`;
+  const accountLines = wrapText(doc, accountsLine, CONTENT_W);
+  doc.text(accountLines, MARGIN_X, y);
+  y += accountLines.length * 4 + 2;
+  if (withIntro) {
+    const lines = wrapText(doc, `Gerado em ${formatDateTimeTz(input.generatedAt)} · dados atualizados em ${formatDateTimeTz(new Date(input.dataGeneratedAt))}`, CONTENT_W);
+    setColor(doc, "setTextColor", TEXT_MUTED);
+    doc.text(lines, MARGIN_X, y);
+    y += lines.length * 4 + 2;
+  }
+  if (google.partialAccountNames.length > 0) {
+    setColor(doc, "setTextColor", BAD);
+    const lines = wrapText(
+      doc,
+      `${google.partialAccountNames.length} conta(s) do Google Ads não puderam ser carregadas neste momento (${google.partialAccountNames.join(", ")}) — os totais abaixo estão incompletos, não zerados.`,
+      CONTENT_W
+    );
+    doc.text(lines, MARGIN_X, y);
+    y += lines.length * 4 + 2;
+  }
+  y += 3;
+
+  const totals = sumTotals(google.campaigns);
+  const comparisonTotals = showComparison && google.comparisonCampaigns ? sumTotals(google.comparisonCampaigns) : null;
+  const kpiDefs = GOOGLE_KPI_DEFS.filter((d) => isAllowed(permitted, d.id));
+  if (kpiDefs.length > 0) {
+    y = ensureSpace(doc, ctx, y, kpiGridHeight(kpiDefs, comparisonTotals !== null));
+    y = drawKpiGrid(doc, ctx, y, kpiDefs, totals, null, comparisonTotals, null);
+  }
+
+  // ---- Evolução ----
+  const accountIds = new Set(google.accounts.map((a) => a.id));
+  const daily = fillDailyRange(aggregateDailyByDate(google.daily, accountIds), input.resolvedRange);
+  const comparisonDaily =
+    showComparison && google.comparisonDaily && input.comparisonRange
+      ? fillDailyRange(aggregateDailyByDate(google.comparisonDaily, accountIds), input.comparisonRange)
+      : null;
+  const showSpendChart = isAllowed(permitted, "spend");
+  const showConversionChart = isAllowed(permitted, "googleConversions");
+  if (daily.length > 0 && (showSpendChart || showConversionChart)) {
+    y = ensureSpace(doc, ctx, y, 80);
+    y = sectionTitle(doc, ctx, y, "Evolução no Google Ads");
+    const chartW = showSpendChart && showConversionChart ? (CONTENT_W - 8) / 2 : CONTENT_W;
+    const chartH = 58;
+    const xLabels = daily.map((d) => formatShortDate(d.date));
+    const legend = comparisonDaily
+      ? [
+          { label: `Período atual (${formatShortDate(input.resolvedRange.since)}–${formatShortDate(input.resolvedRange.until)})`, color: NAVY },
+          { label: "Período anterior", color: SILVER, dashed: true },
+        ]
+      : [{ label: `Período atual (${formatShortDate(input.resolvedRange.since)}–${formatShortDate(input.resolvedRange.until)})`, color: NAVY }];
+    const seriesFor = (pick: (d: (typeof daily)[number]) => number): LineSeries[] => {
+      const series: LineSeries[] = [{ values: daily.map(pick), color: NAVY }];
+      if (comparisonDaily) series.push({ values: daily.map((_, i) => (comparisonDaily[i] ? pick(comparisonDaily[i]) : null)), color: SILVER, dashed: true });
+      return series;
+    };
+    let chartX = MARGIN_X;
+    if (showSpendChart) {
+      drawLineChart(doc, ctx, { x: chartX, y, w: chartW, h: chartH }, {
+        title: "Investimento ao longo do período",
+        caption: "Métrica: Investimento (R$) por dia no Google Ads",
+        xLabels,
+        series: seriesFor((d) => d.spend),
+        formatValue: formatCurrencyBRL,
+        legend,
+      });
+      chartX += chartW + 8;
+    }
+    if (showConversionChart) {
+      drawLineChart(doc, ctx, { x: chartX, y, w: chartW, h: chartH }, {
+        title: "Conversões ao longo do período",
+        caption: "Métrica: Conversões por dia no Google Ads",
+        xLabels,
+        series: seriesFor((d) => d.googleConversions ?? 0),
+        formatValue: formatDecimalCount,
+        legend,
+      });
+    }
+    y += chartH + 10;
+  }
+
+  // ---- Campanhas ----
+  const metrics = allowedMetricDefs(permitted, GOOGLE_TABLE_METRICS);
+  const campaigns = [...google.campaigns].sort((a, b) => b.spend - a.spend);
+  y = ensureSpace(doc, ctx, y, 30);
+  y = sectionTitle(doc, ctx, y, "Campanhas no Google Ads");
+  if (campaigns.length === 0) {
+    y = drawSectionNote(doc, ctx, y + 2, "Nenhuma campanha do Google Ads com veiculação neste período/filtro.");
+  } else {
+    const showType = isAllowed(permitted, "objective");
+    const showStatus = isAllowed(permitted, "status");
+    autoTable(doc, {
+      startY: y,
+      margin: { left: MARGIN_X, right: MARGIN_X, top: HEADER_BOTTOM + 9, bottom: 16 },
+      styles: { font: fonts.body, ...BODY_STYLES },
+      headStyles: { font: fonts.body, ...HEAD_STYLES },
+      alternateRowStyles: { fillColor: SILVER_TINT },
+      columnStyles: { 0: { cellWidth: 58 } },
+      head: [["Campanha", ...(showType ? ["Tipo"] : []), ...(showStatus ? ["Status"] : []), ...metrics.map((m) => m.label.replace(" (Google)", ""))]],
+      body: campaigns.map((c) => [
+        c.campaignName,
+        ...(showType ? [objectiveLabel(c.objective).replace(/^Google · /, "")] : []),
+        ...(showStatus ? [statusLabel(c.status)] : []),
+        ...metrics.map((m) => formatMetricCell(m, c)),
+      ]),
+      didDrawPage: () => drawHeader(doc, ctx),
+    });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    y = (doc as any).lastAutoTable.finalY + 6;
+  }
+  y = drawSectionNote(
+    doc,
+    ctx,
+    y,
+    "Conversões: as ações de conversão principais configuradas em cada conta do Google Ads; podem ser fracionadas quando o Google divide o crédito entre campanhas. O Google Ads não informa alcance (pessoas únicas) da mesma forma que a Meta, por isso ele não aparece nesta parte."
+  );
+  return y;
+}
+
+/** The report's last words: who to talk to about these numbers. */
+function drawContactClosing(doc: jsPDF, ctx: Ctx, y: number, input: ReportPdfInput): number {
+  if (!ctx.assets.legacyOlaDataUrl) return y;
+  const h = 36;
+  const w = h * LEGACY_ASPECT_WH;
+  y = ensureSpace(doc, ctx, y + 4, h + 6);
+  try {
+    doc.addImage(ctx.assets.legacyOlaDataUrl, "PNG", MARGIN_X, y, w, h);
+  } catch {
+    // A corrupt/unsupported mascot asset never blocks the closing.
+  }
+  doc.setFont(ctx.fonts.body, "normal");
+  doc.setFontSize(9.5);
+  setColor(doc, "setTextColor", NAVY_DEEP);
+  const line = input.consultant?.name
+    ? `Dúvidas sobre estes números? Fale com ${input.consultant.name}, seu consultor na Legado.`
+    : "Dúvidas sobre estes números? Fale com o seu consultor da Legado.";
+  const lines = wrapText(doc, line, CONTENT_W - w - 8);
+  doc.text(lines, MARGIN_X + w + 8, y + h / 2 - (lines.length * 4.6) / 2 + 3);
+  return y + h + 6;
 }
 
 // ---------------------------------------------------------------------------
@@ -2282,6 +2603,12 @@ export function buildReportPdf(input: ReportPdfInput, assets: ReportAssets): jsP
     allowedMetrics: allowedKpiIds,
   });
 
+  // Meta + Google: Meta's part (everything above reads Meta rows only), then
+  // Google's; a summary page opens the report when it has both. "Só Google"
+  // leaves the Meta part and the summary out.
+  const google = input.google && input.google.accounts.length > 0 ? input.google : null;
+  const includeMeta = input.includeMeta !== false || !google;
+
   // ---- Cover page ----
   drawCoverPage(doc, ctx, input);
   doc.addPage("a4", "landscape");
@@ -2289,9 +2616,15 @@ export function buildReportPdf(input: ReportPdfInput, assets: ReportAssets): jsP
   // ---- Page 2: abertura e visão executiva ----
   drawHeader(doc, ctx);
 
-  if (input.reportVersion === "simplificado") {
-    buildSimplifiedBody(doc, ctx, input, allowed, permitted, isBlockSelected, showComparison, totals, totalReach, comparisonTotals, comparisonReach, dailyAgg, insights);
-  } else {
+  if (includeMeta && google) {
+    drawPlatformSummary(doc, ctx, input, google, permitted);
+    doc.addPage("a4", "landscape");
+    drawHeader(doc, ctx);
+  }
+
+  if (includeMeta && input.reportVersion === "simplificado") {
+    buildSimplifiedBody(doc, ctx, input, allowed, permitted, isBlockSelected, showComparison, totals, totalReach, comparisonTotals, comparisonReach, dailyAgg, insights, !google);
+  } else if (includeMeta) {
   let y = HEADER_BOTTOM + 8;
 
   doc.setFont(fonts.heading, "bold");
@@ -2302,7 +2635,7 @@ export function buildReportPdf(input: ReportPdfInput, assets: ReportAssets): jsP
   doc.setFont(fonts.body, "normal");
   doc.setFontSize(9.5);
   setColor(doc, "setTextColor", TEXT_MUTED);
-  doc.text(`${input.title} · ${input.periodLabel}`, MARGIN_X, y);
+  doc.text(`${google ? "Meta Ads · " : ""}${input.title} · ${input.periodLabel}`, MARGIN_X, y);
   y += 9;
 
   {
@@ -2620,8 +2953,8 @@ export function buildReportPdf(input: ReportPdfInput, assets: ReportAssets): jsP
     y = drawCampaignHierarchy(doc, ctx, y, input.campaigns, input.adSets, input.selectedAdSetIds, permitted);
   }
 
-  // ---- Closing block ----
-  if (assets.legacyOlaDataUrl) {
+  // ---- Closing block (after the Google part instead, when there is one) ----
+  if (assets.legacyOlaDataUrl && !google) {
     const h = 40;
     const w = h * LEGACY_ASPECT_WH;
     y = ensureSpace(doc, ctx, y, h + 6);
@@ -2638,6 +2971,15 @@ export function buildReportPdf(input: ReportPdfInput, assets: ReportAssets): jsP
       // A corrupt/unsupported mascot asset never blocks the report itself.
     }
   }
+  }
+
+  if (google) {
+    if (includeMeta) {
+      doc.addPage("a4", "landscape");
+      drawHeader(doc, ctx);
+    }
+    const y = drawGoogleSection(doc, ctx, input, google, permitted, showComparison, !includeMeta);
+    drawContactClosing(doc, ctx, y, input);
   }
 
   // ---- Final pass: footer with "Página X de Y" on every page except the cover ----

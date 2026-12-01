@@ -126,6 +126,10 @@ export type CampaignInsight = {
   // number.
   estimatedAdRecallRate: number | null;
   estimatedAdRecallers: number | null;
+  // Google Ads rows only (see ad-platforms.ts): Google's metrics.conversions.
+  // Absent/null on every Meta row — a different unit from `conversations`,
+  // so the two are shown side by side and never summed.
+  googleConversions?: number | null;
 };
 
 // Tagged per account (not pre-summed) so the client can re-aggregate
@@ -148,6 +152,8 @@ export type DailyMetrics = {
   // this row" rule, applied per day here.
   conversations: number | null;
   reach: number;
+  // Google Ads rows only — see CampaignInsight.googleConversions.
+  googleConversions?: number | null;
 };
 
 export type AccountRef = { id: string; name: string };
@@ -388,4 +394,8 @@ export type DashboardData = {
   // dropping them like a zero-result account.
   partialAccounts: AccountRef[];
   generatedAt: string;
+  // Set when Google Ads data was expected (credentials configured, Google
+  // accounts in scope) but couldn't be read at all — the Meta part is still
+  // complete. A per-account Google failure goes to partialAccounts instead.
+  googleError?: string | null;
 };

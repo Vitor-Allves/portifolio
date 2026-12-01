@@ -3,7 +3,7 @@ import { sessionScopeFromRequest, hasDataAccess } from "@/lib/auth-context";
 import { resolveAllowedAccountIds } from "@/lib/session-scope";
 import { listClientAccess } from "@/lib/client-access";
 import { getClientBudgetsForClients } from "@/lib/client-budgets";
-import { getDashboardData } from "@/lib/meta-ads";
+import { getAdsDashboardData } from "@/lib/ads-data";
 import { DbConfigError } from "@/lib/db";
 
 export const runtime = "nodejs";
@@ -42,7 +42,7 @@ export async function GET(req: NextRequest) {
 
   try {
     if (scope.kind === "client") {
-      const data = await getDashboardData({ kind: "preset", preset: "this_month" }, scope.accountIds);
+      const data = await getAdsDashboardData({ kind: "preset", preset: "this_month" }, scope.accountIds);
       const { dayOfMonth, daysInMonth, year, month } = currentYearMonth(data.resolvedRange.until);
       const spend = data.campaigns.reduce((sum, c) => sum + c.spend, 0);
       const budgets = await getClientBudgetsForClients([scope.clientAccessId], year, month);
@@ -70,7 +70,7 @@ export async function GET(req: NextRequest) {
     }
 
     const unionAccountIds = [...new Set(relevantClients.flatMap((c) => c.accountIds))];
-    const data = await getDashboardData({ kind: "preset", preset: "this_month" }, unionAccountIds);
+    const data = await getAdsDashboardData({ kind: "preset", preset: "this_month" }, unionAccountIds);
     const { dayOfMonth, daysInMonth, year, month } = currentYearMonth(data.resolvedRange.until);
 
     const spendByAccount = new Map<string, number>();

@@ -6,8 +6,9 @@ import { sanitizeReportFilters } from "@/lib/report-templates-types";
 import { resolveRecipient, isRecipientError, buildAllowedColumns, applyHiddenFilters, fetchFilteredReportData } from "@/lib/report-data";
 import { resolveReportClients } from "@/lib/client-access";
 import { objectiveLabel, statusLabel, ctaLabel, qualityRankingLabel } from "@/lib/campaign-labels";
-import { formatCurrencyBRL, formatInteger, formatPercent } from "@/lib/format";
-import { ctr, cpc, cpm, costPerConversation, roas, sumTotals, type Totals } from "@/lib/metrics";
+import { formatCurrencyBRL, formatDecimalCount, formatInteger, formatPercent } from "@/lib/format";
+import { ctr, cpc, cpm, costPerConversation, costPerGoogleConversion, roas, sumTotals, type Totals } from "@/lib/metrics";
+import { PLATFORM_LABEL, platformOfAccount } from "@/lib/ad-platforms";
 import { rowsToCsv } from "@/lib/csv";
 import type { AdInsight, AdSetInsight, CampaignInsight } from "@/lib/meta-ads-types";
 import type { AllowedColumns } from "@/lib/pdf-report-core";
@@ -45,6 +46,12 @@ function roleKindFor(scope: { kind: "staff" | "client"; role?: string }): Report
 
 function metricCell(id: CampaignColumnId, totals: Totals): string | null {
   switch (id) {
+    case "googleConversions":
+      return totals.googleConversions == null ? "—" : formatDecimalCount(totals.googleConversions);
+    case "costPerGoogleConversion": {
+      const v = totals.googleConversions == null ? null : costPerGoogleConversion(totals);
+      return v === null ? "—" : formatCurrencyBRL(v);
+    }
     case "spend":
       return formatCurrencyBRL(totals.spend);
     case "impressions":
@@ -126,7 +133,20 @@ const METRIC_COLUMN_LABELS: Partial<Record<CampaignColumnId, string>> = {
   outboundClicks: "Cliques para fora da plataforma",
   uniqueClicks: "Cliques únicos",
   estimatedAdRecallers: "Pessoas que lembrarão do anúncio",
+  googleConversions: "Conversões (Google)",
+  costPerGoogleConversion: "Custo por conversão (Google)",
 };
+
+// Meta + Google (ad-platforms.ts): Meta rows first, then Google's — same
+// order as the PDF — with the platform named on every row. Google's own
+// result columns appear only when a Google row is in the export, and a
+// Meta-only metric reads "—" on a Google row, never a zero.
+const GOOGLE_METRIC_IDS: CampaignColumnId[] = ["googleConversions", "costPerGoogleConversion"];
+const META_ONLY_IDS = new Set<CampaignColumnId>(["reach", "linkClicks", "conversations", "costPerConversation", "purchases", "purchaseValue", "roas", "leads", "addToCart", "completeRegistrations", "postEngagement", "videoViews", "videoCompletions", "outboundClicks", "uniqueClicks", "estimatedAdRecallers"]);
+const isGoogleRow = (accountId: string) => platformOfAccount(accountId) === "google";
+function metaFirst<T extends { accountId: string }>(rows: T[]): T[] {
+  return [...rows.filter((r) => !isGoogleRow(r.accountId)), ...rows.filter((r) => isGoogleRow(r.accountId))];
+}
 // Row-level campaign export includes reach per-row (each campaign's own,
 // individually-scoped number). The account-summary export deliberately
 // omits reach entirely — see buildAccountSummaryCsv for why.
@@ -200,21 +220,31 @@ function isColumnPopulated(id: CampaignColumnId, rows: Totals[]): boolean {
 
 /** `originalNameById` is only ever passed for a full admin's own unrestricted export (never a client-scoped one) — see Recipient.isClientScoped at the call site — adding the one extra "Nome original" column admins get to cross-reference the cleaned display name against. */
 function buildCampaignsCsv(campaigns: CampaignInsight[], allowed: AllowedColumns, originalNameById: Map<string, string> | null): string {
+  const hasGoogle = campaigns.some((c) => isGoogleRow(c.accountId));
+  const hasMeta = campaigns.some((c) => !isGoogleRow(c.accountId));
+  const showPlatform = hasGoogle && isAllowed(allowed, "platform");
   const header = ["Campanha"];
   if (originalNameById) header.push("Nome original");
+  if (showPlatform) header.push("Plataforma");
   if (isAllowed(allowed, "account")) header.push("Conta");
-  if (isAllowed(allowed, "objective")) header.push("Objetivo");
+  if (isAllowed(allowed, "objective")) header.push(hasGoogle ? "Objetivo / tipo" : "Objetivo");
   if (isAllowed(allowed, "status")) header.push("Status");
-  const metricIds = CAMPAIGN_METRIC_IDS.filter((id) => isAllowed(allowed, id) && isColumnPopulated(id, campaigns));
+  const metaCampaigns = campaigns.filter((c) => !isGoogleRow(c.accountId));
+  const metricIds = [
+    ...CAMPAIGN_METRIC_IDS.filter((id) => isAllowed(allowed, id) && (META_ONLY_IDS.has(id) ? hasMeta && isColumnPopulated(id, metaCampaigns) : isColumnPopulated(id, campaigns))),
+    ...(hasGoogle ? GOOGLE_METRIC_IDS.filter((id) => isAllowed(allowed, id)) : []),
+  ];
   for (const id of metricIds) header.push(id === "reach" ? "Alcance (campanha, não some entre linhas)" : (METRIC_COLUMN_LABELS[id] ?? id));
 
-  const rows = campaigns.map((c) => {
+  const rows = metaFirst(campaigns).map((c) => {
+    const google = isGoogleRow(c.accountId);
     const row = [c.campaignName];
     if (originalNameById) row.push(originalNameById.get(c.campaignId) ?? c.campaignName);
+    if (showPlatform) row.push(PLATFORM_LABEL[google ? "google" : "meta"]);
     if (isAllowed(allowed, "account")) row.push(c.accountName);
     if (isAllowed(allowed, "objective")) row.push(objectiveLabel(c.objective));
     if (isAllowed(allowed, "status")) row.push(statusLabel(c.status));
-    for (const id of metricIds) row.push(metricCell(id, c) ?? "—");
+    for (const id of metricIds) row.push(google && META_ONLY_IDS.has(id) ? "—" : (metricCell(id, c) ?? "—"));
     return row;
   });
 
@@ -229,14 +259,27 @@ function buildAccountSummaryCsv(campaigns: CampaignInsight[], allowed: AllowedCo
     byAccount.set(c.accountId, entry);
   }
 
-  const header = ["Conta", "Campanhas"];
-  const metricIds = ACCOUNT_SUMMARY_METRIC_IDS.filter((id) => isAllowed(allowed, id) && isColumnPopulated(id, campaigns));
+  const hasGoogle = campaigns.some((c) => isGoogleRow(c.accountId));
+  const hasMeta = campaigns.some((c) => !isGoogleRow(c.accountId));
+  const showPlatform = hasGoogle && isAllowed(allowed, "platform");
+  const header = ["Conta"];
+  if (showPlatform) header.push("Plataforma");
+  header.push("Campanhas");
+  const metaCampaigns = campaigns.filter((c) => !isGoogleRow(c.accountId));
+  const metricIds = [
+    ...ACCOUNT_SUMMARY_METRIC_IDS.filter((id) => isAllowed(allowed, id) && (META_ONLY_IDS.has(id) ? hasMeta && isColumnPopulated(id, metaCampaigns) : isColumnPopulated(id, campaigns))),
+    ...(hasGoogle ? GOOGLE_METRIC_IDS.filter((id) => isAllowed(allowed, id)) : []),
+  ];
   for (const id of metricIds) header.push(METRIC_COLUMN_LABELS[id] ?? id);
 
-  const rows = [...byAccount.values()].map((entry) => {
+  const entries = metaFirst([...byAccount.entries()].map(([accountId, entry]) => ({ accountId, ...entry })));
+  const rows = entries.map((entry) => {
+    const google = isGoogleRow(entry.accountId);
     const totals = sumTotals(entry.campaigns);
-    const row = [entry.name, String(entry.campaigns.length)];
-    for (const id of metricIds) row.push(metricCell(id, totals) ?? "—");
+    const row = [entry.name];
+    if (showPlatform) row.push(PLATFORM_LABEL[google ? "google" : "meta"]);
+    row.push(String(entry.campaigns.length));
+    for (const id of metricIds) row.push(google && META_ONLY_IDS.has(id) ? "—" : (metricCell(id, totals) ?? "—"));
     return row;
   });
 

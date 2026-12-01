@@ -7,6 +7,7 @@
 // spend, reach and volume are always legible, a conversion rate isn't.
 
 import type { CampaignInsight } from "./meta-ads-types";
+import { isGoogleObjective } from "./ad-platforms";
 
 export type KpiId =
   | "spend"
@@ -18,9 +19,13 @@ export type KpiId =
   | "ctr"
   | "cpc"
   | "cpm"
-  | "reach";
+  | "reach"
+  | "googleConversions"
+  | "costPerGoogleConversion";
 
 const GENERAL_PRIMARY: KpiId[] = ["spend", "impressions", "clicks", "reach"];
+// Only Google Ads campaigns in view (any channel): their own conversions lead.
+const GOOGLE_PRIMARY: KpiId[] = ["googleConversions", "costPerGoogleConversion", "clicks", "spend"];
 
 // Meta's raw objective strings (see campaign-labels.ts's OBJECTIVE_LABELS
 // for the same set) grouped by what they're actually optimizing for.
@@ -65,6 +70,7 @@ const OBJECTIVE_PRIMARY: Record<string, KpiId[]> = {
  */
 export function primaryKpiIds(campaigns: CampaignInsight[]): KpiId[] {
   const objectives = new Set(campaigns.map((c) => c.objective).filter((o): o is string => o !== null));
+  if (objectives.size > 0 && [...objectives].every(isGoogleObjective)) return GOOGLE_PRIMARY;
   if (objectives.size !== 1) return GENERAL_PRIMARY;
   const [objective] = objectives;
   return OBJECTIVE_PRIMARY[objective] ?? GENERAL_PRIMARY;

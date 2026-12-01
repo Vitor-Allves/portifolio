@@ -22,6 +22,13 @@ export function formatInteger(value: number): string {
   return integerFormatter.format(Math.round(value));
 }
 
+const decimalCountFormatter = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 1 });
+
+/** A count that can be fractional (Google's data-driven attribution splits a conversion between campaigns): "220", "60,5". */
+export function formatDecimalCount(value: number): string {
+  return decimalCountFormatter.format(value);
+}
+
 export function formatPercent(value: number, digits = 2): string {
   return `${value.toFixed(digits).replace(".", ",")}%`;
 }

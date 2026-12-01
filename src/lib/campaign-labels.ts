@@ -2,6 +2,8 @@
 // back to the raw value itself for any objective Meta adds later — never
 // hides data behind an unmapped blank label.
 
+import { googleObjectiveLabel } from "./ad-platforms";
+
 const OBJECTIVE_LABELS: Record<string, string> = {
   OUTCOME_TRAFFIC: "Tráfego",
   OUTCOME_ENGAGEMENT: "Engajamento",
@@ -24,7 +26,7 @@ const OBJECTIVE_LABELS: Record<string, string> = {
 
 export function objectiveLabel(objective: string | null): string {
   if (!objective) return "Não informado";
-  return OBJECTIVE_LABELS[objective] ?? objective;
+  return OBJECTIVE_LABELS[objective] ?? googleObjectiveLabel(objective) ?? objective;
 }
 
 const STATUS_LABELS: Record<string, string> = {
