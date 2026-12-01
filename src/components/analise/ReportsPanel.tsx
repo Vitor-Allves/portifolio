@@ -14,6 +14,7 @@ import type { FilterOption } from "./MultiSelectFilter";
 import { INTEL_INPUT, INTEL_LABEL } from "./intel-styles";
 import { MascotState } from "./Mascot";
 import ReportBuilderDrawer from "./ReportBuilderDrawer";
+import { PLATFORM_LABEL, type PlatformFilter } from "@/lib/ad-platforms";
 
 class ExportError extends Error {}
 
@@ -227,6 +228,17 @@ type ReportsPanelProps = {
   objectiveOptions: FilterOption[];
   statusIds: Set<string>;
   statusOptions: FilterOption[];
+
+  /** The screen's own Plataforma filter — the report's starting choice. */
+  platform: PlatformFilter;
+  /** The viewer has accounts on both Meta and Google — only then is there a choice to make. */
+  showPlatform: boolean;
+};
+
+const REPORT_PLATFORM_LABEL: Record<PlatformFilter, string> = {
+  all: "Meta + Google (primeiro a Meta, depois o Google)",
+  meta: `Só ${PLATFORM_LABEL.meta}`,
+  google: `Só ${PLATFORM_LABEL.google}`,
 };
 
 function periodSummary(period: Period): string {
@@ -298,8 +310,16 @@ export default function ReportsPanel({
   objectiveOptions,
   statusIds,
   statusOptions,
+  platform,
+  showPlatform,
 }: ReportsPanelProps) {
   const today = new Date().toISOString().slice(0, 10);
+
+  // Follows the screen's Plataforma filter until changed here (a choice made
+  // here lasts until the screen's own filter changes again).
+  const [platformChoice, setPlatformChoice] = useState<{ base: PlatformFilter; value: PlatformFilter } | null>(null);
+  const reportPlatforms = platformChoice && platformChoice.base === platform ? platformChoice.value : platform;
+  const setReportPlatforms = (value: PlatformFilter) => setPlatformChoice({ base: platform, value });
 
   const [templates, setTemplates] = useState<ReportTemplateSummary[] | null>(null);
   const [templatesError, setTemplatesError] = useState<string | null>(null);
@@ -386,6 +406,7 @@ export default function ReportsPanel({
       adSetIds: toSavedIdFilter(adSetIds, adSetOptions),
       objectiveIds: toSavedIdFilter(objectiveIds, objectiveOptions),
       statusIds: toSavedIdFilter(statusIds, statusOptions),
+      platforms: showPlatform ? reportPlatforms : "all",
     };
   }
 
@@ -645,6 +666,28 @@ export default function ReportsPanel({
                 O PDF será gerado com as permissões de indicadores atuais deste cliente — nunca com os privilégios de administrador.
               </p>
             )}
+          </div>
+        )}
+        {showPlatform && (
+          <div className="mb-4 mt-3">
+            <label htmlFor="report-platforms" className={INTEL_LABEL}>
+              Plataformas
+            </label>
+            <select
+              id="report-platforms"
+              value={reportPlatforms}
+              onChange={(e) => setReportPlatforms(e.target.value as PlatformFilter)}
+              className={`${INTEL_INPUT} mt-2`}
+            >
+              {(Object.keys(REPORT_PLATFORM_LABEL) as PlatformFilter[]).map((p) => (
+                <option key={p} value={p}>
+                  {REPORT_PLATFORM_LABEL[p]}
+                </option>
+              ))}
+            </select>
+            <p className="mt-1.5 text-[11px] text-intel-text-dim/70">
+              Vale para o PDF e para as planilhas. Com as duas, o PDF abre com um resumo por plataforma.
+            </p>
           </div>
         )}
         <p className="text-[11px] text-intel-text-dim/70 mb-5">

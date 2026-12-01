@@ -81,8 +81,8 @@ export default function IntegrationsPanel({
         </div>
         <p className="text-[13px] text-intel-text-dim leading-relaxed">
           {googleAdsConfigured
-            ? "OAuth configurado. As contas do Google Ads aparecem em Usuários e acessos (prefixadas com “Google Ads ·”) para vincular a cada cliente; a aba Google Ads mostra o status de cada conta ao carregar."
-            : "Sem credenciais do Google Ads no servidor ainda — a aba Google Ads fica oculta para clientes até isso ser configurado."}
+            ? "OAuth configurado. As contas do Google Ads aparecem em Usuários e acessos (prefixadas com “Google Ads ·”) para vincular a cada cliente; os números delas entram na Visão geral, em Campanhas e nos relatórios, ao lado dos da Meta."
+            : "Sem credenciais do Google Ads no servidor ainda — o Intelligence mostra só os dados da Meta até isso ser configurado."}
         </p>
         <p className="mt-2 text-[12px] text-intel-text-dim/70">
           Passo a passo (projeto no Google Cloud, nível de acesso, OAuth e conta de administrador) em{" "}

@@ -4,8 +4,9 @@ import { Fragment, useMemo, useState } from "react";
 import type { AdInsight, AdSetInsight, CampaignInsight, CampaignStatus } from "@/lib/meta-ads-types";
 import type { CampaignColumnId } from "@/lib/client-permissions";
 import { objectiveLabel, statusLabel, ctaLabel, qualityRankingLabel } from "@/lib/campaign-labels";
-import { formatCurrencyBRL, formatInteger, formatPercent, formatSignedPercent } from "@/lib/format";
-import { ctr, cpc, cpm, costPerConversation, roas, pctChange, primaryResultKind, primaryResultFor, PRIMARY_RESULT_LABEL } from "@/lib/metrics";
+import { formatCurrencyBRL, formatDecimalCount, formatInteger, formatPercent, formatSignedPercent } from "@/lib/format";
+import { ctr, cpc, cpm, costPerConversation, costPerGoogleConversion, roas, pctChange, primaryResultKind, primaryResultFor, primaryResultPhrase } from "@/lib/metrics";
+import { PLATFORM_LABEL, platformOfAccount } from "@/lib/ad-platforms";
 import { downloadCsv } from "@/lib/csv";
 import { INTEL_INPUT, INTEL_POPOVER } from "./intel-styles";
 import { MascotState } from "./Mascot";
@@ -24,8 +25,30 @@ type Column = {
   render: (c: CampaignInsight) => string;
 };
 
+const isGoogleRow = (c: CampaignInsight) => platformOfAccount(c.accountId) === "google";
+
+// Shown only while a Google Ads campaign is among the rows (a Meta-only
+// table never grows empty Google columns).
+const GOOGLE_COLUMN_IDS = new Set<ColumnId>(["platform", "googleConversions", "costPerGoogleConversion"]);
+
 const COLUMNS: Column[] = [
-  { id: "account", label: "Conta", numeric: false, defaultVisible: true, value: (c) => c.accountName, render: (c) => c.accountName },
+  {
+    id: "account",
+    label: "Conta",
+    numeric: false,
+    defaultVisible: true,
+    value: (c) => c.accountName,
+    // The Plataforma column already says "Google Ads".
+    render: (c) => (isGoogleRow(c) ? c.accountName.replace(/^Google Ads · /, "") : c.accountName),
+  },
+  {
+    id: "platform",
+    label: "Plataforma",
+    numeric: false,
+    defaultVisible: true,
+    value: (c) => PLATFORM_LABEL[platformOfAccount(c.accountId)],
+    render: (c) => PLATFORM_LABEL[platformOfAccount(c.accountId)],
+  },
   {
     id: "status",
     label: "Status",
@@ -50,13 +73,13 @@ const COLUMNS: Column[] = [
     value: (c) => {
       const kind = primaryResultKind(c.objective);
       const { value } = primaryResultFor(kind, c);
-      return value === null ? null : `${formatInteger(value)} ${PRIMARY_RESULT_LABEL[kind].toLowerCase()}`;
+      return value === null ? null : primaryResultPhrase(kind, value);
     },
     render: (c) => {
       const kind = primaryResultKind(c.objective);
       const { value } = primaryResultFor(kind, c);
       if (kind === "undefined") return "Resultado não definido";
-      return value === null ? "Não disponível" : `${formatInteger(value)} ${PRIMARY_RESULT_LABEL[kind].toLowerCase()}`;
+      return value === null ? "Não disponível" : primaryResultPhrase(kind, value);
     },
   },
   {
@@ -108,6 +131,25 @@ const COLUMNS: Column[] = [
     },
   },
   {
+    id: "googleConversions",
+    label: "Conversões (Google)",
+    numeric: true,
+    defaultVisible: true,
+    value: (c) => c.googleConversions ?? null,
+    render: (c) => (c.googleConversions == null ? "—" : formatDecimalCount(c.googleConversions)),
+  },
+  {
+    id: "costPerGoogleConversion",
+    label: "Custo por conversão (Google)",
+    numeric: true,
+    defaultVisible: true,
+    value: (c) => (isGoogleRow(c) ? costPerGoogleConversion(c) : null),
+    render: (c) => {
+      const v = isGoogleRow(c) ? costPerGoogleConversion(c) : null;
+      return v === null ? "—" : formatCurrencyBRL(v);
+    },
+  },
+  {
     id: "ctr",
     label: "CTR",
     numeric: true,
@@ -140,7 +182,15 @@ const COLUMNS: Column[] = [
       return v === null ? "—" : formatCurrencyBRL(v);
     },
   },
-  { id: "reach", label: "Alcance", numeric: true, defaultVisible: false, value: (c) => c.reach, render: (c) => formatInteger(c.reach) },
+  {
+    id: "reach",
+    label: "Alcance",
+    numeric: true,
+    defaultVisible: false,
+    // Reach exists only on Meta: a Google row shows a dash, never a zero.
+    value: (c) => (isGoogleRow(c) ? null : c.reach),
+    render: (c) => (isGoogleRow(c) ? "—" : formatInteger(c.reach)),
+  },
   {
     id: "purchases",
     label: "Compras (Pixel/CAPI)",
@@ -468,13 +518,19 @@ type CampaignsTableProps = {
 };
 
 export default function CampaignsTable({ campaigns, adSets, ads, comparisonByCampaignId, hiddenColumnIds }: CampaignsTableProps) {
-  const availableColumns = useMemo(() => COLUMNS.filter((c) => !hiddenColumnIds.has(c.id)), [hiddenColumnIds]);
+  const hasGoogleRows = useMemo(() => campaigns.some(isGoogleRow), [campaigns]);
+  const availableColumns = useMemo(
+    () => COLUMNS.filter((c) => !hiddenColumnIds.has(c.id) && (hasGoogleRows || !GOOGLE_COLUMN_IDS.has(c.id))),
+    [hiddenColumnIds, hasGoogleRows]
+  );
 
   const [search, setSearch] = useState("");
   const [sortColumn, setSortColumn] = useState<ColumnId | "name">("spend");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
+  // Seeded from every permitted default column (Google ones included), so a
+  // Google column is already "on" the moment a Google row enters the table.
   const [visibleColumns, setVisibleColumns] = useState<Set<ColumnId>>(
-    () => new Set(availableColumns.filter((c) => c.defaultVisible).map((c) => c.id))
+    () => new Set(COLUMNS.filter((c) => !hiddenColumnIds.has(c.id) && c.defaultVisible).map((c) => c.id))
   );
   const [columnPickerOpen, setColumnPickerOpen] = useState(false);
   const [detailCampaign, setDetailCampaign] = useState<CampaignInsight | null>(null);

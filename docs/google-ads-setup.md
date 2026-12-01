@@ -1,7 +1,9 @@
 # Configurando a integração com o Google Ads
 
-A aba **Google Ads** do `/intelligence` mostra investimento, impressões,
-cliques e conversões das contas do Google Ads que a Legado gerencia. Assim
+O `/intelligence` mostra as contas do Google Ads que a Legado gerencia
+**junto com as da Meta**: Visão geral, Campanhas e relatórios (PDF e
+planilha) somam ou separam as duas plataformas conforme o filtro
+**Plataforma** (Meta + Google, só Meta, só Google). Assim
 como na integração da Meta, as credenciais ficam só em variáveis de ambiente
 do servidor (nunca no código, nunca no navegador) e não existe login do
 Google dentro do app: um token de longa duração é gerado **uma única vez**
@@ -147,8 +149,9 @@ Depois, faça um novo deploy (**Deployments → ⋯ → Redeploy**). Em
 2. As contas do Google aparecem na mesma lista das contas da Meta, com o
    prefixo **"Google Ads ·"**. Marque as do cliente e salve. Uma conta recém
    vinculada à MCC aparece em até 5 minutos.
-3. O cliente passa a ver a aba **Google Ads** no menu, só com as contas
-   marcadas. Quem não tem nenhuma conta do Google liberada não vê a aba.
+3. O cliente passa a ver os números dessas contas na Visão geral, em
+   Campanhas e nos relatórios, ao lado dos da Meta. Quem tem só Google vê
+   só o Google; o filtro **Plataforma** aparece para quem tem as duas.
 
 O administrador geral vê todas as contas, sempre.
 
@@ -162,16 +165,32 @@ O administrador geral vê todas as contas, sempre.
 | `a conta Google que gerou o refresh token não tem acesso…` (`USER_PERMISSION_DENIED`) | A conta não está vinculada à MCC informada, ou o usuário Google do passo 5 não tem acesso a ela. |
 | Conta aparece no aviso "não pôde ser carregada" | Erro só naquela conta: os números das demais continuam corretos. Veja o log do Vercel para o detalhe. |
 
-## O que ainda não está incluído
+## Como Meta e Google aparecem juntos
 
-Esta primeira versão cobre a aba Google Ads (KPIs com comparação, evolução
-diária e tabela de campanhas). Ainda **não** incluem Google Ads:
+Decidido com o Vitor (dez/2026):
 
-- os relatórios em PDF/CSV (continuam só com dados da Meta);
-- as Análises estratégicas;
-- a mídia sincronizada no CRM (Acompanhamento de clientes): as contas do
-  Google de um cliente ficam de fora da sincronização, que lê só a Meta;
-- detalhamento por grupo de anúncios, palavra-chave ou público.
+- **Somados:** investimento, impressões, cliques, CTR, CPC e CPM. O
+  orçamento do mês também soma o gasto nas duas.
+- **Lado a lado, nunca somados:** "Conversa iniciada" (Meta) e
+  "Conversões" (Google, as ações de conversão principais de cada conta),
+  cada uma com o seu custo, calculado só sobre o investimento da própria
+  plataforma. O bloco **Por plataforma** da Visão geral mostra as duas.
+- **Só Meta:** alcance, frequência, públicos (idade, gênero, região),
+  Facebook/Instagram, dispositivos, horários e as Análises estratégicas —
+  marcados "(Meta)" quando há Google na tela.
+- **Campanhas:** uma lista só, com as colunas Plataforma, "Conversões
+  (Google)" e "Custo por conversão (Google)"; o tipo da campanha do Google
+  aparece como objetivo ("Google · Pesquisa", "Google · Performance Max").
+- **Relatórios:** "Meta + Google" abre o PDF com um resumo por plataforma
+  e traz a parte da Meta e depois a do Google; "Só Meta" e "Só Google"
+  trazem só uma. A planilha lista as linhas da Meta e depois as do Google,
+  com a coluna Plataforma.
+- Os números do Google são reaproveitados por 15 minutos, como os da Meta
+  (a lista de contas, por 5).
+
+Ainda **não** incluem Google Ads: as Análises estratégicas, a mídia
+sincronizada no CRM (Acompanhamento de clientes, que lê só a Meta) e o
+detalhamento por grupo de anúncios, palavra-chave ou termo de pesquisa.
 
 Valores monetários são exibidos em R$: uma conta configurada em outra moeda
 mostraria os números na moeda dela, mas com o símbolo R$.

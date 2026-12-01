@@ -8,6 +8,7 @@
 // spend or volume, which silently misrepresents the account.
 
 import type { CampaignInsight, DailyMetrics } from "./meta-ads-types";
+import { isGoogleObjective } from "./ad-platforms";
 
 export type Totals = {
   spend: number;
@@ -40,6 +41,11 @@ export type Totals = {
   outboundClicks: number | null;
   uniqueClicks: number | null;
   estimatedAdRecallers: number | null;
+  // Google Ads rows only (see ad-platforms.ts) — null when no Google
+  // campaign is in scope; never added to `conversations`. Optional because
+  // Totals doubles as the row shape of Meta-only rows (ad sets, ads) that
+  // simply don't have it.
+  googleConversions?: number | null;
 };
 
 /** null only when every row in scope is itself null (the metric never applies to anything selected) — otherwise sums whatever rows do report it, treating a null row as "contributes nothing" rather than "poisons the whole total". */
@@ -70,6 +76,10 @@ export function sumTotals(campaigns: CampaignInsight[]): Totals {
     outboundClicks: sumNullable(campaigns, "outboundClicks"),
     uniqueClicks: sumNullable(campaigns, "uniqueClicks"),
     estimatedAdRecallers: sumNullable(campaigns, "estimatedAdRecallers"),
+    googleConversions: sumNullable(
+      campaigns.map((c) => ({ googleConversions: c.googleConversions ?? null })),
+      "googleConversions"
+    ),
   };
 }
 
@@ -119,6 +129,13 @@ export function costPerConversation(totals: Pick<Totals, "spend" | "conversation
  * not null — that's a genuine "no revenue attributed yet", not "não
  * disponível".
  */
+/** Custo por conversão do Google = investimento das campanhas do Google ÷ conversões do Google. Callers pass Google-only totals (the spend of Meta campaigns must never be divided by Google conversions). null when there's no conversion to divide by. */
+export function costPerGoogleConversion(totals: Pick<Totals, "spend" | "googleConversions">): number | null {
+  const conversions = totals.googleConversions ?? null;
+  if (conversions === null || conversions <= 0) return null;
+  return totals.spend / conversions;
+}
+
 export function roas(totals: Pick<Totals, "spend" | "purchaseValue">): number | null {
   if (totals.purchaseValue === null || totals.spend <= 0) return null;
   return totals.purchaseValue / totals.spend;
@@ -133,7 +150,7 @@ export function roas(totals: Pick<Totals, "spend" | "purchaseValue">): number | 
 // their counts into one number (a lead and a conversation aren't the same
 // unit), which is why PRIMARY_RESULT_LABEL below is keyed by kind, not
 // shown as a single combined metric.
-export type PrimaryResultKind = "conversations" | "leads" | "linkClicks" | "reach" | "purchases" | "undefined";
+export type PrimaryResultKind = "conversations" | "leads" | "linkClicks" | "reach" | "purchases" | "googleConversions" | "undefined";
 
 const OBJECTIVE_RESULT_KIND: Record<string, PrimaryResultKind> = {
   OUTCOME_ENGAGEMENT: "conversations",
@@ -155,6 +172,9 @@ const OBJECTIVE_RESULT_KIND: Record<string, PrimaryResultKind> = {
 /** Which result kind a campaign's objective maps to — "undefined" for an unset or unmapped objective (OUTCOME_APP_PROMOTION, VIDEO_VIEWS, APP_INSTALLS and anything Meta adds later that isn't one of the five buckets above), never guessed at. */
 export function primaryResultKind(objective: string | null): PrimaryResultKind {
   if (!objective) return "undefined";
+  // Every Google Ads campaign (see ad-platforms.ts) reports its account's
+  // own conversion actions as its result, whatever the channel.
+  if (isGoogleObjective(objective)) return "googleConversions";
   return OBJECTIVE_RESULT_KIND[objective] ?? "undefined";
 }
 
@@ -164,10 +184,13 @@ export const PRIMARY_RESULT_LABEL: Record<PrimaryResultKind, string> = {
   linkClicks: "Clique no link",
   reach: "Alcance",
   purchases: "Compra",
+  googleConversions: "Conversão (Google)",
   undefined: "Resultado não definido",
 };
 
-type ResultBearing = Pick<Totals, "spend" | "conversations" | "leads" | "linkClicks" | "reach" | "purchases">;
+type ResultBearing = Pick<Totals, "spend" | "conversations" | "leads" | "linkClicks" | "reach" | "purchases"> & {
+  googleConversions?: number | null;
+};
 
 /** The result count + cost-per-result for one kind, from either a single campaign row or a summed Totals — both share the same field shape. null value means "não disponível" (never 0) for that kind in this scope; "undefined" kind never has a cost-per-result, only a count-less label. */
 export function primaryResultFor(kind: PrimaryResultKind, totals: ResultBearing): { value: number | null; costPerResult: number | null } {
@@ -194,9 +217,22 @@ export function primaryResultFor(kind: PrimaryResultKind, totals: ResultBearing)
         value: totals.purchases,
         costPerResult: totals.purchases !== null && totals.purchases > 0 ? totals.spend / totals.purchases : null,
       };
+    case "googleConversions": {
+      const value = totals.googleConversions ?? null;
+      return { value, costPerResult: value !== null && value > 0 ? totals.spend / value : null };
+    }
     case "undefined":
       return { value: null, costPerResult: null };
   }
+}
+
+/** "12 conversa iniciada", "60,5 conversões" — a result count in a sentence. Google's conversions can be fractional and read in the plural. */
+export function primaryResultPhrase(kind: PrimaryResultKind, value: number): string {
+  if (kind === "googleConversions") {
+    const n = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 1 }).format(value);
+    return `${n} ${value === 1 ? "conversão" : "conversões"}`;
+  }
+  return `${new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 0 }).format(Math.round(value))} ${PRIMARY_RESULT_LABEL[kind].toLowerCase()}`;
 }
 
 /** % change of current vs. previous. null when there's no previous value to compare against. */
@@ -213,6 +249,7 @@ export type DailyPoint = {
   linkClicks: number;
   conversations: number | null;
   reach: number;
+  googleConversions: number | null;
 };
 
 /**
@@ -234,6 +271,7 @@ export function aggregateDailyByDate(daily: DailyMetrics[], accountIds: Set<stri
       linkClicks: 0,
       conversations: null,
       reach: 0,
+      googleConversions: null,
     };
     entry.spend += row.spend;
     entry.impressions += row.impressions;
@@ -241,6 +279,9 @@ export function aggregateDailyByDate(daily: DailyMetrics[], accountIds: Set<stri
     entry.linkClicks += row.linkClicks;
     if (row.conversations !== null) entry.conversations = (entry.conversations ?? 0) + row.conversations;
     entry.reach += row.reach;
+    if (row.googleConversions !== undefined && row.googleConversions !== null) {
+      entry.googleConversions = (entry.googleConversions ?? 0) + row.googleConversions;
+    }
     byDate.set(row.date, entry);
   }
   return [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));

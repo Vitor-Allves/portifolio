@@ -154,8 +154,33 @@ function apiHeaders(config: GoogleAdsConfig, accessToken: string): Record<string
   };
 }
 
-/** Runs one GAQL query against one customer, following nextPageToken until exhausted. */
+// Every GAQL answer is reused for 15 minutes within a warm instance — the
+// same window as the Meta side (meta-ads.ts's REVALIDATE_SECONDS): the
+// Visão geral reads Google on every load now, and each query counts against
+// the Cloud project's daily operations (2,880/day on real accounts at the
+// Explorer level). Google's own numbers lag by hours anyway. Only successful
+// answers are kept; the map is bounded so a long-lived instance can't grow
+// it without limit.
+const SEARCH_TTL_MS = 15 * 60_000;
+const SEARCH_CACHE_MAX = 500;
+const searchCache = new Map<string, { rows: unknown[]; expiresAt: number }>();
+
+/** Runs one GAQL query against one customer, following nextPageToken until exhausted (answer reused for 15 min). */
 async function searchAll<T>(config: GoogleAdsConfig, customerId: string, query: string): Promise<T[]> {
+  const key = `${config.apiVersion}|${config.loginCustomerId ?? ""}|${customerId}|${query}`;
+  const hit = searchCache.get(key);
+  if (hit && hit.expiresAt > Date.now()) return hit.rows as T[];
+  const rows = await searchAllUncached<T>(config, customerId, query);
+  if (searchCache.size >= SEARCH_CACHE_MAX) {
+    const now = Date.now();
+    for (const [k, v] of searchCache) if (v.expiresAt <= now) searchCache.delete(k);
+    if (searchCache.size >= SEARCH_CACHE_MAX) searchCache.delete(searchCache.keys().next().value!);
+  }
+  searchCache.set(key, { rows, expiresAt: Date.now() + SEARCH_TTL_MS });
+  return rows;
+}
+
+async function searchAllUncached<T>(config: GoogleAdsConfig, customerId: string, query: string): Promise<T[]> {
   const accessToken = await getAccessToken(config);
   const url = `${API_HOST}/${config.apiVersion}/customers/${customerId}/googleAds:search`;
   const rows: T[] = [];
@@ -222,7 +247,9 @@ async function fetchGoogleAdsAccounts(): Promise<GoogleAdsAccount[]> {
   const config = getConfig();
 
   if (config.loginCustomerId) {
-    const rows = await searchAll<CustomerClientRow>(
+    // Uncached here: the account list has its own 5-minute window (above),
+    // so a newly linked account never waits for the 15-minute report cache.
+    const rows = await searchAllUncached<CustomerClientRow>(
       config,
       config.loginCustomerId,
       "SELECT customer_client.id, customer_client.descriptive_name, customer_client.currency_code FROM customer_client WHERE customer_client.manager = FALSE AND customer_client.status = 'ENABLED'"
@@ -244,7 +271,7 @@ async function fetchGoogleAdsAccounts(): Promise<GoogleAdsAccount[]> {
 
   const settled = await Promise.allSettled(
     customerIds.map((id) =>
-      searchAll<CustomerRow>(config, id, "SELECT customer.id, customer.descriptive_name, customer.currency_code, customer.manager FROM customer")
+      searchAllUncached<CustomerRow>(config, id, "SELECT customer.id, customer.descriptive_name, customer.currency_code, customer.manager FROM customer")
     )
   );
   const accounts: GoogleAdsAccount[] = [];

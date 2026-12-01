@@ -22,9 +22,10 @@ import { writeAudit } from "@/lib/audit-log";
 import { DbConfigError } from "@/lib/db";
 import { getClientBudgetWithPrevious } from "@/lib/client-budgets";
 import { projectedSpend } from "@/lib/budget-pacing";
-import { getDashboardData } from "@/lib/meta-ads";
+import { getAdsDashboardData } from "@/lib/ads-data";
 import { saveReportClientSelection } from "@/lib/report-client-selections";
 import { getClientConsultantInfo } from "@/lib/client-access";
+import { platformOfAccount } from "@/lib/ad-platforms";
 
 function roleKindFor(scope: { kind: "staff" | "client"; role?: string }): ReportSettingsRoleKind {
   if (scope.kind === "client") return "client";
@@ -69,7 +70,7 @@ async function fetchBudgetPacing(clientAccessId: string, clientLabel: string, ac
     const month = now.getUTCMonth() + 1;
     const { current: budget } = await getClientBudgetWithPrevious(clientAccessId, year, month);
     if (budget === null) return null;
-    const data = await getDashboardData({ kind: "preset", preset: "this_month" }, accountIds);
+    const data = await getAdsDashboardData({ kind: "preset", preset: "this_month" }, accountIds);
     const [, , dayStr] = data.resolvedRange.until.split("-");
     const dayOfMonth = Number(dayStr);
     const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
@@ -157,6 +158,25 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: selectedIndicators.error }, { status: selectedIndicators.status });
     }
 
+    // Meta + Google (ad-platforms.ts): the report's Meta part reads Meta rows
+    // only; Google's rows go to their own section after it.
+    const isGoogle = (accountId: string) => platformOfAccount(accountId) === "google";
+    const inScope = (accountId: string) => resolvedAccountIds.has(accountId);
+    const googleAccounts = freshData.accounts.filter((a) => inScope(a.id) && isGoogle(a.id));
+    const metaAccounts = freshData.accounts.filter((a) => inScope(a.id) && !isGoogle(a.id));
+    const google: ReportPdfInput["google"] =
+      googleAccounts.length > 0
+        ? {
+            accounts: googleAccounts,
+            campaigns: filteredCampaigns.filter((c) => isGoogle(c.accountId)),
+            comparisonCampaigns: freshData.comparison ? freshData.comparison.campaigns.filter((c) => inScope(c.accountId) && isGoogle(c.accountId)) : null,
+            daily: freshData.daily.filter((d) => inScope(d.accountId) && isGoogle(d.accountId)),
+            comparisonDaily: freshData.comparison ? freshData.comparison.daily.filter((d) => inScope(d.accountId) && isGoogle(d.accountId)) : null,
+            partialAccountNames: freshData.partialAccounts.filter((a) => inScope(a.id) && isGoogle(a.id)).map((a) => a.name),
+          }
+        : null;
+    const metaCampaigns = filteredCampaigns.filter((c) => !isGoogle(c.accountId));
+
     const filteredCampaignIds = new Set(filteredCampaigns.map((c) => c.campaignId));
     const scopedAds = freshData.ads.filter(
       (a) => filteredCampaignIds.has(a.campaignId) && (selectedAdSetIds === null || selectedAdSetIds.has(a.adSetId))
@@ -192,7 +212,7 @@ export async function POST(req: NextRequest) {
       ads: scopedAds,
       budgetPacing,
       consultant,
-      accounts: freshData.accounts.filter((a) => resolvedAccountIds.has(a.id)),
+      accounts: metaAccounts,
       periodLabel: periodSummaryLabel(effectiveFilters, freshData.resolvedRange.since, freshData.resolvedRange.until),
       resolvedRange: freshData.resolvedRange,
       compare: effectiveFilters.compare,
@@ -200,12 +220,16 @@ export async function POST(req: NextRequest) {
       filters: activeFilters,
       generatedAt: new Date(),
       dataGeneratedAt: freshData.generatedAt,
-      campaigns: filteredCampaigns,
-      comparisonCampaigns: freshData.comparison ? freshData.comparison.campaigns.filter((c) => resolvedAccountIds.has(c.accountId)) : null,
+      campaigns: metaCampaigns,
+      comparisonCampaigns: freshData.comparison
+        ? freshData.comparison.campaigns.filter((c) => resolvedAccountIds.has(c.accountId) && !isGoogle(c.accountId))
+        : null,
       adSets: scopedAdSets,
       selectedAdSetIds,
-      daily: freshData.daily.filter((d) => resolvedAccountIds.has(d.accountId)),
-      comparisonDaily: freshData.comparison ? freshData.comparison.daily.filter((d) => resolvedAccountIds.has(d.accountId)) : null,
+      daily: freshData.daily.filter((d) => resolvedAccountIds.has(d.accountId) && !isGoogle(d.accountId)),
+      comparisonDaily: freshData.comparison
+        ? freshData.comparison.daily.filter((d) => resolvedAccountIds.has(d.accountId) && !isGoogle(d.accountId))
+        : null,
       reach,
       comparisonReach,
       audience: freshData.audience.filter((a) => resolvedAccountIds.has(a.accountId)),
@@ -213,7 +237,11 @@ export async function POST(req: NextRequest) {
       platforms: freshData.platforms.filter((p) => resolvedAccountIds.has(p.accountId)),
       devices: freshData.devices.filter((d) => resolvedAccountIds.has(d.accountId)),
       hours: freshData.hours.filter((h) => resolvedAccountIds.has(h.accountId)),
-      partialAccountNames: freshData.partialAccounts.map((a) => a.name),
+      // Only accounts this report covers (an account left out by the filter
+      // isn't "missing" from it).
+      partialAccountNames: freshData.partialAccounts.filter((a) => inScope(a.id) && !isGoogle(a.id)).map((a) => a.name),
+      google,
+      includeMeta: metaAccounts.length > 0,
     };
 
     const assets = await loadReportAssetsServer();
@@ -228,7 +256,7 @@ export async function POST(req: NextRequest) {
       action: "report.generate",
       targetType: "report",
       targetLabel: isMultiClient ? "Múltiplas contas" : resolvedClientLabel ?? "Interno",
-      metadata: { format: "pdf", recipientClientId, reportType, reportVersion },
+      metadata: { format: "pdf", recipientClientId, reportType, reportVersion, platforms: effectiveFilters.platforms },
     });
 
     return new NextResponse(pdfBuffer, {

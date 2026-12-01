@@ -4,6 +4,8 @@
 // filter narrowed this account's campaign set" the exact same way — the
 // trigger for switching from the whole-account reach number to a
 // campaign-scoped, Meta-deduplicated one (see fetchScopedReach).
+import { isGoogleAccountId } from "./google-ads-types";
+
 export function computeNarrowedCampaignIdsByAccount(
   fullCampaigns: { accountId: string; campaignId: string }[],
   filteredCampaigns: { accountId: string; campaignId: string }[],
@@ -23,6 +25,9 @@ export function computeNarrowedCampaignIdsByAccount(
   }
   const result: Record<string, string[]> = {};
   for (const accountId of accountIds) {
+    // Reach exists only on Meta: a narrowed Google account has nothing to
+    // recalculate (and Meta's scoped-reach call would fail on its id).
+    if (isGoogleAccountId(accountId)) continue;
     const full = fullByAccount.get(accountId);
     if (!full) continue; // this account has no campaigns at all this period — nothing to narrow
     const filtered = filteredByAccount.get(accountId) ?? new Set<string>();

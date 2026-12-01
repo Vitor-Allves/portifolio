@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
-  getDashboardData,
   isValidDatePreset,
   isValidDateRange,
   MAX_CUSTOM_RANGE_DAYS,
@@ -9,6 +8,7 @@ import {
 } from "@/lib/meta-ads";
 import { sessionScopeFromRequest, hasDataAccess } from "@/lib/auth-context";
 import { resolveAllowedAccountIds } from "@/lib/session-scope";
+import { getAdsDashboardData } from "@/lib/ads-data";
 
 export const runtime = "nodejs";
 // See the same comment on src/app/analise/page.tsx — this route runs the
@@ -53,7 +53,9 @@ export async function GET(req: NextRequest) {
   const allowedAccountIds = resolveAllowedAccountIds(scope) ?? undefined;
 
   try {
-    const data = await getDashboardData(period, allowedAccountIds, { compare });
+    // Meta + Google together (ads-data.ts) — the route keeps its old path,
+    // which the dashboard and its saved state already point at.
+    const data = await getAdsDashboardData(period, allowedAccountIds, { compare });
     return NextResponse.json(data);
   } catch (err) {
     console.error("[api/meta-ads/campaigns]", err);

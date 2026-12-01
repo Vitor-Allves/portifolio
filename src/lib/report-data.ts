@@ -6,10 +6,11 @@
 // original design notes on why this resolution happens server-side only.
 
 import {
-  getDashboardData,
   getScopedReachWithComparison,
   type DashboardData,
 } from "./meta-ads";
+import { getAdsDashboardData } from "./ads-data";
+import { matchesPlatform, platformOfAccount, PLATFORM_LABEL } from "./ad-platforms";
 import { isFullAdmin, type SessionScope } from "./session-scope";
 import { listClientAccess } from "./client-access";
 import { DbConfigError } from "./db";
@@ -180,7 +181,7 @@ export type FilteredReportData = {
 
 /** Fetches the dashboard dataset already scoped to `recipient.accountIds` (never more than the caller is allowed to see) and narrows it by every other filter dimension — the exact same resolution the PDF builder and the live dashboard both use, so an export can never show a campaign/ad set that filter combination wouldn't show on screen. */
 export async function fetchFilteredReportData(effectiveFilters: ReportFilters, recipient: Recipient): Promise<FilteredReportData> {
-  const rawData = await getDashboardData(effectiveFilters.period, recipient.accountIds ?? undefined, { compare: effectiveFilters.compare });
+  const rawData = await getAdsDashboardData(effectiveFilters.period, recipient.accountIds ?? undefined, { compare: effectiveFilters.compare });
 
   // Client-facing display names: strips internal team tags ("[LGD - João]
   // [ENGAJAMENTO]...") out of campaign/ad set/ad names before anything else
@@ -225,7 +226,13 @@ export async function fetchFilteredReportData(effectiveFilters: ReportFilters, r
       : rawData.comparison,
   };
 
-  const resolvedAccountIds = resolveIdFilter(effectiveFilters.accountIds, freshData.accounts.map((a) => a.id));
+  // "Só Meta" / "Só Google" narrows the accounts themselves, so every
+  // campaign, day and total below follows (ad-platforms.ts).
+  const resolvedAccountIds = new Set(
+    [...resolveIdFilter(effectiveFilters.accountIds, freshData.accounts.map((a) => a.id))].filter((id) =>
+      matchesPlatform(id, effectiveFilters.platforms ?? "all")
+    )
+  );
   const resolvedCampaignIds = resolveIdFilter(effectiveFilters.campaignIds, freshData.campaigns.map((c) => c.campaignId));
   const resolvedAdSetIds = resolveIdFilter(effectiveFilters.adSetIds, freshData.adSets.map((a) => a.adSetId));
   const resolvedObjectiveIds = resolveIdFilter(effectiveFilters.objectiveIds, freshData.campaigns.map((c) => c.objective ?? OBJECTIVE_NONE_KEY));
@@ -270,6 +277,10 @@ export async function fetchFilteredReportData(effectiveFilters: ReportFilters, r
   maybeAdd("Conjunto", resolvedAdSetIds, adSetOptions);
   maybeAdd("Objetivo", resolvedObjectiveIds, objectiveOptions);
   maybeAdd("Status", resolvedStatusIds, statusOptions);
+  const platformsInData = new Set(freshData.accounts.map((a) => platformOfAccount(a.id)));
+  if (platformsInData.size > 1 && (effectiveFilters.platforms ?? "all") !== "all") {
+    activeFilters.push({ label: "Plataforma", value: `Só ${PLATFORM_LABEL[effectiveFilters.platforms as "meta" | "google"]}` });
+  }
   activeFilters.push({ label: "Comparação", value: effectiveFilters.compare ? "Ativada" : "Desativada" });
 
   return {
