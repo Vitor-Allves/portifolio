@@ -48,6 +48,12 @@ export type GoogleCampaignInsight = {
   // conversations, Google always reports this field.
   conversions: number;
   conversionsValue: number;
+  // Search campaigns only (null elsewhere), as % (0–100): the share of the
+  // auctions it could have entered that it won, and what it lost to budget
+  // and to ad rank. Google reports "< 10%" as 9.99.
+  searchImpressionShare: number | null;
+  searchBudgetLostImpressionShare: number | null;
+  searchRankLostImpressionShare: number | null;
 };
 
 export type GoogleDailyMetrics = {
@@ -74,6 +80,114 @@ export type GoogleAdsDashboardData = {
   comparison: { period: DateRange; campaigns: GoogleCampaignInsight[]; daily: GoogleDailyMetrics[] } | null;
   partialAccounts: { id: string; name: string }[];
   generatedAt: string;
+  // The current period only (never the comparison one).
+  breakdowns: GoogleBreakdowns;
+};
+
+// ---------------------------------------------------------------------------
+// Breakdowns read along with the campaigns (Visão geral, reports) and the
+// campaign detail read on demand (Campanhas → a Google campaign).
+// ---------------------------------------------------------------------------
+
+export type GoogleSegmentMetrics = { spend: number; impressions: number; clicks: number; conversions: number; conversionsValue: number };
+
+export type GoogleConversionActionRow = {
+  accountId: string;
+  campaignId: string; // "gads_…", as in the shared dataset
+  actionName: string;
+  category: string | null;
+  conversions: number;
+  conversionsValue: number;
+};
+export type GoogleDeviceRow = GoogleSegmentMetrics & { accountId: string; device: string };
+export type GoogleRegionRow = GoogleSegmentMetrics & { accountId: string; region: string };
+export type GoogleHourRow = GoogleSegmentMetrics & { accountId: string; dayOfWeek: string; hour: number };
+
+export type GoogleBreakdowns = {
+  conversionActions: GoogleConversionActionRow[];
+  devices: GoogleDeviceRow[];
+  regions: GoogleRegionRow[];
+  hours: GoogleHourRow[];
+};
+
+export const EMPTY_GOOGLE_BREAKDOWNS: GoogleBreakdowns = { conversionActions: [], devices: [], regions: [], hours: [] };
+
+export type GoogleAdGroupRow = GoogleSegmentMetrics & { adGroupId: string; name: string; status: CampaignStatus };
+export type GoogleKeywordRow = GoogleSegmentMetrics & {
+  campaignId: string;
+  campaignName: string;
+  adGroupName: string;
+  text: string;
+  matchType: string | null;
+  qualityScore: number | null;
+};
+export type GoogleSearchTermRow = GoogleSegmentMetrics & { campaignId: string; campaignName: string; adGroupName: string; term: string; status: string | null };
+export type GoogleAdRow = GoogleSegmentMetrics & {
+  adId: string;
+  adGroupName: string;
+  type: string | null;
+  status: CampaignStatus;
+  headlines: string[];
+  descriptions: string[];
+  finalUrl: string | null;
+};
+
+export type GoogleCampaignDetail = {
+  adGroups: GoogleAdGroupRow[];
+  keywords: GoogleKeywordRow[];
+  searchTerms: GoogleSearchTermRow[];
+  ads: GoogleAdRow[];
+  // Sections Google couldn't answer this time (the others still come).
+  unavailable: ("adGroups" | "keywords" | "searchTerms" | "ads")[];
+};
+
+export const GOOGLE_DEVICE_LABEL: Record<string, string> = {
+  MOBILE: "Celular",
+  DESKTOP: "Computador",
+  TABLET: "Tablet",
+  CONNECTED_TV: "TV conectada",
+  OTHER: "Outros",
+};
+
+export const GOOGLE_DAY_LABEL: Record<string, string> = {
+  MONDAY: "Segunda",
+  TUESDAY: "Terça",
+  WEDNESDAY: "Quarta",
+  THURSDAY: "Quinta",
+  FRIDAY: "Sexta",
+  SATURDAY: "Sábado",
+  SUNDAY: "Domingo",
+};
+export const GOOGLE_DAY_ORDER = ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"];
+
+export const GOOGLE_MATCH_TYPE_LABEL: Record<string, string> = { EXACT: "Exata", PHRASE: "Frase", BROAD: "Ampla" };
+
+export const GOOGLE_SEARCH_TERM_STATUS_LABEL: Record<string, string> = {
+  ADDED: "Já é palavra-chave",
+  EXCLUDED: "Negativado",
+  ADDED_EXCLUDED: "Palavra-chave e negativado",
+  NONE: "—",
+};
+
+// Google's conversion_action_category values most accounts use.
+export const GOOGLE_CONVERSION_CATEGORY_LABEL: Record<string, string> = {
+  SUBMIT_LEAD_FORM: "Formulário",
+  PHONE_CALL_LEAD: "Ligação",
+  CONTACT: "Contato",
+  PURCHASE: "Compra",
+  SIGNUP: "Cadastro",
+  BOOK_APPOINTMENT: "Agendamento",
+  REQUEST_QUOTE: "Pedido de orçamento",
+  GET_DIRECTIONS: "Como chegar",
+  OUTBOUND_CLICK: "Clique para o site/WhatsApp",
+  PAGE_VIEW: "Visualização de página",
+  ADD_TO_CART: "Adicionar ao carrinho",
+  BEGIN_CHECKOUT: "Início de compra",
+  QUALIFIED_LEAD: "Lead qualificado",
+  CONVERTED_LEAD: "Lead convertido",
+  STORE_VISIT: "Visita à loja",
+  ENGAGEMENT: "Engajamento",
+  DEFAULT: "Outra",
 };
 
 export const GOOGLE_CHANNEL_LABEL: Record<string, string> = {

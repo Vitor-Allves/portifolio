@@ -89,5 +89,6 @@ export async function getAdsDashboardData(
     daily: [...meta.daily, ...g.daily.map(googleDailyToMetrics)],
     comparison,
     partialAccounts: [...meta.partialAccounts, ...g.partialAccounts.map((a) => ({ id: a.id, name: googleAccountDisplayName(a.name) }))],
+    google: g.breakdowns,
   };
 }

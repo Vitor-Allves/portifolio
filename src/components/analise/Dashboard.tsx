@@ -48,6 +48,7 @@ import ConsultantWhatsAppButton from "./ConsultantWhatsAppButton";
 import type { ConsultantInfo } from "@/lib/consultant-whatsapp";
 import BudgetCard from "./BudgetCard";
 import PlatformSplit from "./PlatformSplit";
+import GoogleBreakdowns from "./GoogleBreakdowns";
 import { matchesPlatform, platformOfAccount, sanitizePlatformFilter, type PlatformFilter } from "@/lib/ad-platforms";
 
 type DashboardProps = {
@@ -803,6 +804,19 @@ export default function Dashboard({
     [comparisonCampaigns]
   );
   const totalCostPerGoogleConversion = costPerGoogleConversion(googleTotals);
+  // Google's breakdowns, scoped like everything else: conversion actions by
+  // the campaigns in view, devices/regions/hours (account-level) by account.
+  const googleBreakdownsInView = useMemo(() => {
+    if (!data.google || !googleInView) return null;
+    const campaignIdsInView = new Set(googleCampaignsInView.map((c) => c.campaignId));
+    const inAccounts = <T extends { accountId: string }>(rows: T[]) => rows.filter((r) => accountIds.has(r.accountId));
+    return {
+      conversionActions: data.google.conversionActions.filter((r) => campaignIdsInView.has(r.campaignId)),
+      devices: inAccounts(data.google.devices),
+      regions: inAccounts(data.google.regions),
+      hours: inAccounts(data.google.hours),
+    };
+  }, [data.google, googleInView, googleCampaignsInView, accountIds]);
   // Meta's cost per conversation divides Meta's spend only (Google's spend
   // never buys a Meta conversation); same for its comparison and its daily
   // line in the trend chart.
@@ -1435,6 +1449,12 @@ export default function Dashboard({
                     <m.div custom={18} initial="hidden" animate="visible" variants={fadeUp}>
                       <TopHoursTable segments={filteredHours} />
                     </m.div>
+
+                    {googleBreakdownsInView && (
+                      <m.div custom={19} initial="hidden" animate="visible" variants={fadeUp}>
+                        <GoogleBreakdowns breakdowns={googleBreakdownsInView} />
+                      </m.div>
+                    )}
                   </div>
                 )}
 
@@ -1452,6 +1472,7 @@ export default function Dashboard({
                       ads={filteredAds}
                       comparisonByCampaignId={comparisonByCampaignId}
                       hiddenColumnIds={hiddenColumnIds}
+                      range={data.resolvedRange}
                     />
                     <RankedEntityTable title="Conjuntos" nameLabel="Conjunto" rows={adSetRows} csvFilePrefix="conjuntos" />
                     <RankedEntityTable title="Melhores anúncios" nameLabel="Anúncio" rows={adRows} csvFilePrefix="anuncios" />

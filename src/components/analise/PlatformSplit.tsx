@@ -6,7 +6,7 @@
 // and are never added up (see ad-platforms.ts) — and each cost per result
 // divides only that platform's own spend.
 
-import { costPerConversation, costPerGoogleConversion, cpc, ctr, type Totals } from "@/lib/metrics";
+import { costPerConversation, costPerGoogleConversion, cpc, ctr, googleRoas, type Totals } from "@/lib/metrics";
 import { formatCurrencyBRL, formatDecimalCount, formatInteger, formatPercent } from "@/lib/format";
 import { PLATFORM_LABEL, type AdPlatform } from "@/lib/ad-platforms";
 
@@ -29,6 +29,14 @@ function PlatformCard({ platform, totals, share }: { platform: AdPlatform; total
     },
     { label: isMeta ? "Custo por conversa" : "Custo por conversão", value: costPerResult === null ? "—" : formatCurrencyBRL(costPerResult) },
   ];
+  // Only when the Google accounts register a value for their conversions.
+  const roas = isMeta ? null : googleRoas(totals);
+  if (roas !== null) {
+    rows.push(
+      { label: "Valor de conversão", value: formatCurrencyBRL(totals.googleConversionsValue ?? 0) },
+      { label: "ROAS", value: `${roas.toFixed(2).replace(".", ",")}x` }
+    );
+  }
   return (
     <section aria-label={PLATFORM_LABEL[platform]} className="rounded-2xl border border-white/[0.07] bg-intel-surface-1 p-5">
       <div className="flex items-baseline justify-between gap-3">

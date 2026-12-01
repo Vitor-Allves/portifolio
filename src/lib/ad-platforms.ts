@@ -94,6 +94,10 @@ export function googleCampaignToInsight(c: GoogleCampaignInsight): CampaignInsig
     estimatedAdRecallRate: null,
     estimatedAdRecallers: null,
     googleConversions: c.conversions,
+    googleConversionsValue: c.conversionsValue,
+    searchImpressionShare: c.searchImpressionShare ?? null,
+    searchBudgetLostImpressionShare: c.searchBudgetLostImpressionShare ?? null,
+    searchRankLostImpressionShare: c.searchRankLostImpressionShare ?? null,
   };
 }
 
