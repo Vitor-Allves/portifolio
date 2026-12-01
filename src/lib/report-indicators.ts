@@ -90,7 +90,16 @@ const NAMED_COLUMN_IDS = new Set<CampaignColumnId>([...PRIMARY_INDICATOR_IDS, ..
 // Google gets its own Google section (platform, conversions, cost per
 // conversion), gated by the recipient's permissions like every table's
 // internal columns.
-const PLATFORM_COLUMN_IDS = new Set<CampaignColumnId>(["platform", "googleConversions", "costPerGoogleConversion"]);
+const PLATFORM_COLUMN_IDS = new Set<CampaignColumnId>([
+  "platform",
+  "googleConversions",
+  "costPerGoogleConversion",
+  "googleConversionsValue",
+  "googleRoas",
+  "searchImpressionShare",
+  "searchBudgetLostImpressionShare",
+  "searchRankLostImpressionShare",
+]);
 
 /** Every other campaign-table column the brief didn't name explicitly but that exists today ("se o PDF tiver algum bloco que não está nesta lista, inclua também, usando os mesmos nomes que já aparecem no painel") — account/status/objective/resultado principal plus the Pixel/CAPI and engagement extras. */
 export const OTHER_COLUMN_OPTIONS = CAMPAIGN_COLUMN_OPTIONS.filter((o) => !NAMED_COLUMN_IDS.has(o.id) && !PLATFORM_COLUMN_IDS.has(o.id));

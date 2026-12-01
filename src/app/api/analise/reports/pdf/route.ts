@@ -26,6 +26,11 @@ import { getAdsDashboardData } from "@/lib/ads-data";
 import { saveReportClientSelection } from "@/lib/report-client-selections";
 import { getClientConsultantInfo } from "@/lib/client-access";
 import { platformOfAccount } from "@/lib/ad-platforms";
+import { getGoogleSearchInsights } from "@/lib/google-ads";
+import { aggregateConversionActions, summarizeDevices, summarizeRegions } from "@/lib/google-breakdowns";
+
+// Google detalhado in the PDF: how many keywords / search terms the page lists.
+const PDF_TOP_GOOGLE_TERMS = 15;
 
 function roleKindFor(scope: { kind: "staff" | "client"; role?: string }): ReportSettingsRoleKind {
   if (scope.kind === "client") return "client";
@@ -164,6 +169,26 @@ export async function POST(req: NextRequest) {
     const inScope = (accountId: string) => resolvedAccountIds.has(accountId);
     const googleAccounts = freshData.accounts.filter((a) => inScope(a.id) && isGoogle(a.id));
     const metaAccounts = freshData.accounts.filter((a) => inScope(a.id) && !isGoogle(a.id));
+    // Google detalhado: breakdowns came with the dataset (current period);
+    // keywords and search terms are read now, only for a report with Google
+    // campaigns in it (reused 15 min, like every Google read).
+    const googleCampaignsInReport = filteredCampaigns.filter((c) => isGoogle(c.accountId));
+    const googleCampaignIds = new Set(googleCampaignsInReport.map((c) => c.campaignId));
+    const googleAccountIds = new Set(googleAccounts.map((a) => a.id));
+    const breakdowns = freshData.google ?? null;
+    const searchInsights =
+      googleCampaignsInReport.length > 0
+        ? await getGoogleSearchInsights([...googleAccountIds], freshData.resolvedRange).catch((err: unknown) => {
+            console.error("[api/analise/reports/pdf] Google search insights unavailable", err);
+            return { keywords: [], searchTerms: [] };
+          })
+        : { keywords: [], searchTerms: [] };
+    const topBySpend = <T extends { campaignId: string; spend: number }>(rows: T[]) =>
+      rows
+        .filter((r) => googleCampaignIds.has(r.campaignId))
+        .sort((a, b) => b.spend - a.spend)
+        .slice(0, PDF_TOP_GOOGLE_TERMS);
+    const inGoogleCampaigns = <T extends { campaignId: string }>(rows: T[]) => rows.filter((r) => googleCampaignIds.has(r.campaignId));
     const google: ReportPdfInput["google"] =
       googleAccounts.length > 0
         ? {
@@ -173,6 +198,11 @@ export async function POST(req: NextRequest) {
             daily: freshData.daily.filter((d) => inScope(d.accountId) && isGoogle(d.accountId)),
             comparisonDaily: freshData.comparison ? freshData.comparison.daily.filter((d) => inScope(d.accountId) && isGoogle(d.accountId)) : null,
             partialAccountNames: freshData.partialAccounts.filter((a) => inScope(a.id) && isGoogle(a.id)).map((a) => a.name),
+            conversionActions: breakdowns ? aggregateConversionActions(inGoogleCampaigns(breakdowns.conversionActions)) : [],
+            devices: breakdowns ? summarizeDevices({ devices: inGoogleCampaigns(breakdowns.devices) }) : [],
+            regions: breakdowns ? summarizeRegions({ regions: inGoogleCampaigns(breakdowns.regions) }) : [],
+            keywords: topBySpend(searchInsights.keywords),
+            searchTerms: topBySpend(searchInsights.searchTerms),
           }
         : null;
     const metaCampaigns = filteredCampaigns.filter((c) => !isGoogle(c.accountId));

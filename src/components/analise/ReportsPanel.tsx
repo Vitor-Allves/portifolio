@@ -14,7 +14,7 @@ import type { FilterOption } from "./MultiSelectFilter";
 import { INTEL_INPUT, INTEL_LABEL } from "./intel-styles";
 import { MascotState } from "./Mascot";
 import ReportBuilderDrawer from "./ReportBuilderDrawer";
-import { PLATFORM_LABEL, type PlatformFilter } from "@/lib/ad-platforms";
+import { PLATFORM_LABEL, platformOfAccount, type PlatformFilter } from "@/lib/ad-platforms";
 
 class ExportError extends Error {}
 
@@ -83,7 +83,7 @@ async function downloadPdfFromServer(body: PdfRequestBody, fallbackFileName: str
 }
 
 async function downloadCsvFromServer(
-  body: { kind: "campaigns" | "account-summary" | "ads"; filters: ReportFilters; recipientClientId?: string | null },
+  body: { kind: CsvKind; filters: ReportFilters; recipientClientId?: string | null },
   fallbackFileName: string
 ): Promise<void> {
   return downloadFromServer("/api/analise/reports/csv/", body, fallbackFileName, "Não foi possível gerar a exportação. Tente novamente.");
@@ -95,7 +95,13 @@ async function downloadCsvFromServer(
 // whatever filters are active on screen right now, so there's no separate
 // scope to configure.
 type PredefinedPdfReport = { id: PdfReportType; format: "pdf"; label: string; description: string; indicators: ReportIndicatorId[] };
-type PredefinedCsvReport = { id: "creative" | "raw"; format: "csv"; csvKind: "ads" | "campaigns"; label: string; description: string };
+type CsvKind = "campaigns" | "account-summary" | "ads" | "google-terms";
+type PredefinedCsvReport = { id: "creative" | "raw" | "googleTerms"; format: "csv"; csvKind: Exclude<CsvKind, "account-summary">; label: string; description: string };
+const CSV_FILE_PREFIX: Record<PredefinedCsvReport["id"], string> = {
+  creative: "criativos-e-qualidade",
+  raw: "exportacao-completa",
+  googleTerms: "palavras-chave-e-termos-google",
+};
 type PredefinedReport = PredefinedPdfReport | PredefinedCsvReport;
 
 const AUDIENCE_INDICATORS: ReportIndicatorId[] = [
@@ -197,6 +203,13 @@ const PREDEFINED_REPORTS: PredefinedReport[] = [
     csvKind: "campaigns",
     label: "Exportação bruta completa",
     description: "Todos os dados por campanha em CSV, prontos para sua própria planilha ou BI.",
+  },
+  {
+    id: "googleTerms",
+    format: "csv",
+    csvKind: "google-terms",
+    label: "Palavras-chave e termos de pesquisa (Google)",
+    description: "As palavras-chave (com índice de qualidade) e o que as pessoas pesquisaram no Google, com investimento, cliques e conversões de cada um.",
   },
 ];
 
@@ -319,6 +332,9 @@ export default function ReportsPanel({
   // here lasts until the screen's own filter changes again).
   const [platformChoice, setPlatformChoice] = useState<{ base: PlatformFilter; value: PlatformFilter } | null>(null);
   const reportPlatforms = platformChoice && platformChoice.base === platform ? platformChoice.value : platform;
+  // The Google keywords/search terms sheet only when there are Google campaigns to read them from.
+  const hasGoogleCampaigns = campaigns.some((c) => platformOfAccount(c.accountId) === "google") && reportPlatforms !== "meta";
+  const visiblePredefined = PREDEFINED_REPORTS.filter((r) => r.id !== "googleTerms" || hasGoogleCampaigns);
   const setReportPlatforms = (value: PlatformFilter) => setPlatformChoice({ base: platform, value });
 
   const [templates, setTemplates] = useState<ReportTemplateSummary[] | null>(null);
@@ -525,7 +541,7 @@ export default function ReportsPanel({
     try {
       await downloadCsvFromServer(
         { kind: report.csvKind, filters: currentFiltersForExport(), recipientClientId: recipientClientId || null },
-        `${report.id === "creative" ? "criativos-e-qualidade" : "exportacao-completa"}-${today}.csv`
+        `${CSV_FILE_PREFIX[report.id]}-${today}.csv`
       );
       setSuccessMessage("Arquivo gerado!");
     } catch (err) {
@@ -726,7 +742,7 @@ export default function ReportsPanel({
           Formatos prontos para os filtros ativos agora — {periodLabel}. Cada indicador não autorizado ou sem dado real no período fica de fora, nunca aparece vazio.
         </p>
         <div className="grid gap-3 sm:grid-cols-2">
-          {PREDEFINED_REPORTS.map((report) => (
+          {visiblePredefined.map((report) => (
             <div key={report.id} className="rounded-xl border border-white/[0.07] bg-intel-surface-2 p-4 flex flex-col gap-2">
               <div className="flex items-center justify-between gap-2">
                 <p className="text-[13px] text-intel-text font-medium">{report.label}</p>

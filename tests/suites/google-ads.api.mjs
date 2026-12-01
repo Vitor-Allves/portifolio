@@ -11,6 +11,11 @@
 // the Campanhas list. Reports: Meta + Google (summary page, then Meta, then
 // Google), Só Meta, Só Google — PDF and planilha. And the CRM's media sync
 // (Meta only) leaving a client's Google accounts out.
+// Google detalhado: conversions by action, conversion value/ROAS, Search
+// impression share, devices, regions and hours with the dataset; one
+// campaign's ad groups, keywords, search terms and ads only when it is opened
+// (/api/google-ads/campaign/, scoped like the dataset); keywords and search
+// terms in the PDF and in their own planilha — never read by the dashboard.
 import fs from "node:fs";
 import path from "node:path";
 import { BASE, FAKE_GRAPH_DIR, closeDb, launchBrowser, login, ok, shot, sql } from "../lib/helpers.mjs";
@@ -52,12 +57,12 @@ ok(
 ok(r.body.accounts.find((a) => a.id === "gads_1111111111").name === "Google Ads · Alta Tensão Solar - Google", "Google accounts named as in Usuários e acessos");
 ok(r.body.partialAccounts.some((a) => a.id === "gads_3333333333"), "the Google account Google refuses is reported as not loaded; the others still come");
 const byId = Object.fromEntries(r.body.campaigns.map((c) => [c.campaignId, c]));
-ok(byId["cmp-11"] && byId["gads_g-11"] && byId["gads_g-12"] && byId["gads_g-21"], "Meta and Google campaigns together (both pages of the first Google account)");
-const g11 = byId["gads_g-11"];
+ok(byId["cmp-11"] && byId["gads_1101"] && byId["gads_1102"] && byId["gads_2201"], "Meta and Google campaigns together (both pages of the first Google account)");
+const g11 = byId["gads_1101"];
 ok(g11.spend === 1325.5 && g11.impressions === 88000 && g11.clicks === 4400 && g11.linkClicks === 4400, "Google cost in micros → R$; a Google click is a click to the destination (November = 11×)");
 ok(g11.googleConversions === 220 && g11.conversations === null, "Google's conversions in their own field — never in Meta's conversations");
 ok(byId["cmp-11"].googleConversions == null && byId["cmp-11"].conversations === 132, "…and Meta rows untouched");
-ok(g11.objective === "GOOGLE_SEARCH" && byId["gads_g-12"].objective === "GOOGLE_PERFORMANCE_MAX" && byId["gads_g-12"].status === "PAUSED", "the Google campaign type as its objective; status");
+ok(g11.objective === "GOOGLE_SEARCH" && byId["gads_1102"].objective === "GOOGLE_PERFORMANCE_MAX" && byId["gads_1102"].status === "PAUSED", "the Google campaign type as its objective; status");
 ok(g11.accountName === "Google Ads · Alta Tensão Solar - Google", "each Google campaign carries its account");
 const day = r.body.daily.filter((d) => d.accountId === "gads_1111111111");
 ok(day.length === 2 && day.every((d) => d.spend === 1102.75 && d.googleConversions === 140.25), "Google's daily series next to Meta's (account total split over the period's first and last day)");
@@ -65,14 +70,14 @@ ok(day.length === 2 && day.every((d) => d.spend === 1102.75 && d.googleConversio
 r = await json(await vitor.get(D("&compare=1")));
 ok(
   r.body.comparison?.period?.since === "2026-10-01" &&
-    r.body.comparison.campaigns.find((c) => c.campaignId === "gads_g-11")?.spend === 1205 &&
+    r.body.comparison.campaigns.find((c) => c.campaignId === "gads_1101")?.spend === 1205 &&
     r.body.comparison.campaigns.some((c) => c.campaignId === "cmp-11"),
   "comparison with the same days a month earlier, both platforms (October = 10×)"
 );
 
 r = await json(await joao.get(D()));
 ok(r.status === 200 && r.body.accounts.map((a) => a.id).join() === "gads_2222222222", "someone with only a Google account sees only it (Meta isn't even asked)");
-ok(r.body.campaigns.length === 1 && r.body.campaigns[0].campaignId === "gads_g-21", "…and only its campaign");
+ok(r.body.campaigns.length === 1 && r.body.campaigns[0].campaignId === "gads_2201", "…and only its campaign");
 r = await json(await maria.get(D()));
 ok(r.status === 200 && !r.body.accounts.some((a) => isGoogle(a.id)) && r.body.accounts.length === 1, "someone with only Meta sees no Google");
 r = await json(await admin.get(D()));
@@ -92,6 +97,70 @@ const before = campaignQueries();
 await vitor.get(D());
 ok(campaignQueries() === before, "the same report asked again within 15 minutes is answered without asking Google");
 ok(calls().filter((c) => /FROM customer_client/.test(c.query)).length <= 3, "the account list is reused for a while instead of asked on every load");
+
+// ---- Google detalhado: with the dataset ----
+const near = (a, b) => Math.abs(a - b) < 0.01;
+r = await json(await vitor.get(D()));
+const det = Object.fromEntries(r.body.campaigns.map((c) => [c.campaignId, c]));
+ok(det["gads_1101"].googleConversionsValue === 6600 && det["gads_1102"].googleConversionsValue === 0, "conversion value per Google campaign (R$ 50 per form, Search only)");
+ok(
+  det["gads_1101"].searchImpressionShare === 62 && det["gads_1101"].searchBudgetLostImpressionShare === 18 && det["gads_1101"].searchRankLostImpressionShare === 20,
+  "Search impression share and what was lost to budget and to rank, in %"
+);
+ok(det["gads_1102"].searchImpressionShare === null && det["cmp-11"].searchImpressionShare == null, "…only for Search campaigns (none for Performance Max or Meta)");
+const gb = r.body.google;
+const actionTotal = (name) => gb.conversionActions.filter((a) => a.actionName === name).reduce((t, a) => t + a.conversions, 0);
+ok(
+  near(actionTotal("Formulário de contato"), 188.1) && near(actionTotal("Clique no WhatsApp"), 125.4) && gb.conversionActions.every((a) => a.campaignId.startsWith("gads_")),
+  "conversions by action, per campaign (60% form, 40% WhatsApp)"
+);
+ok(
+  near(gb.devices.filter((d) => d.device === "MOBILE").reduce((t, d) => t + d.spend, 0), 1851.85) && gb.devices.every((d) => d.campaignId.startsWith("gads_")),
+  "devices per campaign (70% of the spend on phones)"
+);
+ok(
+  gb.regions.some((x) => x.region === "São Paulo") && gb.regions.some((x) => x.region === "Paraná") && !gb.regions.some((x) => /geoTargetConstants/.test(x.region)),
+  "regions named (São Paulo, Paraná), never the raw Google id"
+);
+ok(
+  gb.days.some((x) => x.dayOfWeek === "MONDAY") && gb.days.length === 9 && gb.hours.some((x) => x.hour === 10) && gb.hours.length === 9 && gb.hours.every((x) => x.dayOfWeek === undefined),
+  "days of the week and hours of the day per campaign, kept apart (never a day × hour grid)"
+);
+ok(!r.body.campaigns.some((c) => c.campaignId === "gads_1101" && c.accountId !== "gads_1111111111"), "…each still under its own account");
+r = await json(await joao.get(D()));
+ok(
+  r.body.google.devices.every((d) => d.accountId === "gads_2222222222") && r.body.google.conversionActions.every((a) => a.campaignId === "gads_2201"),
+  "someone with one Google account gets that account's breakdowns only"
+);
+ok(
+  !calls().some((c) => /FROM (keyword_view|search_term_view|ad_group_ad|ad_group)\b/.test(c.query)),
+  "the dashboard never asks for keywords, search terms, ad groups or ads"
+);
+
+// ---- Google detalhado: one campaign, on demand ----
+const DETAIL = (account, campaign, q = "since=2026-11-01&until=2026-11-30") => `${BASE}/api/google-ads/campaign/?account=${account}&campaign=${encodeURIComponent(campaign)}&${q}`;
+r = await json(await vitor.get(DETAIL("gads_1111111111", "gads_1101")));
+ok(r.status === 200 && r.body.detail.unavailable.length === 0, `campaign detail loads (${r.status} ${JSON.stringify(r.body?.error)})`);
+const d1 = r.body.detail;
+ok(d1.adGroups.map((x) => x.name).sort().join() === "Energia solar empresas,Energia solar residencial", "…its ad groups");
+const kw = Object.fromEntries(d1.keywords.map((k) => [k.text, k]));
+ok(kw["energia solar"].qualityScore === 8 && kw["energia solar"].matchType === "BROAD" && kw["instalação painel solar"].qualityScore === null, "…keywords with match type and quality score (none when Google has none)");
+ok(near(kw["energia solar"].spend, 662.75) && d1.keywords.length === 3, "…with their own spend");
+ok(d1.searchTerms.some((t) => t.term === "curso energia solar" && t.status === "EXCLUDED") && d1.searchTerms.length === 3, "…what people searched, and which terms are excluded");
+ok(d1.ads.length === 1 && d1.ads[0].headlines[0] === "Energia Solar em Sorocaba" && d1.ads[0].finalUrl === "https://altatensaosolar.example/orcamento", "…and the ad: headlines, description, destination");
+const detailQueries = calls().filter((c) => /FROM (keyword_view|search_term_view|ad_group_ad|ad_group)\b/.test(c.query));
+ok(detailQueries.length === 4 && detailQueries.every((c) => c.customer === "1111111111" && /campaign\.id = 1101\b/.test(c.query)), "four reads, all for that one campaign");
+await vitor.get(DETAIL("gads_1111111111", "gads_1101"));
+ok(calls().filter((c) => /FROM (keyword_view|search_term_view|ad_group_ad|ad_group)\b/.test(c.query)).length === 4, "…opened again within 15 minutes: Google isn't asked again");
+r = await json(await vitor.get(DETAIL("gads_1111111111", "gads_1102")));
+ok(r.status === 200 && r.body.detail.keywords.length === 0 && r.body.detail.searchTerms.length === 0, "a Performance Max campaign: no keywords or search terms, no error");
+ok((await json(await joao.get(DETAIL("gads_1111111111", "gads_1101")))).status === 404, "someone without that Google account gets nothing (404)");
+ok((await json(await maria.get(DETAIL("gads_1111111111", "gads_1101")))).status === 404, "…nor someone with Meta only");
+ok((await json(await browser.newContext().then((ctx) => ctx.request.get(DETAIL("gads_1111111111", "gads_1101"))))).status === 401, "no session, no detail");
+const injected = await json(await vitor.get(DETAIL("gads_1111111111", "gads_1101 OR 1=1")));
+ok(injected.status === 404 && !calls().some((c) => /OR 1=1/.test(c.query)), "a campaign id that isn't a number never reaches a query");
+ok((await json(await vitor.get(DETAIL("gads_1111111111", "gads_1101", "since=2026-11-01'--&until=2026-11-30")))).status === 400, "dates are validated first");
+ok((await json(await vitor.get(DETAIL("act_111", "cmp-11")))).status === 404, "a Meta campaign isn't read here");
 
 // ---- Usuários e acessos ----
 const adminPage = await (await admin.get(`${BASE}/intelligence/admin/`)).text();
@@ -122,7 +191,16 @@ ok(
   (await g.getByText("R$ 12,54").count()) >= 2,
   "Meta's cost per conversation divides Meta's spend only (R$ 150,50 ÷ 12), in its indicator and in the Por plataforma block"
 );
+const action = g.getByRole("region", { name: "Conversões por tipo de ação (Google)" });
+await action.waitFor();
+ok(await action.getByText("Formulário de contato").isVisible(), "Visão geral: Google's conversions by action");
+ok(await g.getByRole("region", { name: "Dispositivos (Google)" }).getByText("Celular").isVisible(), "…devices");
+ok(await g.getByRole("region", { name: "Regiões (Google)" }).getByText("São Paulo").isVisible(), "…regions");
+ok(await g.getByRole("region", { name: "Melhores horários (Google)" }).getByText("10h").isVisible(), "…best hours");
+ok(await split.getByRole("region", { name: "Google Ads" }).getByText("2,87x").isVisible(), "Por plataforma: Google's ROAS (R$ 7.590 ÷ R$ 2.645,50)");
 await shot(g, "intelligence-meta-google-visao-geral");
+await action.scrollIntoViewIfNeeded();
+await shot(g, "intelligence-google-detalhado-visao-geral");
 
 await g.getByLabel("Plataforma", { exact: true }).selectOption("google");
 await split.waitFor({ state: "detached" });
@@ -135,7 +213,21 @@ await g.getByText("Pesquisa Energia Solar").first().waitFor();
 ok(await g.getByRole("columnheader", { name: /Plataforma/ }).first().isVisible(), "Campanhas: one list with a Plataforma column");
 ok(await g.getByText("Mensagens Odonto").first().isVisible(), "…Meta's campaigns in the same list");
 ok(await g.getByText("60,5 conversões").first().isVisible(), "…a Google campaign's result read as conversões (fractional kept)");
+ok((await g.getByRole("columnheader", { name: /Parcela de impressões/ }).first().isVisible()) && (await g.getByText("62,0%").first().isVisible()), "…with the Search impression share");
 await shot(g, "intelligence-meta-google-campanhas");
+await g.getByText("Pesquisa Energia Solar").first().click();
+const panel = g.getByRole("dialog", { name: "Pesquisa Energia Solar" });
+await panel.waitFor();
+await panel.getByRole("tab", { name: /Palavras-chave/ }).waitFor();
+ok(await panel.getByRole("tab", { name: /Palavras-chave/ }).getAttribute("aria-selected") === "true", "a Google campaign opens on its keywords");
+ok((await panel.getByText("energia solar", { exact: true }).isVisible()) && (await panel.getByText("8/10").isVisible()), "…with the quality score");
+await shot(g, "intelligence-google-campanha-palavras-chave");
+await panel.getByRole("tab", { name: /Termos de pesquisa/ }).click();
+ok((await panel.getByText("energia solar sorocaba").isVisible()) && (await panel.getByText("Negativado").isVisible()), "…what people searched");
+await panel.getByRole("tab", { name: /Anúncios/ }).click();
+ok(await panel.getByText(/Energia Solar em Sorocaba/).isVisible(), "…and the ad");
+await shot(g, "intelligence-google-campanha-anuncios");
+await panel.getByRole("button", { name: "Fechar", exact: true }).click();
 ok(errors.length === 0, `no page errors (${errors.join(" | ")})`);
 
 // ---- reports: Meta + Google, Só Meta, Só Google ----
@@ -163,6 +255,12 @@ ok(both.status === 200 && both.type === "application/pdf" && onlyMeta.status ===
 ok(both.pages > onlyMeta.pages && both.pages > onlyGoogle.pages && onlyGoogle.pages >= 2, `Meta + Google is the longest: summary, Meta, Google (${both.pages} vs ${onlyMeta.pages} and ${onlyGoogle.pages} pages)`);
 const simple = await pdf("all", "simplificado");
 ok(simple.status === 200 && simple.pages > 2, "…the Simplificado version too");
+const termReads = () => calls().filter((c) => /FROM (keyword_view|search_term_view)\b/.test(c.query) && !/campaign\.id =/.test(c.query));
+ok(termReads().some((c) => c.customer === "1111111111") && termReads().some((c) => c.customer === "2222222222"), "the PDF's Google part reads the top keywords and search terms of the report's accounts");
+// A Só Meta report for a month nothing has read yet: Google isn't asked at all.
+const october = { ...filters("meta"), period: { kind: "custom", range: { since: "2026-10-01", until: "2026-10-31" } } };
+const metaOnly = await admin.post(`${BASE}/api/analise/reports/pdf/`, { data: { title: "Relatório", filters: october, reportType: "detailed", reportVersion: "tecnico" } });
+ok(metaOnly.status() === 200 && !calls().some((c) => /2026-10-01/.test(c.query) && /FROM (keyword_view|search_term_view)\b/.test(c.query)), "…and a Só Meta report doesn't");
 
 const csv = async (kind, platforms) => {
   const res = await admin.post(`${BASE}/api/analise/reports/csv/`, { data: { kind, filters: filters(platforms) } });
@@ -184,6 +282,25 @@ ok(c.status === 200 && !c.text.includes("Mensagens Odonto") && c.text.includes("
 c = await csv("account-summary", "all");
 lines = c.text.split("\n");
 ok(lines[0].split(";")[1] === "Plataforma" && lines[1].includes("Meta Ads") && lines[lines.length - 1].includes("Google Ads"), "resumo por conta: Meta's accounts, then Google's");
+// (A cell with a comma comes in quotes.)
+const cells = (l) => l.split(";").map((x) => x.replace(/^"(.*)"$/, "$1"));
+c = await csv("campaigns", "google");
+lines = c.text.split("\n");
+let h = cells(lines[0]);
+let row = cells(lines.find((l) => l.includes("Pesquisa Energia Solar")));
+ok(row[h.indexOf("Valor de conversão (Google)")].replace(/\s/g, " ") === "R$ 6.600,00" && row[h.indexOf("ROAS (Google)")] === "4,98x", "planilha: Google's conversion value and ROAS");
+ok(row[h.indexOf("Parcela de impressões (Google, Pesquisa)")] === "62,00%" && cells(lines.find((l) => l.includes("Performance Max Solar")))[h.indexOf("Parcela de impressões (Google, Pesquisa)")] === "—", "…and the Search impression share (a dash for Performance Max)");
+
+c = await csv("google-terms", "all");
+lines = c.text.replace(/^\uFEFF/, "").split("\n");
+h = cells(lines[0]);
+ok(c.status === 200 && h[0] === "Tipo" && h.includes("Índice de qualidade") && h.includes("Conversões (Google)"), "planilha de palavras-chave e termos de pesquisa");
+row = cells(lines.find((l) => l.startsWith("Palavra-chave;energia solar;")));
+ok(row[h.indexOf("Correspondência / situação")] === "Ampla" && row[h.indexOf("Índice de qualidade")] === "8/10" && row[h.indexOf("Campanha")] === "Pesquisa Energia Solar", "…keywords with match type, quality score and campaign");
+ok(lines.some((l) => l.startsWith("Termo de pesquisa;curso energia solar;Negativado;")), "…and the search terms, excluded ones marked");
+ok(lines.filter((l) => l.startsWith("Palavra-chave;")).length === 3 && lines.filter((l) => l.startsWith("Termo de pesquisa;")).length === 3, "…every one, keywords first");
+c = await csv("google-terms", "meta");
+ok(c.status === 400 && /não tem campanhas do Google Ads/.test(c.text), "Só Meta: the Google sheet says there's nothing to read");
 
 // ---- the CRM's media sync stays Meta-only ----
 await sql(

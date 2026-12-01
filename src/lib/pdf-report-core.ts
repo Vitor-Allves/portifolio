@@ -66,6 +66,8 @@ import {
   type Totals,
 } from "./metrics";
 import { computeStrategicInsights } from "./strategic-insights";
+import { GOOGLE_CONVERSION_CATEGORY_LABEL, GOOGLE_MATCH_TYPE_LABEL, type GoogleKeywordRow, type GoogleSearchTermRow } from "./google-ads-types";
+import type { GoogleConversionActionSummary, GoogleSegmentSummary } from "./google-breakdowns";
 import { primaryKpiIds, type KpiId } from "./kpi-hierarchy";
 
 // ---------------------------------------------------------------------------
@@ -173,6 +175,13 @@ export type GoogleReportSection = {
   daily: DailyMetrics[];
   comparisonDaily: DailyMetrics[] | null;
   partialAccountNames: string[];
+  // Google detalhado — each table is skipped when empty/absent.
+  conversionActions?: GoogleConversionActionSummary[];
+  devices?: GoogleSegmentSummary[];
+  regions?: GoogleSegmentSummary[];
+  /** The ones with the most spend, already cut to what the page shows. */
+  keywords?: GoogleKeywordRow[];
+  searchTerms?: GoogleSearchTermRow[];
 };
 
 export type ReportAssets = {
@@ -2423,6 +2432,116 @@ function drawGoogleSection(
     y,
     "Conversões: as ações de conversão principais configuradas em cada conta do Google Ads; podem ser fracionadas quando o Google divide o crédito entre campanhas. O Google Ads não informa alcance (pessoas únicas) da mesma forma que a Meta, por isso ele não aparece nesta parte."
   );
+  return drawGoogleDetail(doc, ctx, y, google, permitted);
+}
+
+/** One plain table under its own title, header repeated on page breaks. */
+function drawGoogleTable(doc: jsPDF, ctx: Ctx, y: number, title: string, head: string[], body: string[][], firstColWidth = 58): number {
+  y = ensureSpace(doc, ctx, y + 2, 32);
+  y = sectionTitle(doc, ctx, y, title);
+  autoTable(doc, {
+    startY: y,
+    margin: { left: MARGIN_X, right: MARGIN_X, top: HEADER_BOTTOM + 9, bottom: 16 },
+    styles: { font: ctx.fonts.body, ...BODY_STYLES },
+    headStyles: { font: ctx.fonts.body, ...HEAD_STYLES },
+    alternateRowStyles: { fillColor: SILVER_TINT },
+    columnStyles: { 0: { cellWidth: firstColWidth } },
+    head: [head],
+    body,
+    didDrawPage: () => drawHeader(doc, ctx),
+  });
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  return (doc as any).lastAutoTable.finalY + 6;
+}
+
+/** Google detalhado in the report: what the conversions were, where the ads ran, and the keywords and searches that cost the most. Columns follow the recipient's permissions like every other table. */
+function drawGoogleDetail(doc: jsPDF, ctx: Ctx, y: number, google: GoogleReportSection, permitted: AllowedColumns): number {
+  const showSpend = isAllowed(permitted, "spend");
+  const showClicks = isAllowed(permitted, "clicks");
+  const showCtr = isAllowed(permitted, "ctr");
+  const showConv = isAllowed(permitted, "googleConversions");
+  const showCost = isAllowed(permitted, "costPerGoogleConversion");
+  const showValue = isAllowed(permitted, "googleConversionsValue");
+  type M = { spend: number; impressions: number; clicks: number; conversions: number };
+  const metricHead = [...(showSpend ? ["Investimento"] : []), ...(showClicks ? ["Cliques"] : []), ...(showCtr ? ["CTR"] : []), ...(showConv ? ["Conversões"] : []), ...(showCost ? ["Custo/conv."] : [])];
+  const metricCells = (r: M) => [
+    ...(showSpend ? [formatCurrencyBRL(r.spend)] : []),
+    ...(showClicks ? [formatInteger(r.clicks)] : []),
+    ...(showCtr ? [r.impressions > 0 ? formatPercent((r.clicks / r.impressions) * 100) : "—"] : []),
+    ...(showConv ? [formatDecimalCount(r.conversions)] : []),
+    ...(showCost ? [r.conversions > 0 ? formatCurrencyBRL(r.spend / r.conversions) : "—"] : []),
+  ];
+
+  const actions = google.conversionActions ?? [];
+  if (showConv && actions.length > 0) {
+    const total = actions.reduce((s, a) => s + a.conversions, 0);
+    const withValue = showValue && actions.some((a) => a.value > 0);
+    y = drawGoogleTable(
+      doc,
+      ctx,
+      y,
+      "Conversões por tipo de ação (Google Ads)",
+      ["Ação", "Tipo", "Conversões", "% do total", ...(withValue ? ["Valor"] : [])],
+      actions.map((a) => [
+        a.name,
+        a.category ? (GOOGLE_CONVERSION_CATEGORY_LABEL[a.category] ?? a.category) : "—",
+        formatDecimalCount(a.conversions),
+        total > 0 ? formatPercent((a.conversions / total) * 100, 0) : "—",
+        ...(withValue ? [a.value > 0 ? formatCurrencyBRL(a.value) : "—"] : []),
+      ]),
+      80
+    );
+  }
+
+  const segments: { title: string; column: string; rows: GoogleSegmentSummary[] }[] = [
+    { title: "Dispositivos (Google Ads)", column: "Dispositivo", rows: google.devices ?? [] },
+    { title: "Regiões de maior investimento (Google Ads)", column: "Região", rows: google.regions ?? [] },
+  ];
+  if (metricHead.length > 0) {
+    for (const seg of segments) {
+      if (seg.rows.length === 0) continue;
+      y = drawGoogleTable(doc, ctx, y, seg.title, [seg.column, ...metricHead], seg.rows.map((r) => [r.label, ...metricCells(r)]));
+    }
+  }
+
+  const keywords = google.keywords ?? [];
+  if (keywords.length > 0) {
+    y = drawGoogleTable(
+      doc,
+      ctx,
+      y,
+      "Palavras-chave de maior investimento (Google Ads)",
+      ["Palavra-chave", "Correspondência", "Campanha", "Índice de qualidade", ...metricHead],
+      keywords.map((k) => [
+        k.text,
+        k.matchType ? (GOOGLE_MATCH_TYPE_LABEL[k.matchType] ?? k.matchType) : "—",
+        k.campaignName,
+        k.qualityScore === null ? "—" : `${k.qualityScore}/10`,
+        ...metricCells(k),
+      ]),
+      50
+    );
+  }
+  const searchTerms = google.searchTerms ?? [];
+  if (searchTerms.length > 0) {
+    y = drawGoogleTable(
+      doc,
+      ctx,
+      y,
+      "Termos de pesquisa de maior investimento (Google Ads)",
+      ["O que a pessoa pesquisou", "Campanha", ...metricHead],
+      searchTerms.map((t) => [t.term, t.campaignName, ...metricCells(t)]),
+      70
+    );
+  }
+  if (keywords.length > 0 || searchTerms.length > 0) {
+    y = drawSectionNote(
+      doc,
+      ctx,
+      y,
+      "Termos de pesquisa: o que as pessoas digitaram no Google quando o anúncio apareceu. Índice de qualidade: a nota de 1 a 10 que o Google dá à palavra-chave (anúncio, página e chance de clique). A lista completa sai na planilha \"Palavras-chave e termos de pesquisa (Google)\"."
+    );
+  }
   return y;
 }
 

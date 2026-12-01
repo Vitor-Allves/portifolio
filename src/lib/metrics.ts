@@ -46,6 +46,7 @@ export type Totals = {
   // Totals doubles as the row shape of Meta-only rows (ad sets, ads) that
   // simply don't have it.
   googleConversions?: number | null;
+  googleConversionsValue?: number | null;
 };
 
 /** null only when every row in scope is itself null (the metric never applies to anything selected) — otherwise sums whatever rows do report it, treating a null row as "contributes nothing" rather than "poisons the whole total". */
@@ -79,6 +80,10 @@ export function sumTotals(campaigns: CampaignInsight[]): Totals {
     googleConversions: sumNullable(
       campaigns.map((c) => ({ googleConversions: c.googleConversions ?? null })),
       "googleConversions"
+    ),
+    googleConversionsValue: sumNullable(
+      campaigns.map((c) => ({ googleConversionsValue: c.googleConversionsValue ?? null })),
+      "googleConversionsValue"
     ),
   };
 }
@@ -129,6 +134,13 @@ export function costPerConversation(totals: Pick<Totals, "spend" | "conversation
  * not null — that's a genuine "no revenue attributed yet", not "não
  * disponível".
  */
+/** ROAS do Google = valor de conversão ÷ investimento (Google-only totals). null with no value reported or no spend. */
+export function googleRoas(totals: Pick<Totals, "spend" | "googleConversionsValue">): number | null {
+  const value = totals.googleConversionsValue ?? null;
+  if (value === null || value <= 0 || totals.spend <= 0) return null;
+  return value / totals.spend;
+}
+
 /** Custo por conversão do Google = investimento das campanhas do Google ÷ conversões do Google. Callers pass Google-only totals (the spend of Meta campaigns must never be divided by Google conversions). null when there's no conversion to divide by. */
 export function costPerGoogleConversion(totals: Pick<Totals, "spend" | "googleConversions">): number | null {
   const conversions = totals.googleConversions ?? null;

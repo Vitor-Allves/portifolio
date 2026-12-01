@@ -1,12 +1,13 @@
 "use client";
 
 import { Fragment, useMemo, useState } from "react";
-import type { AdInsight, AdSetInsight, CampaignInsight, CampaignStatus } from "@/lib/meta-ads-types";
+import type { AdInsight, AdSetInsight, CampaignInsight, CampaignStatus, DateRange } from "@/lib/meta-ads-types";
 import type { CampaignColumnId } from "@/lib/client-permissions";
 import { objectiveLabel, statusLabel, ctaLabel, qualityRankingLabel } from "@/lib/campaign-labels";
 import { formatCurrencyBRL, formatDecimalCount, formatInteger, formatPercent, formatSignedPercent } from "@/lib/format";
 import { ctr, cpc, cpm, costPerConversation, costPerGoogleConversion, roas, pctChange, primaryResultKind, primaryResultFor, primaryResultPhrase } from "@/lib/metrics";
 import { PLATFORM_LABEL, platformOfAccount } from "@/lib/ad-platforms";
+import GoogleCampaignDetail from "./GoogleCampaignDetail";
 import { downloadCsv } from "@/lib/csv";
 import { INTEL_INPUT, INTEL_POPOVER } from "./intel-styles";
 import { MascotState } from "./Mascot";
@@ -29,7 +30,18 @@ const isGoogleRow = (c: CampaignInsight) => platformOfAccount(c.accountId) === "
 
 // Shown only while a Google Ads campaign is among the rows (a Meta-only
 // table never grows empty Google columns).
-const GOOGLE_COLUMN_IDS = new Set<ColumnId>(["platform", "googleConversions", "costPerGoogleConversion"]);
+const GOOGLE_COLUMN_IDS = new Set<ColumnId>([
+  "platform",
+  "googleConversions",
+  "costPerGoogleConversion",
+  "googleConversionsValue",
+  "googleRoas",
+  "searchImpressionShare",
+  "searchBudgetLostImpressionShare",
+  "searchRankLostImpressionShare",
+]);
+
+const googleShare = (v: number | null | undefined) => (v == null ? "—" : formatPercent(v, 1));
 
 const COLUMNS: Column[] = [
   {
@@ -148,6 +160,46 @@ const COLUMNS: Column[] = [
       const v = isGoogleRow(c) ? costPerGoogleConversion(c) : null;
       return v === null ? "—" : formatCurrencyBRL(v);
     },
+  },
+  {
+    id: "googleConversionsValue",
+    label: "Valor de conversão (Google)",
+    numeric: true,
+    defaultVisible: false,
+    value: (c) => (isGoogleRow(c) ? (c.googleConversionsValue ?? null) : null),
+    render: (c) => (isGoogleRow(c) && c.googleConversionsValue ? formatCurrencyBRL(c.googleConversionsValue) : "—"),
+  },
+  {
+    id: "googleRoas",
+    label: "ROAS (Google)",
+    numeric: true,
+    defaultVisible: false,
+    value: (c) => (isGoogleRow(c) && c.googleConversionsValue && c.spend > 0 ? c.googleConversionsValue / c.spend : null),
+    render: (c) => (isGoogleRow(c) && c.googleConversionsValue && c.spend > 0 ? `${(c.googleConversionsValue / c.spend).toFixed(2).replace(".", ",")}x` : "—"),
+  },
+  {
+    id: "searchImpressionShare",
+    label: "Parcela de impressões",
+    numeric: true,
+    defaultVisible: true,
+    value: (c) => c.searchImpressionShare ?? null,
+    render: (c) => googleShare(c.searchImpressionShare),
+  },
+  {
+    id: "searchBudgetLostImpressionShare",
+    label: "Perdida por orçamento",
+    numeric: true,
+    defaultVisible: false,
+    value: (c) => c.searchBudgetLostImpressionShare ?? null,
+    render: (c) => googleShare(c.searchBudgetLostImpressionShare),
+  },
+  {
+    id: "searchRankLostImpressionShare",
+    label: "Perdida por classificação",
+    numeric: true,
+    defaultVisible: false,
+    value: (c) => c.searchRankLostImpressionShare ?? null,
+    render: (c) => googleShare(c.searchRankLostImpressionShare),
   },
   {
     id: "ctr",
@@ -515,9 +567,11 @@ type CampaignsTableProps = {
   comparisonByCampaignId: Map<string, CampaignInsight> | null;
   /** Column ids hidden by the client's configured permissions — never offered in the column picker, regardless of defaultVisible. The admin always sees an empty set. */
   hiddenColumnIds: Set<string>;
+  /** The period on screen — a Google campaign's detail is read for it on demand. */
+  range: DateRange;
 };
 
-export default function CampaignsTable({ campaigns, adSets, ads, comparisonByCampaignId, hiddenColumnIds }: CampaignsTableProps) {
+export default function CampaignsTable({ campaigns, adSets, ads, comparisonByCampaignId, hiddenColumnIds, range }: CampaignsTableProps) {
   const hasGoogleRows = useMemo(() => campaigns.some(isGoogleRow), [campaigns]);
   const availableColumns = useMemo(
     () => COLUMNS.filter((c) => !hiddenColumnIds.has(c.id) && (hasGoogleRows || !GOOGLE_COLUMN_IDS.has(c.id))),
@@ -823,6 +877,7 @@ export default function CampaignsTable({ campaigns, adSets, ads, comparisonByCam
                 const delta = prev ? pctChange(c.spend, prev.spend) : null;
                 const campaignAdSets = adSetsByCampaignId.get(c.campaignId) ?? [];
                 const isExpanded = expandedIds.has(key);
+                const google = isGoogleRow(c);
                 return (
                   <Fragment key={key}>
                     <tr
@@ -838,8 +893,16 @@ export default function CampaignsTable({ campaigns, adSets, ads, comparisonByCam
                               toggleExpanded(key);
                             }}
                             aria-expanded={isExpanded}
-                            aria-label={isExpanded ? "Recolher conjuntos de anúncios" : "Expandir conjuntos de anúncios"}
-                            disabled={campaignAdSets.length === 0}
+                            aria-label={
+                              google
+                                ? isExpanded
+                                  ? "Recolher detalhe da campanha"
+                                  : "Ver grupos, palavras-chave, termos e anúncios"
+                                : isExpanded
+                                  ? "Recolher conjuntos de anúncios"
+                                  : "Expandir conjuntos de anúncios"
+                            }
+                            disabled={!google && campaignAdSets.length === 0}
                             className="shrink-0 flex h-5 w-5 items-center justify-center rounded text-intel-text-dim hover:text-intel-text disabled:opacity-25 disabled:cursor-not-allowed transition-colors duration-150"
                           >
                             <svg
@@ -887,7 +950,7 @@ export default function CampaignsTable({ campaigns, adSets, ads, comparisonByCam
                           colSpan={1 + activeColumns.length + (comparisonByCampaignId ? 1 : 0)}
                           className="px-3 pb-4 pt-2 border-t border-white/[0.05]"
                         >
-                          <AdSetList adSets={campaignAdSets} />
+                          {google ? <GoogleCampaignDetail accountId={c.accountId} campaignId={c.campaignId} range={range} /> : <AdSetList adSets={campaignAdSets} />}
                         </td>
                       </tr>
                     )}
@@ -899,7 +962,15 @@ export default function CampaignsTable({ campaigns, adSets, ads, comparisonByCam
         </div>
       )}
 
-      {detailCampaign && (
+      {detailCampaign && isGoogleRow(detailCampaign) && (
+        <GoogleCampaignPanel
+          campaign={detailCampaign}
+          comparison={comparisonByCampaignId?.get(detailCampaign.campaignId) ?? null}
+          range={range}
+          onClose={() => setDetailCampaign(null)}
+        />
+      )}
+      {detailCampaign && !isGoogleRow(detailCampaign) && (
         <CampaignDetailPanel
           campaign={detailCampaign}
           comparison={comparisonByCampaignId?.get(detailCampaign.campaignId) ?? null}
@@ -1104,6 +1175,91 @@ function CampaignDetailPanel({
               ))}
             </ol>
           )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** A Google Ads campaign's side panel: its numbers (with the previous period) and the on-demand detail. Wider than Meta's — the detail is tables. */
+function GoogleCampaignPanel({
+  campaign,
+  comparison,
+  range,
+  onClose,
+}: {
+  campaign: CampaignInsight;
+  comparison: CampaignInsight | null;
+  range: DateRange;
+  onClose: () => void;
+}) {
+  const money = (n: number | null) => (n === null ? "—" : formatCurrencyBRL(n));
+  const conv = (c: CampaignInsight) => c.googleConversions ?? null;
+  const costConv = (c: CampaignInsight) => costPerGoogleConversion(c);
+  const roasOf = (c: CampaignInsight) => (c.googleConversionsValue && c.spend > 0 ? `${(c.googleConversionsValue / c.spend).toFixed(2).replace(".", ",")}x` : "—");
+  const rows: { label: string; current: string; previous?: string }[] = [
+    { label: "Investimento", current: formatCurrencyBRL(campaign.spend), previous: comparison ? formatCurrencyBRL(comparison.spend) : undefined },
+    { label: "Impressões", current: formatInteger(campaign.impressions), previous: comparison ? formatInteger(comparison.impressions) : undefined },
+    { label: "Cliques", current: formatInteger(campaign.clicks), previous: comparison ? formatInteger(comparison.clicks) : undefined },
+    { label: "CTR", current: ctr(campaign) === null ? "—" : formatPercent(ctr(campaign)!), previous: comparison ? (ctr(comparison) === null ? "—" : formatPercent(ctr(comparison)!)) : undefined },
+    { label: "CPC", current: money(cpc(campaign)), previous: comparison ? money(cpc(comparison)) : undefined },
+    {
+      label: "Conversões",
+      current: conv(campaign) === null ? "—" : formatDecimalCount(conv(campaign)!),
+      previous: comparison ? (conv(comparison) === null ? "—" : formatDecimalCount(conv(comparison)!)) : undefined,
+    },
+    { label: "Custo por conversão", current: money(costConv(campaign)), previous: comparison ? money(costConv(comparison)) : undefined },
+    { label: "Valor de conversão", current: campaign.googleConversionsValue ? formatCurrencyBRL(campaign.googleConversionsValue) : "—" },
+    { label: "ROAS", current: roasOf(campaign) },
+  ];
+  if (campaign.searchImpressionShare != null) {
+    rows.push(
+      { label: "Parcela de impressões", current: googleShare(campaign.searchImpressionShare) },
+      { label: "Perdida por orçamento", current: googleShare(campaign.searchBudgetLostImpressionShare) },
+      { label: "Perdida por classificação", current: googleShare(campaign.searchRankLostImpressionShare) }
+    );
+  }
+
+  return (
+    <div className="fixed inset-0 z-40">
+      <button type="button" aria-label="Fechar detalhes" onClick={onClose} className="absolute inset-0 bg-black/60" />
+      <div
+        role="dialog"
+        aria-label={campaign.campaignName}
+        className="absolute inset-y-0 right-0 w-full max-w-4xl bg-intel-surface-1 border-l border-white/10 shadow-[0_0_60px_-12px_rgba(0,0,0,0.8)] p-6 overflow-y-auto animate-intel-in"
+      >
+        <div className="flex items-start justify-between gap-3 mb-1">
+          <h4 className="font-sans text-lg font-semibold text-intel-text">{campaign.campaignName}</h4>
+          <button type="button" onClick={onClose} aria-label="Fechar" className="shrink-0 text-intel-text-dim hover:text-intel-text transition-colors duration-200">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M5 5L19 19M19 5L5 19" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+            </svg>
+          </button>
+        </div>
+        <p className="text-[12px] text-intel-text-dim mb-6">
+          {campaign.accountName.replace(/^Google Ads · /, "")} · {objectiveLabel(campaign.objective)} · <StatusBadge status={campaign.status} />
+        </p>
+
+        <dl className="grid grid-cols-2 sm:grid-cols-3 gap-x-6 gap-y-3">
+          {rows.map((row) => (
+            <div key={row.label} className="border-b border-white/[0.06] pb-2.5">
+              <dt className="text-[11px] text-intel-text-dim">{row.label}</dt>
+              <dd className="mt-0.5">
+                <span className="text-sm tabular-nums text-intel-text">{row.current}</span>
+                {row.previous !== undefined && <span className="block text-[11px] tabular-nums text-intel-text-dim/70">anterior: {row.previous}</span>}
+              </dd>
+            </div>
+          ))}
+        </dl>
+        {campaign.searchImpressionShare != null && (
+          <p className="mt-3 text-[11px] leading-relaxed text-intel-text-dim/70">
+            Parcela de impressões: dos leilões em que a campanha podia aparecer, quantos ela ganhou. O restante foi perdido por orçamento (verba
+            acabou) ou por classificação (lance/qualidade). O Google informa “menos de 10%” como 9,99%.
+          </p>
+        )}
+
+        <div className="mt-6">
+          <GoogleCampaignDetail accountId={campaign.accountId} campaignId={campaign.campaignId} range={range} />
         </div>
       </div>
     </div>

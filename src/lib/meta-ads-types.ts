@@ -2,6 +2,8 @@
 // (src/lib/meta-ads.ts) and client components — nothing here touches
 // process.env or performs a fetch, so it's safe to import from either side.
 
+import type { GoogleBreakdowns } from "./google-ads-types";
+
 export const DATE_PRESETS = [
   { value: "today", label: "Hoje" },
   { value: "yesterday", label: "Ontem" },
@@ -130,6 +132,12 @@ export type CampaignInsight = {
   // Absent/null on every Meta row — a different unit from `conversations`,
   // so the two are shown side by side and never summed.
   googleConversions?: number | null;
+  // Google Ads rows only: metrics.conversions_value (R$), and — Search
+  // campaigns only — impression share and what was lost to budget/rank (%).
+  googleConversionsValue?: number | null;
+  searchImpressionShare?: number | null;
+  searchBudgetLostImpressionShare?: number | null;
+  searchRankLostImpressionShare?: number | null;
 };
 
 // Tagged per account (not pre-summed) so the client can re-aggregate
@@ -398,4 +406,7 @@ export type DashboardData = {
   // accounts in scope) but couldn't be read at all — the Meta part is still
   // complete. A per-account Google failure goes to partialAccounts instead.
   googleError?: string | null;
+  // Google Ads breakdowns for the current period (conversion actions,
+  // devices, regions, hours) — absent when there's no Google data.
+  google?: GoogleBreakdowns | null;
 };

@@ -49,7 +49,12 @@ export type CampaignColumnId =
   | "estimatedAdRecallRate"
   | "estimatedAdRecallers"
   | "googleConversions"
-  | "costPerGoogleConversion";
+  | "costPerGoogleConversion"
+  | "googleConversionsValue"
+  | "googleRoas"
+  | "searchImpressionShare"
+  | "searchBudgetLostImpressionShare"
+  | "searchRankLostImpressionShare";
 
 export const CAMPAIGN_COLUMN_OPTIONS: { id: CampaignColumnId; label: string }[] = [
   { id: "account", label: "Conta" },
@@ -86,6 +91,11 @@ export const CAMPAIGN_COLUMN_OPTIONS: { id: CampaignColumnId; label: string }[] 
   { id: "estimatedAdRecallers", label: "Pessoas que lembrarão do anúncio" },
   { id: "googleConversions", label: "Conversões (Google Ads)" },
   { id: "costPerGoogleConversion", label: "Custo por conversão (Google Ads)" },
+  { id: "googleConversionsValue", label: "Valor de conversão (Google Ads)" },
+  { id: "googleRoas", label: "ROAS (Google Ads)" },
+  { id: "searchImpressionShare", label: "Parcela de impressões (Google Ads, Pesquisa)" },
+  { id: "searchBudgetLostImpressionShare", label: "Parcela perdida por orçamento (Google Ads)" },
+  { id: "searchRankLostImpressionShare", label: "Parcela perdida por classificação (Google Ads)" },
 ];
 
 // "Visão geral" is deliberately excluded — it's the landing section and

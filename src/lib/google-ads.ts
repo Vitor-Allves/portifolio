@@ -18,11 +18,24 @@
 import type { CampaignStatus, DateRange, Period } from "./meta-ads-types";
 import { resolvePeriodRange, previousEquivalentRange } from "./meta-ads";
 import {
+  customerIdFromAccountId,
+  isGoogleAccountId,
   toGoogleAccountId,
+  type GoogleAdRow,
+  type GoogleAdGroupRow,
   type GoogleAdsAccount,
   type GoogleAdsDashboardData,
+  type GoogleBreakdowns,
+  type GoogleCampaignDetail,
   type GoogleCampaignInsight,
+  type GoogleConversionActionRow,
   type GoogleDailyMetrics,
+  type GoogleDayRow,
+  type GoogleHourRow,
+  type GoogleKeywordRow,
+  type GoogleRegionRow,
+  type GoogleSearchTermRow,
+  type GoogleSegmentMetrics,
 } from "./google-ads-types";
 
 // Overridable without a deploy-time code change: Google sunsets each major
@@ -366,6 +379,9 @@ async function fetchAccountInsights(
       channelType: r.campaign!.advertisingChannelType ?? null,
       status: normalizeStatus(r.campaign!.status),
       ...parseMetrics(r.metrics),
+      searchImpressionShare: null,
+      searchBudgetLostImpressionShare: null,
+      searchRankLostImpressionShare: null,
     }));
 
   const daily = dailyRows
@@ -392,6 +408,323 @@ async function fetchAllAccounts(config: GoogleAdsConfig, accounts: GoogleAdsAcco
   return { campaigns, daily, partialAccounts };
 }
 
+
+// ---------------------------------------------------------------------------
+// Breakdowns (current period only) — each its own query, and each allowed to
+// fail on its own: a missing breakdown is an empty block, never a failed
+// account (the campaign numbers above already came through).
+// ---------------------------------------------------------------------------
+
+const METRICS = "metrics.cost_micros, metrics.impressions, metrics.clicks, metrics.conversions, metrics.conversions_value";
+const duringRange = (range: DateRange) => `segments.date BETWEEN '${range.since}' AND '${range.until}'`;
+
+type SegmentsNode = {
+  conversionActionName?: string;
+  conversionActionCategory?: string;
+  device?: string;
+  geoTargetRegion?: string;
+  dayOfWeek?: string;
+  hour?: number | string;
+};
+type BreakdownRow = { campaign?: { id?: string }; segments?: SegmentsNode; metrics?: MetricsNode & ShareMetrics };
+type ShareMetrics = { searchImpressionShare?: number; searchBudgetLostImpressionShare?: number; searchRankLostImpressionShare?: number };
+
+/** Google reports shares as 0–1 (and "< 10%" as 0.0999): kept as %, null when absent. */
+function share(value: number | undefined): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? Math.round(value * 10000) / 100 : null;
+}
+
+async function settledOrEmpty<T>(label: string, account: GoogleAdsAccount, work: Promise<T[]>): Promise<T[]> {
+  try {
+    return await work;
+  } catch (err) {
+    console.error(`[google-ads] ${label} unavailable for ${account.id}`, err);
+    return [];
+  }
+}
+
+type AccountBreakdowns = GoogleBreakdowns & {
+  impressionShare: Map<string, { share: number | null; lostBudget: number | null; lostRank: number | null }>;
+};
+
+async function fetchAccountBreakdowns(config: GoogleAdsConfig, account: GoogleAdsAccount, range: DateRange): Promise<AccountBreakdowns> {
+  const during = duringRange(range);
+  const [actions, shares, devices, regions, hours] = await Promise.all([
+    settledOrEmpty(
+      "conversion actions",
+      account,
+      searchAll<BreakdownRow>(
+        config,
+        account.customerId,
+        `SELECT campaign.id, segments.conversion_action_name, segments.conversion_action_category, metrics.conversions, metrics.conversions_value FROM campaign WHERE ${during} AND metrics.conversions > 0`
+      )
+    ),
+    settledOrEmpty(
+      "impression share",
+      account,
+      searchAll<BreakdownRow>(
+        config,
+        account.customerId,
+        `SELECT campaign.id, metrics.search_impression_share, metrics.search_budget_lost_impression_share, metrics.search_rank_lost_impression_share FROM campaign WHERE ${during} AND campaign.advertising_channel_type = 'SEARCH' AND metrics.impressions > 0`
+      )
+    ),
+    settledOrEmpty("devices", account, searchAll<BreakdownRow>(config, account.customerId, `SELECT campaign.id, segments.device, ${METRICS} FROM campaign WHERE ${during} AND metrics.impressions > 0`)),
+    // Where people physically were (not just interested in), so each
+    // impression counts once.
+    settledOrEmpty(
+      "regions",
+      account,
+      searchAll<BreakdownRow>(
+        config,
+        account.customerId,
+        `SELECT campaign.id, segments.geo_target_region, ${METRICS} FROM geographic_view WHERE ${during} AND geographic_view.location_type = 'LOCATION_OF_PRESENCE'`
+      )
+    ),
+    settledOrEmpty(
+      "hours",
+      account,
+      searchAll<BreakdownRow>(config, account.customerId, `SELECT campaign.id, segments.day_of_week, segments.hour, ${METRICS} FROM campaign WHERE ${during} AND metrics.impressions > 0`)
+    ),
+  ]);
+
+  const conversionActions: GoogleConversionActionRow[] = actions
+    .filter((r) => r.campaign?.id && r.segments?.conversionActionName)
+    .map((r) => ({
+      accountId: account.id,
+      campaignId: toGoogleAccountId(r.campaign!.id!),
+      actionName: r.segments!.conversionActionName!,
+      category: r.segments!.conversionActionCategory ?? null,
+      conversions: Number(r.metrics?.conversions ?? 0),
+      conversionsValue: Number(r.metrics?.conversionsValue ?? 0),
+    }));
+  const impressionShare = new Map(
+    shares
+      .filter((r) => r.campaign?.id)
+      .map((r) => [
+        r.campaign!.id!,
+        { share: share(r.metrics?.searchImpressionShare), lostBudget: share(r.metrics?.searchBudgetLostImpressionShare), lostRank: share(r.metrics?.searchRankLostImpressionShare) },
+      ])
+  );
+  return {
+    conversionActions,
+    impressionShare,
+    devices: devices
+      .filter((r) => r.campaign?.id && r.segments?.device)
+      .map((r) => ({ accountId: account.id, campaignId: toGoogleAccountId(r.campaign!.id!), device: r.segments!.device!, ...parseMetrics(r.metrics) })),
+    regions: regions
+      .filter((r) => r.campaign?.id && r.segments?.geoTargetRegion)
+      .map((r) => ({ accountId: account.id, campaignId: toGoogleAccountId(r.campaign!.id!), region: r.segments!.geoTargetRegion!, ...parseMetrics(r.metrics) })),
+    ...splitDaysAndHours(account.id, hours),
+  };
+}
+
+/** Google answers day × hour; the screens read day of week and hour of day separately, so each campaign's rows are summed into those two. */
+function splitDaysAndHours(accountId: string, rows: BreakdownRow[]): { days: GoogleDayRow[]; hours: GoogleHourRow[] } {
+  const days = new Map<string, GoogleDayRow>();
+  const hours = new Map<string, GoogleHourRow>();
+  const add = (target: GoogleSegmentMetrics, m: GoogleSegmentMetrics) => {
+    target.spend += m.spend;
+    target.impressions += m.impressions;
+    target.clicks += m.clicks;
+    target.conversions += m.conversions;
+    target.conversionsValue += m.conversionsValue;
+  };
+  const zero = (): GoogleSegmentMetrics => ({ spend: 0, impressions: 0, clicks: 0, conversions: 0, conversionsValue: 0 });
+  for (const r of rows) {
+    if (!r.campaign?.id || !r.segments?.dayOfWeek || r.segments.hour === undefined) continue;
+    const campaignId = toGoogleAccountId(r.campaign.id);
+    const dayOfWeek = r.segments.dayOfWeek;
+    const hour = Number(r.segments.hour);
+    const m = parseMetrics(r.metrics);
+    const dayKey = `${campaignId}|${dayOfWeek}`;
+    const hourKey = `${campaignId}|${hour}`;
+    if (!days.has(dayKey)) days.set(dayKey, { accountId, campaignId, dayOfWeek, ...zero() });
+    if (!hours.has(hourKey)) hours.set(hourKey, { accountId, campaignId, hour, ...zero() });
+    add(days.get(dayKey)!, m);
+    add(hours.get(hourKey)!, m);
+  }
+  return { days: [...days.values()], hours: [...hours.values()] };
+}
+
+// Region names: geoTargetConstants never change, so a name read once is kept
+// for the life of the instance.
+const regionNames = new Map<string, string>();
+const GEO_RESOURCE = /^geoTargetConstants\/\d+$/;
+
+async function nameRegions(config: GoogleAdsConfig, customerId: string, rows: GoogleRegionRow[]): Promise<GoogleRegionRow[]> {
+  const missing = [...new Set(rows.map((r) => r.region))].filter((r) => GEO_RESOURCE.test(r) && !regionNames.has(r));
+  if (missing.length > 0) {
+    try {
+      const found = await searchAll<{ geoTargetConstant?: { resourceName?: string; name?: string } }>(
+        config,
+        customerId,
+        `SELECT geo_target_constant.resource_name, geo_target_constant.name FROM geo_target_constant WHERE geo_target_constant.resource_name IN (${missing.map((r) => `'${r}'`).join(", ")})`
+      );
+      for (const f of found) if (f.geoTargetConstant?.resourceName && f.geoTargetConstant.name) regionNames.set(f.geoTargetConstant.resourceName, f.geoTargetConstant.name);
+    } catch (err) {
+      console.error("[google-ads] region names unavailable", err);
+    }
+  }
+  return rows.map((r) => ({ ...r, region: regionNames.get(r.region) ?? "Região não identificada" }));
+}
+
+async function fetchBreakdowns(config: GoogleAdsConfig, accounts: GoogleAdsAccount[], range: DateRange) {
+  const all = await Promise.all(accounts.map((a) => fetchAccountBreakdowns(config, a, range)));
+  const regions = await nameRegions(config, config.loginCustomerId ?? accounts[0].customerId, all.flatMap((a) => a.regions));
+  const impressionShare = new Map(all.flatMap((a) => [...a.impressionShare]));
+  const breakdowns: GoogleBreakdowns = {
+    conversionActions: all.flatMap((a) => a.conversionActions),
+    devices: all.flatMap((a) => a.devices),
+    regions,
+    days: all.flatMap((a) => a.days),
+    hours: all.flatMap((a) => a.hours),
+  };
+  return { breakdowns, impressionShare };
+}
+
+// ---------------------------------------------------------------------------
+// Campaign detail and search insights — read on demand (opening a campaign,
+// generating a report), never on every dashboard load: they're the costliest
+// queries in operations.
+// ---------------------------------------------------------------------------
+
+type DetailRow = {
+  campaign?: { id?: string; name?: string };
+  adGroup?: { id?: string; name?: string; status?: string };
+  adGroupCriterion?: { keyword?: { text?: string; matchType?: string }; qualityInfo?: { qualityScore?: number } };
+  searchTermView?: { searchTerm?: string; status?: string };
+  adGroupAd?: {
+    status?: string;
+    ad?: {
+      id?: string;
+      type?: string;
+      finalUrls?: string[];
+      responsiveSearchAd?: { headlines?: { text?: string }[]; descriptions?: { text?: string }[] };
+    };
+  };
+  metrics?: MetricsNode;
+};
+
+const NUMERIC_ID = /^\d{1,20}$/;
+
+/** The Google account behind a "gads_…" id, if this server can read it (under the manager account, or directly). */
+async function reachableAccount(accountId: string): Promise<GoogleAdsAccount | null> {
+  if (!isGoogleAccountId(accountId) || !NUMERIC_ID.test(customerIdFromAccountId(accountId))) return null;
+  const accounts = await listGoogleAdsAccounts();
+  return accounts.find((a) => a.id === accountId) ?? null;
+}
+
+function keywordRow(r: DetailRow): GoogleKeywordRow {
+  return {
+    campaignId: toGoogleAccountId(r.campaign?.id ?? ""),
+    campaignName: r.campaign?.name ?? "",
+    adGroupName: r.adGroup?.name ?? "",
+    text: r.adGroupCriterion?.keyword?.text ?? "",
+    matchType: r.adGroupCriterion?.keyword?.matchType ?? null,
+    qualityScore: typeof r.adGroupCriterion?.qualityInfo?.qualityScore === "number" ? r.adGroupCriterion.qualityInfo.qualityScore : null,
+    ...parseMetrics(r.metrics),
+  };
+}
+
+function searchTermRow(r: DetailRow): GoogleSearchTermRow {
+  return {
+    campaignId: toGoogleAccountId(r.campaign?.id ?? ""),
+    campaignName: r.campaign?.name ?? "",
+    adGroupName: r.adGroup?.name ?? "",
+    term: r.searchTermView?.searchTerm ?? "",
+    status: r.searchTermView?.status ?? null,
+    ...parseMetrics(r.metrics),
+  };
+}
+
+const KEYWORD_FIELDS = `campaign.id, campaign.name, ad_group.name, ad_group_criterion.keyword.text, ad_group_criterion.keyword.match_type, ad_group_criterion.quality_info.quality_score, ${METRICS}`;
+const SEARCH_TERM_FIELDS = `campaign.id, campaign.name, ad_group.name, search_term_view.search_term, search_term_view.status, ${METRICS}`;
+
+/** Grupos de anúncios, palavras-chave, termos de pesquisa e anúncios of one Google campaign. null = not a campaign this server can read. */
+export async function getGoogleCampaignDetail(accountId: string, campaignId: string, range: DateRange): Promise<GoogleCampaignDetail | null> {
+  const numericCampaign = isGoogleAccountId(campaignId) ? customerIdFromAccountId(campaignId) : "";
+  if (!NUMERIC_ID.test(numericCampaign)) return null;
+  const account = await reachableAccount(accountId);
+  if (!account) return null;
+  const config = getConfig();
+  const where = `campaign.id = ${numericCampaign} AND ${duringRange(range)}`;
+
+  const [adGroups, keywords, searchTerms, ads] = await Promise.allSettled([
+    searchAll<DetailRow>(config, account.customerId, `SELECT ad_group.id, ad_group.name, ad_group.status, ${METRICS} FROM ad_group WHERE ${where} AND metrics.impressions > 0`),
+    searchAll<DetailRow>(config, account.customerId, `SELECT ${KEYWORD_FIELDS} FROM keyword_view WHERE ${where} AND metrics.impressions > 0 ORDER BY metrics.cost_micros DESC LIMIT 200`),
+    searchAll<DetailRow>(config, account.customerId, `SELECT ${SEARCH_TERM_FIELDS} FROM search_term_view WHERE ${where} AND metrics.impressions > 0 ORDER BY metrics.cost_micros DESC LIMIT 200`),
+    searchAll<DetailRow>(
+      config,
+      account.customerId,
+      `SELECT ad_group.name, ad_group_ad.status, ad_group_ad.ad.id, ad_group_ad.ad.type, ad_group_ad.ad.final_urls, ad_group_ad.ad.responsive_search_ad.headlines, ad_group_ad.ad.responsive_search_ad.descriptions, ${METRICS} FROM ad_group_ad WHERE ${where} AND metrics.impressions > 0 ORDER BY metrics.cost_micros DESC LIMIT 50`
+    ),
+  ]);
+
+  const unavailable: GoogleCampaignDetail["unavailable"] = [];
+  const rowsOf = (key: GoogleCampaignDetail["unavailable"][number], result: PromiseSettledResult<DetailRow[]>): DetailRow[] => {
+    if (result.status === "fulfilled") return result.value;
+    console.error(`[google-ads] campaign detail ${key} unavailable for ${campaignId}`, result.reason);
+    unavailable.push(key);
+    return [];
+  };
+
+  return {
+    adGroups: rowsOf("adGroups", adGroups)
+      .filter((r) => r.adGroup?.id)
+      .map(
+        (r): GoogleAdGroupRow => ({ adGroupId: r.adGroup!.id!, name: r.adGroup!.name || "Grupo sem nome", status: normalizeStatus(r.adGroup!.status), ...parseMetrics(r.metrics) })
+      )
+      .sort((a, b) => b.spend - a.spend),
+    keywords: rowsOf("keywords", keywords).filter((r) => r.adGroupCriterion?.keyword?.text).map(keywordRow),
+    searchTerms: rowsOf("searchTerms", searchTerms).filter((r) => r.searchTermView?.searchTerm).map(searchTermRow),
+    ads: rowsOf("ads", ads)
+      .filter((r) => r.adGroupAd?.ad?.id)
+      .map(
+        (r): GoogleAdRow => ({
+          adId: r.adGroupAd!.ad!.id!,
+          adGroupName: r.adGroup?.name ?? "",
+          type: r.adGroupAd!.ad!.type ?? null,
+          status: normalizeStatus(r.adGroupAd!.status),
+          headlines: (r.adGroupAd!.ad!.responsiveSearchAd?.headlines ?? []).map((h) => h.text ?? "").filter(Boolean),
+          descriptions: (r.adGroupAd!.ad!.responsiveSearchAd?.descriptions ?? []).map((d) => d.text ?? "").filter(Boolean),
+          finalUrl: r.adGroupAd!.ad!.finalUrls?.[0] ?? null,
+          ...parseMetrics(r.metrics),
+        })
+      ),
+    unavailable,
+  };
+}
+
+/** Palavras-chave e termos de pesquisa across several Google accounts (reports): the top 200 of each by investment, per account. Accounts that fail are left out. */
+export async function getGoogleSearchInsights(
+  accountIds: string[],
+  range: DateRange
+): Promise<{ keywords: GoogleKeywordRow[]; searchTerms: GoogleSearchTermRow[] }> {
+  if (!isGoogleAdsConfigured()) return { keywords: [], searchTerms: [] };
+  const config = getConfig();
+  const wanted = new Set(accountIds);
+  const accounts = (await listGoogleAdsAccounts()).filter((a) => wanted.has(a.id));
+  const during = duringRange(range);
+  const perAccount = await Promise.all(
+    accounts.map(async (a) => ({
+      keywords: await settledOrEmpty(
+        "keywords",
+        a,
+        searchAll<DetailRow>(config, a.customerId, `SELECT ${KEYWORD_FIELDS} FROM keyword_view WHERE ${during} AND metrics.impressions > 0 ORDER BY metrics.cost_micros DESC LIMIT 200`)
+      ),
+      searchTerms: await settledOrEmpty(
+        "search terms",
+        a,
+        searchAll<DetailRow>(config, a.customerId, `SELECT ${SEARCH_TERM_FIELDS} FROM search_term_view WHERE ${during} AND metrics.impressions > 0 ORDER BY metrics.cost_micros DESC LIMIT 200`)
+      ),
+    }))
+  );
+  return {
+    keywords: perAccount.flatMap((a) => a.keywords.filter((r) => r.adGroupCriterion?.keyword?.text).map(keywordRow)),
+    searchTerms: perAccount.flatMap((a) => a.searchTerms.filter((r) => r.searchTermView?.searchTerm).map(searchTermRow)),
+  };
+}
+
 export async function getGoogleAdsDashboardData(
   period: Period,
   allowedAccountIds?: string[],
@@ -408,6 +741,7 @@ export async function getGoogleAdsDashboardData(
     comparison: null,
     partialAccounts: [],
     generatedAt: new Date().toISOString(),
+    breakdowns: { conversionActions: [], devices: [], regions: [], days: [], hours: [] },
   };
   if (!isGoogleAdsConfigured()) return empty;
 
@@ -419,7 +753,14 @@ export async function getGoogleAdsDashboardData(
   }
   if (accounts.length === 0) return { ...empty, configured: true };
 
-  const current = await fetchAllAccounts(config, accounts, resolvedRange);
+  const [current, extra] = await Promise.all([
+    fetchAllAccounts(config, accounts, resolvedRange),
+    fetchBreakdowns(config, accounts, resolvedRange),
+  ]);
+  const campaigns = current.campaigns.map((c) => {
+    const is = extra.impressionShare.get(c.campaignId);
+    return is ? { ...c, searchImpressionShare: is.share, searchBudgetLostImpressionShare: is.lostBudget, searchRankLostImpressionShare: is.lostRank } : c;
+  });
 
   let comparison: GoogleAdsDashboardData["comparison"] = null;
   if (options.compare) {
@@ -433,10 +774,11 @@ export async function getGoogleAdsDashboardData(
     period,
     resolvedRange,
     accounts,
-    campaigns: current.campaigns,
+    campaigns,
     daily: current.daily,
     comparison,
     partialAccounts: current.partialAccounts,
     generatedAt: new Date().toISOString(),
+    breakdowns: extra.breakdowns,
   };
 }
