@@ -30,9 +30,12 @@ import {
   type GoogleCampaignInsight,
   type GoogleConversionActionRow,
   type GoogleDailyMetrics,
+  type GoogleDayRow,
+  type GoogleHourRow,
   type GoogleKeywordRow,
   type GoogleRegionRow,
   type GoogleSearchTermRow,
+  type GoogleSegmentMetrics,
 } from "./google-ads-types";
 
 // Overridable without a deploy-time code change: Google sunsets each major
@@ -511,16 +514,36 @@ async function fetchAccountBreakdowns(config: GoogleAdsConfig, account: GoogleAd
     regions: regions
       .filter((r) => r.campaign?.id && r.segments?.geoTargetRegion)
       .map((r) => ({ accountId: account.id, campaignId: toGoogleAccountId(r.campaign!.id!), region: r.segments!.geoTargetRegion!, ...parseMetrics(r.metrics) })),
-    hours: hours
-      .filter((r) => r.campaign?.id && r.segments?.dayOfWeek && r.segments.hour !== undefined)
-      .map((r) => ({
-        accountId: account.id,
-        campaignId: toGoogleAccountId(r.campaign!.id!),
-        dayOfWeek: r.segments!.dayOfWeek!,
-        hour: Number(r.segments!.hour),
-        ...parseMetrics(r.metrics),
-      })),
+    ...splitDaysAndHours(account.id, hours),
   };
+}
+
+/** Google answers day × hour; the screens read day of week and hour of day separately, so each campaign's rows are summed into those two. */
+function splitDaysAndHours(accountId: string, rows: BreakdownRow[]): { days: GoogleDayRow[]; hours: GoogleHourRow[] } {
+  const days = new Map<string, GoogleDayRow>();
+  const hours = new Map<string, GoogleHourRow>();
+  const add = (target: GoogleSegmentMetrics, m: GoogleSegmentMetrics) => {
+    target.spend += m.spend;
+    target.impressions += m.impressions;
+    target.clicks += m.clicks;
+    target.conversions += m.conversions;
+    target.conversionsValue += m.conversionsValue;
+  };
+  const zero = (): GoogleSegmentMetrics => ({ spend: 0, impressions: 0, clicks: 0, conversions: 0, conversionsValue: 0 });
+  for (const r of rows) {
+    if (!r.campaign?.id || !r.segments?.dayOfWeek || r.segments.hour === undefined) continue;
+    const campaignId = toGoogleAccountId(r.campaign.id);
+    const dayOfWeek = r.segments.dayOfWeek;
+    const hour = Number(r.segments.hour);
+    const m = parseMetrics(r.metrics);
+    const dayKey = `${campaignId}|${dayOfWeek}`;
+    const hourKey = `${campaignId}|${hour}`;
+    if (!days.has(dayKey)) days.set(dayKey, { accountId, campaignId, dayOfWeek, ...zero() });
+    if (!hours.has(hourKey)) hours.set(hourKey, { accountId, campaignId, hour, ...zero() });
+    add(days.get(dayKey)!, m);
+    add(hours.get(hourKey)!, m);
+  }
+  return { days: [...days.values()], hours: [...hours.values()] };
 }
 
 // Region names: geoTargetConstants never change, so a name read once is kept
@@ -553,6 +576,7 @@ async function fetchBreakdowns(config: GoogleAdsConfig, accounts: GoogleAdsAccou
     conversionActions: all.flatMap((a) => a.conversionActions),
     devices: all.flatMap((a) => a.devices),
     regions,
+    days: all.flatMap((a) => a.days),
     hours: all.flatMap((a) => a.hours),
   };
   return { breakdowns, impressionShare };
@@ -717,7 +741,7 @@ export async function getGoogleAdsDashboardData(
     comparison: null,
     partialAccounts: [],
     generatedAt: new Date().toISOString(),
-    breakdowns: { conversionActions: [], devices: [], regions: [], hours: [] },
+    breakdowns: { conversionActions: [], devices: [], regions: [], days: [], hours: [] },
   };
   if (!isGoogleAdsConfigured()) return empty;
 

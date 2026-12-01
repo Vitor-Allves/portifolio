@@ -45,8 +45,8 @@ export function summarizeRegions(b: Pick<GoogleBreakdowns, "regions">, limit = 1
     .slice(0, limit);
 }
 
-export function summarizeDays(b: Pick<GoogleBreakdowns, "hours">): GoogleSegmentSummary[] {
-  return aggregateSegments(b.hours, (r) => r.dayOfWeek, (k) => GOOGLE_DAY_LABEL[k] ?? k).sort(
+export function summarizeDays(b: Pick<GoogleBreakdowns, "days">): GoogleSegmentSummary[] {
+  return aggregateSegments(b.days, (r) => r.dayOfWeek, (k) => GOOGLE_DAY_LABEL[k] ?? k).sort(
     (a, b) => GOOGLE_DAY_ORDER.indexOf(a.key) - GOOGLE_DAY_ORDER.indexOf(b.key)
   );
 }

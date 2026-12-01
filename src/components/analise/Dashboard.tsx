@@ -814,6 +814,7 @@ export default function Dashboard({
       conversionActions: inView(data.google.conversionActions),
       devices: inView(data.google.devices),
       regions: inView(data.google.regions),
+      days: inView(data.google.days),
       hours: inView(data.google.hours),
     };
   }, [data.google, googleInView, googleCampaignsInView]);

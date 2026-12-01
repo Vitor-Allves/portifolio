@@ -103,16 +103,20 @@ export type GoogleConversionActionRow = {
 // campaign/objective/status filters that narrow the campaigns narrow these.
 export type GoogleDeviceRow = GoogleSegmentMetrics & { accountId: string; campaignId: string; device: string };
 export type GoogleRegionRow = GoogleSegmentMetrics & { accountId: string; campaignId: string; region: string };
-export type GoogleHourRow = GoogleSegmentMetrics & { accountId: string; campaignId: string; dayOfWeek: string; hour: number };
+// Day of week and hour of day are kept apart (what the screens show), never
+// as a day × hour grid: 7 + 24 rows per campaign instead of up to 168.
+export type GoogleDayRow = GoogleSegmentMetrics & { accountId: string; campaignId: string; dayOfWeek: string };
+export type GoogleHourRow = GoogleSegmentMetrics & { accountId: string; campaignId: string; hour: number };
 
 export type GoogleBreakdowns = {
   conversionActions: GoogleConversionActionRow[];
   devices: GoogleDeviceRow[];
   regions: GoogleRegionRow[];
+  days: GoogleDayRow[];
   hours: GoogleHourRow[];
 };
 
-export const EMPTY_GOOGLE_BREAKDOWNS: GoogleBreakdowns = { conversionActions: [], devices: [], regions: [], hours: [] };
+export const EMPTY_GOOGLE_BREAKDOWNS: GoogleBreakdowns = { conversionActions: [], devices: [], regions: [], days: [], hours: [] };
 
 export type GoogleAdGroupRow = GoogleSegmentMetrics & { adGroupId: string; name: string; status: CampaignStatus };
 export type GoogleKeywordRow = GoogleSegmentMetrics & {

@@ -122,7 +122,10 @@ ok(
   gb.regions.some((x) => x.region === "São Paulo") && gb.regions.some((x) => x.region === "Paraná") && !gb.regions.some((x) => /geoTargetConstants/.test(x.region)),
   "regions named (São Paulo, Paraná), never the raw Google id"
 );
-ok(gb.hours.some((h) => h.dayOfWeek === "MONDAY" && h.hour === 10) && gb.hours.length === 9, "days and hours per campaign");
+ok(
+  gb.days.some((x) => x.dayOfWeek === "MONDAY") && gb.days.length === 9 && gb.hours.some((x) => x.hour === 10) && gb.hours.length === 9 && gb.hours.every((x) => x.dayOfWeek === undefined),
+  "days of the week and hours of the day per campaign, kept apart (never a day × hour grid)"
+);
 ok(!r.body.campaigns.some((c) => c.campaignId === "gads_1101" && c.accountId !== "gads_1111111111"), "…each still under its own account");
 r = await json(await joao.get(D()));
 ok(
