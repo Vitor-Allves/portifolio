@@ -5,8 +5,16 @@
 // people physically were), day of week and hour. Meta's equivalents stay in
 // their own blocks: the platforms report these in different shapes.
 
-import type { GoogleBreakdowns as Breakdowns, GoogleSegmentMetrics } from "@/lib/google-ads-types";
-import { GOOGLE_CONVERSION_CATEGORY_LABEL, GOOGLE_DAY_LABEL, GOOGLE_DAY_ORDER, GOOGLE_DEVICE_LABEL } from "@/lib/google-ads-types";
+import type { GoogleBreakdowns as Breakdowns } from "@/lib/google-ads-types";
+import { GOOGLE_CONVERSION_CATEGORY_LABEL } from "@/lib/google-ads-types";
+import {
+  aggregateConversionActions,
+  summarizeBestHours,
+  summarizeDays,
+  summarizeDevices,
+  summarizeRegions,
+  type GoogleSegmentSummary as Agg,
+} from "@/lib/google-breakdowns";
 import { formatCurrencyBRL, formatDecimalCount, formatInteger, formatPercent } from "@/lib/format";
 
 const card = "rounded-2xl border border-white/[0.07] bg-intel-surface-1 p-5";
@@ -14,23 +22,6 @@ const th = "text-left text-[10.5px] tracking-[0.08em] uppercase text-intel-text-
 const thNum = `${th} text-right`;
 const td = "py-2 pr-3 text-[12.5px] text-intel-text border-t border-white/[0.05]";
 const tdNum = `${td} text-right tabular-nums text-intel-text-dim whitespace-nowrap`;
-
-type Agg = GoogleSegmentMetrics & { key: string; label: string };
-
-function aggregate<T extends GoogleSegmentMetrics>(rows: T[], keyOf: (r: T) => string, labelOf: (key: string) => string): Agg[] {
-  const map = new Map<string, Agg>();
-  for (const r of rows) {
-    const key = keyOf(r);
-    const a = map.get(key) ?? { key, label: labelOf(key), spend: 0, impressions: 0, clicks: 0, conversions: 0, conversionsValue: 0 };
-    a.spend += r.spend;
-    a.impressions += r.impressions;
-    a.clicks += r.clicks;
-    a.conversions += r.conversions;
-    a.conversionsValue += r.conversionsValue;
-    map.set(key, a);
-  }
-  return [...map.values()];
-}
 
 function SegmentTable({ title, caption, column, rows }: { title: string; caption: string; column: string; rows: Agg[] }) {
   return (
@@ -72,30 +63,13 @@ function SegmentTable({ title, caption, column, rows }: { title: string; caption
 }
 
 export default function GoogleBreakdowns({ breakdowns }: { breakdowns: Breakdowns }) {
-  const actions = (() => {
-    const map = new Map<string, { name: string; category: string | null; conversions: number; value: number }>();
-    for (const r of breakdowns.conversionActions) {
-      const a = map.get(r.actionName) ?? { name: r.actionName, category: r.category, conversions: 0, value: 0 };
-      a.conversions += r.conversions;
-      a.value += r.conversionsValue;
-      map.set(r.actionName, a);
-    }
-    return [...map.values()].sort((a, b) => b.conversions - a.conversions);
-  })();
+  const actions = aggregateConversionActions(breakdowns.conversionActions);
   const totalConversions = actions.reduce((s, a) => s + a.conversions, 0);
   const hasValue = actions.some((a) => a.value > 0);
-
-  const devices = aggregate(breakdowns.devices, (r) => r.device, (k) => GOOGLE_DEVICE_LABEL[k] ?? k).sort((a, b) => b.spend - a.spend);
-  const regions = aggregate(breakdowns.regions, (r) => r.region, (k) => k)
-    .sort((a, b) => b.spend - a.spend)
-    .slice(0, 10);
-  const days = aggregate(breakdowns.hours, (r) => r.dayOfWeek, (k) => GOOGLE_DAY_LABEL[k] ?? k).sort(
-    (a, b) => GOOGLE_DAY_ORDER.indexOf(a.key) - GOOGLE_DAY_ORDER.indexOf(b.key)
-  );
-  const hours = aggregate(breakdowns.hours, (r) => String(r.hour), (k) => `${k.padStart(2, "0")}h`)
-    .filter((h) => h.conversions > 0 || h.clicks > 0)
-    .sort((a, b) => b.conversions - a.conversions || b.clicks - a.clicks)
-    .slice(0, 6);
+  const devices = summarizeDevices(breakdowns);
+  const regions = summarizeRegions(breakdowns);
+  const days = summarizeDays(breakdowns);
+  const hours = summarizeBestHours(breakdowns);
 
   return (
     <div className="space-y-4">

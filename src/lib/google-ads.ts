@@ -465,7 +465,7 @@ async function fetchAccountBreakdowns(config: GoogleAdsConfig, account: GoogleAd
         `SELECT campaign.id, metrics.search_impression_share, metrics.search_budget_lost_impression_share, metrics.search_rank_lost_impression_share FROM campaign WHERE ${during} AND campaign.advertising_channel_type = 'SEARCH' AND metrics.impressions > 0`
       )
     ),
-    settledOrEmpty("devices", account, searchAll<BreakdownRow>(config, account.customerId, `SELECT segments.device, ${METRICS} FROM customer WHERE ${during}`)),
+    settledOrEmpty("devices", account, searchAll<BreakdownRow>(config, account.customerId, `SELECT campaign.id, segments.device, ${METRICS} FROM campaign WHERE ${during}`)),
     // Where people physically were (not just interested in), so each
     // impression counts once.
     settledOrEmpty(
@@ -474,10 +474,14 @@ async function fetchAccountBreakdowns(config: GoogleAdsConfig, account: GoogleAd
       searchAll<BreakdownRow>(
         config,
         account.customerId,
-        `SELECT segments.geo_target_region, ${METRICS} FROM geographic_view WHERE ${during} AND geographic_view.location_type = 'LOCATION_OF_PRESENCE'`
+        `SELECT campaign.id, segments.geo_target_region, ${METRICS} FROM geographic_view WHERE ${during} AND geographic_view.location_type = 'LOCATION_OF_PRESENCE'`
       )
     ),
-    settledOrEmpty("hours", account, searchAll<BreakdownRow>(config, account.customerId, `SELECT segments.day_of_week, segments.hour, ${METRICS} FROM customer WHERE ${during}`)),
+    settledOrEmpty(
+      "hours",
+      account,
+      searchAll<BreakdownRow>(config, account.customerId, `SELECT campaign.id, segments.day_of_week, segments.hour, ${METRICS} FROM campaign WHERE ${during} AND metrics.impressions > 0`)
+    ),
   ]);
 
   const conversionActions: GoogleConversionActionRow[] = actions
@@ -501,11 +505,21 @@ async function fetchAccountBreakdowns(config: GoogleAdsConfig, account: GoogleAd
   return {
     conversionActions,
     impressionShare,
-    devices: devices.filter((r) => r.segments?.device).map((r) => ({ accountId: account.id, device: r.segments!.device!, ...parseMetrics(r.metrics) })),
-    regions: regions.filter((r) => r.segments?.geoTargetRegion).map((r) => ({ accountId: account.id, region: r.segments!.geoTargetRegion!, ...parseMetrics(r.metrics) })),
+    devices: devices
+      .filter((r) => r.campaign?.id && r.segments?.device)
+      .map((r) => ({ accountId: account.id, campaignId: toGoogleAccountId(r.campaign!.id!), device: r.segments!.device!, ...parseMetrics(r.metrics) })),
+    regions: regions
+      .filter((r) => r.campaign?.id && r.segments?.geoTargetRegion)
+      .map((r) => ({ accountId: account.id, campaignId: toGoogleAccountId(r.campaign!.id!), region: r.segments!.geoTargetRegion!, ...parseMetrics(r.metrics) })),
     hours: hours
-      .filter((r) => r.segments?.dayOfWeek && r.segments.hour !== undefined)
-      .map((r) => ({ accountId: account.id, dayOfWeek: r.segments!.dayOfWeek!, hour: Number(r.segments!.hour), ...parseMetrics(r.metrics) })),
+      .filter((r) => r.campaign?.id && r.segments?.dayOfWeek && r.segments.hour !== undefined)
+      .map((r) => ({
+        accountId: account.id,
+        campaignId: toGoogleAccountId(r.campaign!.id!),
+        dayOfWeek: r.segments!.dayOfWeek!,
+        hour: Number(r.segments!.hour),
+        ...parseMetrics(r.metrics),
+      })),
   };
 }
 

@@ -7,9 +7,11 @@ import { resolveRecipient, isRecipientError, buildAllowedColumns, applyHiddenFil
 import { resolveReportClients } from "@/lib/client-access";
 import { objectiveLabel, statusLabel, ctaLabel, qualityRankingLabel } from "@/lib/campaign-labels";
 import { formatCurrencyBRL, formatDecimalCount, formatInteger, formatPercent } from "@/lib/format";
-import { ctr, cpc, cpm, costPerConversation, costPerGoogleConversion, roas, sumTotals, type Totals } from "@/lib/metrics";
+import { ctr, cpc, cpm, costPerConversation, costPerGoogleConversion, googleRoas, roas, sumTotals, type Totals } from "@/lib/metrics";
 import { PLATFORM_LABEL, platformOfAccount } from "@/lib/ad-platforms";
 import { rowsToCsv } from "@/lib/csv";
+import { getGoogleSearchInsights } from "@/lib/google-ads";
+import { GOOGLE_MATCH_TYPE_LABEL, GOOGLE_SEARCH_TERM_STATUS_LABEL, type GoogleSegmentMetrics } from "@/lib/google-ads-types";
 import type { AdInsight, AdSetInsight, CampaignInsight } from "@/lib/meta-ads-types";
 import type { AllowedColumns } from "@/lib/pdf-report-core";
 import { isActionAllowed, resolveReportSettings, type CampaignColumnId, type ReportSettingsRoleKind } from "@/lib/client-permissions";
@@ -51,6 +53,12 @@ function metricCell(id: CampaignColumnId, totals: Totals): string | null {
     case "costPerGoogleConversion": {
       const v = totals.googleConversions == null ? null : costPerGoogleConversion(totals);
       return v === null ? "—" : formatCurrencyBRL(v);
+    }
+    case "googleConversionsValue":
+      return totals.googleConversionsValue ? formatCurrencyBRL(totals.googleConversionsValue) : "—";
+    case "googleRoas": {
+      const v = googleRoas(totals);
+      return v === null ? "—" : `${v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}x`;
     }
     case "spend":
       return formatCurrencyBRL(totals.spend);
@@ -135,6 +143,11 @@ const METRIC_COLUMN_LABELS: Partial<Record<CampaignColumnId, string>> = {
   estimatedAdRecallers: "Pessoas que lembrarão do anúncio",
   googleConversions: "Conversões (Google)",
   costPerGoogleConversion: "Custo por conversão (Google)",
+  googleConversionsValue: "Valor de conversão (Google)",
+  googleRoas: "ROAS (Google)",
+  searchImpressionShare: "Parcela de impressões (Google, Pesquisa)",
+  searchBudgetLostImpressionShare: "Parcela perdida por orçamento (Google)",
+  searchRankLostImpressionShare: "Parcela perdida por classificação (Google)",
 };
 
 // Meta + Google (ad-platforms.ts): Meta rows first, then Google's — same
@@ -142,6 +155,19 @@ const METRIC_COLUMN_LABELS: Partial<Record<CampaignColumnId, string>> = {
 // result columns appear only when a Google row is in the export, and a
 // Meta-only metric reads "—" on a Google row, never a zero.
 const GOOGLE_METRIC_IDS: CampaignColumnId[] = ["googleConversions", "costPerGoogleConversion"];
+// Only when some Google account registers a value for its conversions.
+const GOOGLE_VALUE_IDS: CampaignColumnId[] = ["googleConversionsValue", "googleRoas"];
+// Per campaign only (a share doesn't add up into an account total); Search campaigns only.
+const GOOGLE_SHARE_IDS = ["searchImpressionShare", "searchBudgetLostImpressionShare", "searchRankLostImpressionShare"] as const;
+function googleMetricIds(rows: CampaignInsight[], allowed: AllowedColumns): CampaignColumnId[] {
+  const google = rows.filter((c) => isGoogleRow(c.accountId));
+  if (google.length === 0) return [];
+  const hasValue = google.some((c) => (c.googleConversionsValue ?? 0) > 0);
+  return [...GOOGLE_METRIC_IDS, ...(hasValue ? GOOGLE_VALUE_IDS : [])].filter((id) => isAllowed(allowed, id));
+}
+function shareCell(v: number | null | undefined): string {
+  return v === null || v === undefined ? "—" : formatPercent(v);
+}
 const META_ONLY_IDS = new Set<CampaignColumnId>(["reach", "linkClicks", "conversations", "costPerConversation", "purchases", "purchaseValue", "roas", "leads", "addToCart", "completeRegistrations", "postEngagement", "videoViews", "videoCompletions", "outboundClicks", "uniqueClicks", "estimatedAdRecallers"]);
 const isGoogleRow = (accountId: string) => platformOfAccount(accountId) === "google";
 function metaFirst<T extends { accountId: string }>(rows: T[]): T[] {
@@ -232,9 +258,11 @@ function buildCampaignsCsv(campaigns: CampaignInsight[], allowed: AllowedColumns
   const metaCampaigns = campaigns.filter((c) => !isGoogleRow(c.accountId));
   const metricIds = [
     ...CAMPAIGN_METRIC_IDS.filter((id) => isAllowed(allowed, id) && (META_ONLY_IDS.has(id) ? hasMeta && isColumnPopulated(id, metaCampaigns) : isColumnPopulated(id, campaigns))),
-    ...(hasGoogle ? GOOGLE_METRIC_IDS.filter((id) => isAllowed(allowed, id)) : []),
+    ...googleMetricIds(campaigns, allowed),
   ];
   for (const id of metricIds) header.push(id === "reach" ? "Alcance (campanha, não some entre linhas)" : (METRIC_COLUMN_LABELS[id] ?? id));
+  const shareIds = GOOGLE_SHARE_IDS.filter((id) => isAllowed(allowed, id) && campaigns.some((c) => isGoogleRow(c.accountId) && c[id] != null));
+  for (const id of shareIds) header.push(METRIC_COLUMN_LABELS[id] ?? id);
 
   const rows = metaFirst(campaigns).map((c) => {
     const google = isGoogleRow(c.accountId);
@@ -245,6 +273,7 @@ function buildCampaignsCsv(campaigns: CampaignInsight[], allowed: AllowedColumns
     if (isAllowed(allowed, "objective")) row.push(objectiveLabel(c.objective));
     if (isAllowed(allowed, "status")) row.push(statusLabel(c.status));
     for (const id of metricIds) row.push(google && META_ONLY_IDS.has(id) ? "—" : (metricCell(id, c) ?? "—"));
+    for (const id of shareIds) row.push(google ? shareCell(c[id]) : "—");
     return row;
   });
 
@@ -268,7 +297,7 @@ function buildAccountSummaryCsv(campaigns: CampaignInsight[], allowed: AllowedCo
   const metaCampaigns = campaigns.filter((c) => !isGoogleRow(c.accountId));
   const metricIds = [
     ...ACCOUNT_SUMMARY_METRIC_IDS.filter((id) => isAllowed(allowed, id) && (META_ONLY_IDS.has(id) ? hasMeta && isColumnPopulated(id, metaCampaigns) : isColumnPopulated(id, campaigns))),
-    ...(hasGoogle ? GOOGLE_METRIC_IDS.filter((id) => isAllowed(allowed, id)) : []),
+    ...googleMetricIds(campaigns, allowed),
   ];
   for (const id of metricIds) header.push(METRIC_COLUMN_LABELS[id] ?? id);
 
@@ -339,6 +368,58 @@ function buildAdsCsv(
   return rowsToCsv([header, ...rows]);
 }
 
+// "Palavras-chave e termos de pesquisa (Google)": every keyword and search
+// term Google returned for the Google campaigns in the export (the 200 with
+// the most spend per account and list), one list after the other.
+function buildGoogleTermsCsv(
+  insights: Awaited<ReturnType<typeof getGoogleSearchInsights>>,
+  campaigns: CampaignInsight[],
+  allowed: AllowedColumns
+): string {
+  const byId = new Map(campaigns.filter((c) => isGoogleRow(c.accountId)).map((c) => [c.campaignId, c]));
+  const showAccount = isAllowed(allowed, "account");
+  const metricCols: { label: string; id: CampaignColumnId; cell: (r: GoogleSegmentMetrics) => string }[] = [
+    { label: "Investimento", id: "spend", cell: (r) => formatCurrencyBRL(r.spend) },
+    { label: "Impressões", id: "impressions", cell: (r) => formatInteger(r.impressions) },
+    { label: "Cliques", id: "clicks", cell: (r) => formatInteger(r.clicks) },
+    { label: "CTR", id: "ctr", cell: (r) => (r.impressions > 0 ? formatPercent((r.clicks / r.impressions) * 100) : "—") },
+    { label: "CPC", id: "cpc", cell: (r) => (r.clicks > 0 ? formatCurrencyBRL(r.spend / r.clicks) : "—") },
+    { label: "Conversões (Google)", id: "googleConversions", cell: (r) => formatDecimalCount(r.conversions) },
+    { label: "Custo por conversão (Google)", id: "costPerGoogleConversion", cell: (r) => (r.conversions > 0 ? formatCurrencyBRL(r.spend / r.conversions) : "—") },
+    { label: "Valor de conversão (Google)", id: "googleConversionsValue", cell: (r) => (r.conversionsValue > 0 ? formatCurrencyBRL(r.conversionsValue) : "—") },
+  ];
+  const metrics = metricCols.filter((m) => isAllowed(allowed, m.id));
+  const header = ["Tipo", "Palavra-chave ou termo pesquisado", "Correspondência / situação", "Índice de qualidade", "Campanha", "Grupo de anúncios"];
+  if (showAccount) header.push("Conta");
+  header.push(...metrics.map((m) => m.label));
+
+  const bySpend = <T extends { campaignId: string; spend: number }>(rows: T[]) => rows.filter((r) => byId.has(r.campaignId)).sort((a, b) => b.spend - a.spend);
+  const accountOf = (campaignId: string) => byId.get(campaignId)?.accountName.replace(/^Google Ads · /, "") ?? "";
+  const rows: string[][] = [
+    ...bySpend(insights.keywords).map((k) => [
+      "Palavra-chave",
+      k.text,
+      k.matchType ? (GOOGLE_MATCH_TYPE_LABEL[k.matchType] ?? k.matchType) : "—",
+      k.qualityScore === null ? "—" : `${k.qualityScore}/10`,
+      k.campaignName,
+      k.adGroupName,
+      ...(showAccount ? [accountOf(k.campaignId)] : []),
+      ...metrics.map((m) => m.cell(k)),
+    ]),
+    ...bySpend(insights.searchTerms).map((t) => [
+      "Termo de pesquisa",
+      t.term,
+      t.status ? (GOOGLE_SEARCH_TERM_STATUS_LABEL[t.status] ?? t.status) : "—",
+      "—",
+      t.campaignName,
+      t.adGroupName,
+      ...(showAccount ? [accountOf(t.campaignId)] : []),
+      ...metrics.map((m) => m.cell(t)),
+    ]),
+  ];
+  return rowsToCsv([header, ...rows]);
+}
+
 function slugify(value: string): string {
   return (
     value
@@ -367,7 +448,15 @@ export async function POST(req: NextRequest) {
   }
 
   const kind =
-    body.kind === "account-summary" ? "account-summary" : body.kind === "campaigns" ? "campaigns" : body.kind === "ads" ? "ads" : null;
+    body.kind === "account-summary"
+      ? "account-summary"
+      : body.kind === "campaigns"
+        ? "campaigns"
+        : body.kind === "ads"
+          ? "ads"
+          : body.kind === "google-terms"
+            ? "google-terms"
+            : null;
   if (!kind) {
     return NextResponse.json({ error: "Tipo de exportação inválido." }, { status: 400 });
   }
@@ -417,6 +506,15 @@ export async function POST(req: NextRequest) {
     } else if (kind === "account-summary") {
       csv = buildAccountSummaryCsv(filteredCampaigns, allowedColumns);
       kindSlug = "resumo-por-conta";
+    } else if (kind === "google-terms") {
+      const googleCampaigns = filteredCampaigns.filter((c) => isGoogleRow(c.accountId));
+      if (googleCampaigns.length === 0) {
+        return NextResponse.json({ error: "Esta planilha é do Google Ads, e o filtro escolhido não tem campanhas do Google Ads." }, { status: 400 });
+      }
+      const googleAccountIds = [...new Set(googleCampaigns.map((c) => c.accountId))];
+      const insights = await getGoogleSearchInsights(googleAccountIds, freshData.resolvedRange);
+      csv = buildGoogleTermsCsv(insights, googleCampaigns, allowedColumns);
+      kindSlug = "palavras-chave-e-termos-google";
     } else {
       const filteredCampaignIds = new Set(filteredCampaigns.map((c) => c.campaignId));
       const scopedAds = freshData.ads.filter(

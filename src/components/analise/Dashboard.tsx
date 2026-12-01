@@ -804,19 +804,19 @@ export default function Dashboard({
     [comparisonCampaigns]
   );
   const totalCostPerGoogleConversion = costPerGoogleConversion(googleTotals);
-  // Google's breakdowns, scoped like everything else: conversion actions by
-  // the campaigns in view, devices/regions/hours (account-level) by account.
+  // Google's breakdowns come per campaign: the campaigns in view (after every
+  // filter) decide which rows count, same as the KPIs above them.
   const googleBreakdownsInView = useMemo(() => {
     if (!data.google || !googleInView) return null;
     const campaignIdsInView = new Set(googleCampaignsInView.map((c) => c.campaignId));
-    const inAccounts = <T extends { accountId: string }>(rows: T[]) => rows.filter((r) => accountIds.has(r.accountId));
+    const inView = <T extends { campaignId: string }>(rows: T[]) => rows.filter((r) => campaignIdsInView.has(r.campaignId));
     return {
-      conversionActions: data.google.conversionActions.filter((r) => campaignIdsInView.has(r.campaignId)),
-      devices: inAccounts(data.google.devices),
-      regions: inAccounts(data.google.regions),
-      hours: inAccounts(data.google.hours),
+      conversionActions: inView(data.google.conversionActions),
+      devices: inView(data.google.devices),
+      regions: inView(data.google.regions),
+      hours: inView(data.google.hours),
     };
-  }, [data.google, googleInView, googleCampaignsInView, accountIds]);
+  }, [data.google, googleInView, googleCampaignsInView]);
   // Meta's cost per conversation divides Meta's spend only (Google's spend
   // never buys a Meta conversation); same for its comparison and its daily
   // line in the trend chart.

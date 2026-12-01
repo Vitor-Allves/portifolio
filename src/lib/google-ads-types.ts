@@ -99,9 +99,11 @@ export type GoogleConversionActionRow = {
   conversions: number;
   conversionsValue: number;
 };
-export type GoogleDeviceRow = GoogleSegmentMetrics & { accountId: string; device: string };
-export type GoogleRegionRow = GoogleSegmentMetrics & { accountId: string; region: string };
-export type GoogleHourRow = GoogleSegmentMetrics & { accountId: string; dayOfWeek: string; hour: number };
+// Per campaign ("gads_<id>", like CampaignInsight.campaignId), so the same
+// campaign/objective/status filters that narrow the campaigns narrow these.
+export type GoogleDeviceRow = GoogleSegmentMetrics & { accountId: string; campaignId: string; device: string };
+export type GoogleRegionRow = GoogleSegmentMetrics & { accountId: string; campaignId: string; region: string };
+export type GoogleHourRow = GoogleSegmentMetrics & { accountId: string; campaignId: string; dayOfWeek: string; hour: number };
 
 export type GoogleBreakdowns = {
   conversionActions: GoogleConversionActionRow[];
