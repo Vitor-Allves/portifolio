@@ -2495,7 +2495,7 @@ function drawGoogleDetail(doc: jsPDF, ctx: Ctx, y: number, google: GoogleReportS
 
   const segments: { title: string; column: string; rows: GoogleSegmentSummary[] }[] = [
     { title: "Dispositivos (Google Ads)", column: "Dispositivo", rows: google.devices ?? [] },
-    { title: "Regiões — as 10 de maior investimento (Google Ads)", column: "Região", rows: google.regions ?? [] },
+    { title: "Regiões de maior investimento (Google Ads)", column: "Região", rows: google.regions ?? [] },
   ];
   if (metricHead.length > 0) {
     for (const seg of segments) {
@@ -2510,7 +2510,7 @@ function drawGoogleDetail(doc: jsPDF, ctx: Ctx, y: number, google: GoogleReportS
       doc,
       ctx,
       y,
-      `Palavras-chave — as ${keywords.length} de maior investimento (Google Ads)`,
+      "Palavras-chave de maior investimento (Google Ads)",
       ["Palavra-chave", "Correspondência", "Campanha", "Índice de qualidade", ...metricHead],
       keywords.map((k) => [
         k.text,
@@ -2528,7 +2528,7 @@ function drawGoogleDetail(doc: jsPDF, ctx: Ctx, y: number, google: GoogleReportS
       doc,
       ctx,
       y,
-      `Termos de pesquisa — os ${searchTerms.length} de maior investimento (Google Ads)`,
+      "Termos de pesquisa de maior investimento (Google Ads)",
       ["O que a pessoa pesquisou", "Campanha", ...metricHead],
       searchTerms.map((t) => [t.term, t.campaignName, ...metricCells(t)]),
       70

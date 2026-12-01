@@ -465,7 +465,7 @@ async function fetchAccountBreakdowns(config: GoogleAdsConfig, account: GoogleAd
         `SELECT campaign.id, metrics.search_impression_share, metrics.search_budget_lost_impression_share, metrics.search_rank_lost_impression_share FROM campaign WHERE ${during} AND campaign.advertising_channel_type = 'SEARCH' AND metrics.impressions > 0`
       )
     ),
-    settledOrEmpty("devices", account, searchAll<BreakdownRow>(config, account.customerId, `SELECT campaign.id, segments.device, ${METRICS} FROM campaign WHERE ${during}`)),
+    settledOrEmpty("devices", account, searchAll<BreakdownRow>(config, account.customerId, `SELECT campaign.id, segments.device, ${METRICS} FROM campaign WHERE ${during} AND metrics.impressions > 0`)),
     // Where people physically were (not just interested in), so each
     // impression counts once.
     settledOrEmpty(

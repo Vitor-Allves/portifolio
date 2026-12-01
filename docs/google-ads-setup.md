@@ -56,7 +56,12 @@ diretamente.
 | Standard | sim | ilimitado (auditoria manual) |
 
 O Explorer basta para o Intelligence: ele só lê relatórios, e a lista de
-contas fica guardada por 5 minutos para economizar operações. O Basic exige
+contas fica guardada por 5 minutos para economizar operações. Cada conta
+custa 7 leituras quando o painel carrega (campanhas, dia a dia, conversões
+por ação, parcela de impressões, dispositivos, regiões e horários; 9 com
+"Comparar período anterior"), reaproveitadas por 15 minutos; abrir uma
+campanha custa mais 4, e um relatório com Google, mais 2 por conta. Com o
+limite de 2.880 por dia, sobra folga para dezenas de contas. O Basic exige
 verificar a marca do app no Google (logo, domínio) e só vale a pena se o
 limite diário começar a faltar.
 
@@ -178,19 +183,37 @@ Decidido com o Vitor (dez/2026):
 - **Só Meta:** alcance, frequência, públicos (idade, gênero, região),
   Facebook/Instagram, dispositivos, horários e as Análises estratégicas —
   marcados "(Meta)" quando há Google na tela.
+- **Google em detalhe (Visão geral):** conversões por tipo de ação (quais
+  ações de conversão da conta aconteceram, com o valor quando a conta
+  registra valor), dispositivos, regiões (onde as pessoas estavam), dias
+  da semana e melhores horários — marcados "(Google)". Seguem os mesmos
+  filtros de campanha, objetivo e status. O bloco Por plataforma mostra
+  também o valor de conversão e o ROAS do Google quando há valor.
 - **Campanhas:** uma lista só, com as colunas Plataforma, "Conversões
-  (Google)" e "Custo por conversão (Google)"; o tipo da campanha do Google
-  aparece como objetivo ("Google · Pesquisa", "Google · Performance Max").
+  (Google)", "Custo por conversão (Google)" e "Parcela de impressões"
+  (campanhas de Pesquisa; valor de conversão, ROAS e parcela perdida por
+  orçamento/classificação ficam no seletor de colunas); o tipo da
+  campanha do Google aparece como objetivo ("Google · Pesquisa",
+  "Google · Performance Max"). Ao abrir uma campanha do Google aparecem
+  as palavras-chave (com índice de qualidade), os termos de pesquisa (o
+  que as pessoas digitaram), os grupos de anúncios e os anúncios — lidos
+  do Google só nessa hora, nunca junto com o painel.
 - **Relatórios:** "Meta + Google" abre o PDF com um resumo por plataforma
   e traz a parte da Meta e depois a do Google; "Só Meta" e "Só Google"
-  trazem só uma. A planilha lista as linhas da Meta e depois as do Google,
-  com a coluna Plataforma.
+  trazem só uma. A parte do Google traz também conversões por tipo de
+  ação, dispositivos, regiões e as 15 palavras-chave e os 15 termos de
+  pesquisa de maior investimento. A planilha lista as linhas da Meta e
+  depois as do Google, com a coluna Plataforma (e valor de conversão,
+  ROAS e parcela de impressões do Google). A planilha "Palavras-chave e
+  termos de pesquisa (Google)" traz a lista completa (até 200 de cada por
+  conta, os de maior investimento).
 - Os números do Google são reaproveitados por 15 minutos, como os da Meta
   (a lista de contas, por 5).
 
-Ainda **não** incluem Google Ads: as Análises estratégicas, a mídia
-sincronizada no CRM (Acompanhamento de clientes, que lê só a Meta) e o
-detalhamento por grupo de anúncios, palavra-chave ou termo de pesquisa.
+Ainda **não** incluem Google Ads: as Análises estratégicas e a mídia
+sincronizada no CRM (Acompanhamento de clientes, que lê só a Meta). Nos
+blocos de dispositivos, regiões e horários, o período anterior não é
+comparado (só o atual).
 
 Valores monetários são exibidos em R$: uma conta configurada em outra moeda
 mostraria os números na moeda dela, mas com o símbolo R$.

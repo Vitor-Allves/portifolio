@@ -21,6 +21,11 @@
 // numbers scale with the month asked, like Meta's. Every search's headers go
 // to $FAKE_GRAPH_DIR/gads.jsonl; the file $FAKE_GRAPH_DIR/gads-error makes
 // every search fail as a Cloud project still at the Test access level.
+// Google detalhado: every campaign's numbers also split by conversion action
+// (60% "Formulário de contato", worth R$ 50 each on Search campaigns; 40%
+// "Clique no WhatsApp"), device (70/25/5), region (80% São Paulo, 20%
+// Paraná) and hour (40/35/25); Search campaigns report impression share; and
+// campaign 1101 has ad groups, keywords, search terms and an ad.
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
@@ -109,11 +114,45 @@ const GADS_ACCOUNTS = [
 ];
 const GADS_CAMPAIGNS = {
   1111111111: [
-    { id: "g-11", name: "Pesquisa Energia Solar", status: "ENABLED", channel: "SEARCH", cost: 120.5, impressions: 8000, clicks: 400, conversions: 20 },
-    { id: "g-12", name: "Performance Max Solar", status: "PAUSED", channel: "PERFORMANCE_MAX", cost: 80, impressions: 12000, clicks: 150, conversions: 5.5 },
+    { id: "1101", name: "Pesquisa Energia Solar", status: "ENABLED", channel: "SEARCH", cost: 120.5, impressions: 8000, clicks: 400, conversions: 20 },
+    { id: "1102", name: "Performance Max Solar", status: "PAUSED", channel: "PERFORMANCE_MAX", cost: 80, impressions: 12000, clicks: 150, conversions: 5.5 },
   ],
-  2222222222: [{ id: "g-21", name: "Pesquisa Clínica", status: "ENABLED", channel: "SEARCH", cost: 40, impressions: 2000, clicks: 90, conversions: 3 }],
+  2222222222: [{ id: "2201", name: "Pesquisa Clínica", status: "ENABLED", channel: "SEARCH", cost: 40, impressions: 2000, clicks: 90, conversions: 3 }],
 };
+const GADS_ACTIONS = [
+  { name: "Formulário de contato", category: "SUBMIT_LEAD_FORM", share: 0.6, valueEach: 50 },
+  { name: "Clique no WhatsApp", category: "CONTACT", share: 0.4, valueEach: 0 },
+];
+const GADS_DEVICES = [
+  ["MOBILE", 0.7],
+  ["DESKTOP", 0.25],
+  ["TABLET", 0.05],
+];
+const GADS_REGIONS = [
+  ["geoTargetConstants/20106", 0.8],
+  ["geoTargetConstants/20103", 0.2],
+];
+const GADS_REGION_NAMES = { "geoTargetConstants/20106": "São Paulo", "geoTargetConstants/20103": "Paraná" };
+const GADS_HOURS = [
+  ["MONDAY", 10, 0.4],
+  ["WEDNESDAY", 14, 0.35],
+  ["SATURDAY", 20, 0.25],
+];
+// Campaign 1101's insides: [name, share of the campaign] per ad group, keyword, search term.
+const GADS_AD_GROUPS = [
+  ["501", "Energia solar residencial", 0.7],
+  ["502", "Energia solar empresas", 0.3],
+];
+const GADS_KEYWORDS = [
+  ["energia solar", "BROAD", 8, "Energia solar residencial", 0.5],
+  ["placa solar preço", "PHRASE", 6, "Energia solar residencial", 0.2],
+  ["instalação painel solar", "EXACT", null, "Energia solar empresas", 0.3],
+];
+const GADS_SEARCH_TERMS = [
+  ["energia solar sorocaba", "ADDED", "Energia solar residencial", 0.45],
+  ["quanto custa placa solar", "NONE", "Energia solar residencial", 0.35],
+  ["curso energia solar", "EXCLUDED", "Energia solar empresas", 0.2],
+];
 
 const gadsFailure = (code, kind, value, message) => [
   code,
@@ -156,14 +195,108 @@ function googleAds(req, body) {
   if (customer === "3333333333") return gadsFailure(403, "authorizationError", "USER_PERMISSION_DENIED", "fake: no access to this customer");
   const range = q.match(/BETWEEN '(\d{4}-\d{2}-\d{2})' AND '(\d{4}-\d{2}-\d{2})'/);
   const f = range ? Number(range[1].slice(5, 7)) : 1;
+  const valueOf = (c) => (c.channel === "SEARCH" ? c.conversions * GADS_ACTIONS[0].share * GADS_ACTIONS[0].valueEach : 0);
   const metrics = (c, share = 1) => ({
     costMicros: String(Math.round(c.cost * f * share * 1e6)),
     impressions: String(Math.round(c.impressions * f * share)),
     clicks: String(Math.round(c.clicks * f * share)),
     conversions: c.conversions * f * share,
-    conversionsValue: 0,
+    conversionsValue: (valueOf(c) ?? 0) * f * share,
   });
   const camps = GADS_CAMPAIGNS[customer] ?? [];
+  const campaignOf = (c) => ({ id: c.id, name: c.name });
+  const only = (rows) => {
+    const id = (q.match(/campaign\.id = (\d+)/) ?? [])[1];
+    return id ? rows.filter((c) => c.id === id) : rows;
+  };
+  if (/segments\.conversion_action_name/.test(q)) {
+    return [
+      200,
+      {
+        results: camps.flatMap((c) =>
+          GADS_ACTIONS.map((a) => ({
+            campaign: campaignOf(c),
+            segments: { conversionActionName: a.name, conversionActionCategory: a.category },
+            metrics: { conversions: c.conversions * f * a.share, conversionsValue: c.channel === "SEARCH" ? c.conversions * f * a.share * a.valueEach : 0 },
+          }))
+        ),
+      },
+    ];
+  }
+  if (/metrics\.search_impression_share/.test(q)) {
+    const search = camps.filter((c) => c.channel === "SEARCH");
+    return [200, { results: search.map((c) => ({ campaign: campaignOf(c), metrics: { searchImpressionShare: 0.62, searchBudgetLostImpressionShare: 0.18, searchRankLostImpressionShare: 0.2 } })) }];
+  }
+  if (/segments\.device/.test(q)) {
+    return [200, { results: camps.flatMap((c) => GADS_DEVICES.map(([device, share]) => ({ campaign: campaignOf(c), segments: { device }, metrics: metrics(c, share) }))) }];
+  }
+  if (/FROM geographic_view\b/.test(q)) {
+    return [200, { results: camps.flatMap((c) => GADS_REGIONS.map(([geoTargetRegion, share]) => ({ campaign: campaignOf(c), segments: { geoTargetRegion }, metrics: metrics(c, share) }))) }];
+  }
+  if (/FROM geo_target_constant\b/.test(q)) {
+    const wanted = [...q.matchAll(/'(geoTargetConstants\/\d+)'/g)].map((m) => m[1]);
+    return [200, { results: wanted.filter((r) => GADS_REGION_NAMES[r]).map((r) => ({ geoTargetConstant: { resourceName: r, name: GADS_REGION_NAMES[r] } })) }];
+  }
+  if (/segments\.hour/.test(q)) {
+    return [
+      200,
+      { results: camps.flatMap((c) => GADS_HOURS.map(([dayOfWeek, hour, share]) => ({ campaign: campaignOf(c), segments: { dayOfWeek, hour }, metrics: metrics(c, share) }))) },
+    ];
+  }
+  // Campaign 1101 is the only one with ad groups, keywords, search terms and ads.
+  const inside = only(camps).filter((c) => c.id === "1101");
+  if (/FROM ad_group\b/.test(q)) {
+    return [200, { results: inside.flatMap((c) => GADS_AD_GROUPS.map(([id, name, share]) => ({ campaign: campaignOf(c), adGroup: { id, name, status: "ENABLED" }, metrics: metrics(c, share) }))) }];
+  }
+  if (/FROM keyword_view\b/.test(q)) {
+    return [
+      200,
+      {
+        results: inside.flatMap((c) =>
+          GADS_KEYWORDS.map(([text, matchType, qualityScore, adGroup, share]) => ({
+            campaign: campaignOf(c),
+            adGroup: { name: adGroup },
+            adGroupCriterion: { keyword: { text, matchType }, ...(qualityScore === null ? {} : { qualityInfo: { qualityScore } }) },
+            metrics: metrics(c, share),
+          }))
+        ),
+      },
+    ];
+  }
+  if (/FROM search_term_view\b/.test(q)) {
+    return [
+      200,
+      {
+        results: inside.flatMap((c) =>
+          GADS_SEARCH_TERMS.map(([searchTerm, status, adGroup, share]) => ({ campaign: campaignOf(c), adGroup: { name: adGroup }, searchTermView: { searchTerm, status }, metrics: metrics(c, share) }))
+        ),
+      },
+    ];
+  }
+  if (/FROM ad_group_ad\b/.test(q)) {
+    return [
+      200,
+      {
+        results: inside.map((c) => ({
+          campaign: campaignOf(c),
+          adGroup: { name: "Energia solar residencial" },
+          adGroupAd: {
+            status: "ENABLED",
+            ad: {
+              id: "9001",
+              type: "RESPONSIVE_SEARCH_AD",
+              finalUrls: ["https://altatensaosolar.example/orcamento"],
+              responsiveSearchAd: {
+                headlines: [{ text: "Energia Solar em Sorocaba" }, { text: "Economize até 95% na Conta" }, { text: "Orçamento Grátis" }],
+                descriptions: [{ text: "Instalação completa com garantia. Fale com um especialista." }],
+              },
+            },
+          },
+          metrics: metrics(c),
+        })),
+      },
+    ];
+  }
   if (/FROM campaign\b/.test(q)) {
     const rows = camps.map((c) => ({ campaign: { resourceName: `customers/${customer}/campaigns/${c.id}`, id: c.id, name: c.name, status: c.status, advertisingChannelType: c.channel }, metrics: metrics(c) }));
     if (rows.length > 1) return b.pageToken === "p2" ? [200, { results: rows.slice(1) }] : [200, { results: rows.slice(0, 1), nextPageToken: "p2" }];

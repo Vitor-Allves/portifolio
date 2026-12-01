@@ -166,9 +166,9 @@ export default function GoogleCampaignDetail({ accountId, campaignId, range }: {
               {active === "keywords" &&
                 detail.keywords.slice(0, MAX_ROWS).map((k, i) => (
                   <tr key={`${k.text}-${k.matchType}-${k.adGroupName}-${i}`}>
-                    <td className={td}>{k.text}</td>
-                    <td className={`${td} text-intel-text-dim`}>{k.matchType ? (GOOGLE_MATCH_TYPE_LABEL[k.matchType] ?? k.matchType) : "—"}</td>
-                    <td className={`${td} text-intel-text-dim`}>{k.adGroupName}</td>
+                    <td className={`${td} min-w-[170px]`}>{k.text}</td>
+                    <td className={`${td} text-intel-text-dim whitespace-nowrap`}>{k.matchType ? (GOOGLE_MATCH_TYPE_LABEL[k.matchType] ?? k.matchType) : "—"}</td>
+                    <td className={`${td} text-intel-text-dim whitespace-nowrap`}>{k.adGroupName}</td>
                     <td className={tdNum}>{k.qualityScore === null ? "—" : `${k.qualityScore}/10`}</td>
                     <MetricCells row={k} />
                   </tr>
@@ -176,17 +176,17 @@ export default function GoogleCampaignDetail({ accountId, campaignId, range }: {
               {active === "searchTerms" &&
                 detail.searchTerms.slice(0, MAX_ROWS).map((t, i) => (
                   <tr key={`${t.term}-${t.adGroupName}-${i}`}>
-                    <td className={td}>{t.term}</td>
-                    <td className={`${td} text-intel-text-dim`}>{t.status ? (GOOGLE_SEARCH_TERM_STATUS_LABEL[t.status] ?? t.status) : "—"}</td>
-                    <td className={`${td} text-intel-text-dim`}>{t.adGroupName}</td>
+                    <td className={`${td} min-w-[170px]`}>{t.term}</td>
+                    <td className={`${td} text-intel-text-dim whitespace-nowrap`}>{t.status ? (GOOGLE_SEARCH_TERM_STATUS_LABEL[t.status] ?? t.status) : "—"}</td>
+                    <td className={`${td} text-intel-text-dim whitespace-nowrap`}>{t.adGroupName}</td>
                     <MetricCells row={t} />
                   </tr>
                 ))}
               {active === "adGroups" &&
                 detail.adGroups.slice(0, MAX_ROWS).map((g) => (
                   <tr key={g.adGroupId}>
-                    <td className={td}>{g.name}</td>
-                    <td className={`${td} text-intel-text-dim`}>{statusLabel(g.status)}</td>
+                    <td className={`${td} min-w-[170px]`}>{g.name}</td>
+                    <td className={`${td} text-intel-text-dim whitespace-nowrap`}>{statusLabel(g.status)}</td>
                     <MetricCells row={g} />
                   </tr>
                 ))}
@@ -198,7 +198,7 @@ export default function GoogleCampaignDetail({ accountId, campaignId, range }: {
                       {a.descriptions[0] && <p className="mt-0.5 text-[11.5px] text-intel-text-dim">{a.descriptions[0]}</p>}
                       {a.finalUrl && <p className="mt-0.5 text-[11px] text-intel-text-dim/70 truncate">{a.finalUrl}</p>}
                     </td>
-                    <td className={`${td} text-intel-text-dim`}>
+                    <td className={`${td} text-intel-text-dim whitespace-nowrap`}>
                       {a.adGroupName}
                       <span className="block text-[11px] text-intel-text-dim/70">{statusLabel(a.status)}</span>
                     </td>
