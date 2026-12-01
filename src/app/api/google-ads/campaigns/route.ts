@@ -51,7 +51,7 @@ export async function GET(req: NextRequest) {
   } catch (err) {
     console.error("[api/google-ads/campaigns]", err);
     const status = err instanceof GoogleAdsApiError ? 502 : 500;
-    // The raw API message (e.g. "developer token not approved") is what an
+    // The API message (e.g. "project still at the Test access level") is what an
     // internal viewer needs to fix the setup; a client only gets the
     // generic sentence.
     const detail = scope.kind === "staff" && err instanceof GoogleAdsApiError ? ` (${err.message})` : "";

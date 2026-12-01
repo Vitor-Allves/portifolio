@@ -7,6 +7,12 @@
 // single time outside the app (see docs/google-ads-setup.md) is exchanged
 // here for a short-lived access token as needed.
 //
+// No developer token: Google retired them on 2026-09-09. API access (Test /
+// Explorer / Basic / Standard) now belongs to the Google Cloud project that
+// owns the OAuth client, and Google has said a future major version will
+// reject requests that still carry the developer-token header, so it is
+// never sent.
+//
 // Setup guide: docs/google-ads-setup.md
 
 import type { CampaignStatus, DateRange, Period } from "./meta-ads-types";
@@ -22,8 +28,11 @@ import {
 // Overridable without a deploy-time code change: Google sunsets each major
 // version roughly a year after release, so bumping this is routine.
 const DEFAULT_API_VERSION = "v26";
-const API_HOST = "https://googleads.googleapis.com";
-const TOKEN_URL = "https://oauth2.googleapis.com/token";
+// Automated tests only (tests/run.sh): GOOGLE_ADS_BASE_URL points both the
+// OAuth token exchange and the API at a fake local server. Ignored on Vercel.
+const TEST_BASE_URL = (!process.env.VERCEL && process.env.GOOGLE_ADS_BASE_URL) || null;
+const API_HOST = TEST_BASE_URL ?? "https://googleads.googleapis.com";
+const TOKEN_URL = TEST_BASE_URL ? `${TEST_BASE_URL}/token` : "https://oauth2.googleapis.com/token";
 // Google returns at most 10,000 rows per page; no account this dashboard
 // reads comes anywhere near this many, it only guards against a runaway loop.
 const MAX_PAGES = 50;
@@ -46,14 +55,12 @@ export class GoogleAdsConfigError extends GoogleAdsApiError {
 }
 
 const REQUIRED_VARS = [
-  "GOOGLE_ADS_DEVELOPER_TOKEN",
   "GOOGLE_ADS_CLIENT_ID",
   "GOOGLE_ADS_CLIENT_SECRET",
   "GOOGLE_ADS_REFRESH_TOKEN",
 ] as const;
 
 type GoogleAdsConfig = {
-  developerToken: string;
   clientId: string;
   clientSecret: string;
   refreshToken: string;
@@ -76,7 +83,6 @@ function getConfig(): GoogleAdsConfig {
   const missing = REQUIRED_VARS.filter((name) => !process.env[name]);
   if (missing.length > 0) throw new GoogleAdsConfigError(missing);
   return {
-    developerToken: process.env.GOOGLE_ADS_DEVELOPER_TOKEN!,
     clientId: process.env.GOOGLE_ADS_CLIENT_ID!,
     clientSecret: process.env.GOOGLE_ADS_CLIENT_SECRET!,
     refreshToken: process.env.GOOGLE_ADS_REFRESH_TOKEN!,
@@ -117,21 +123,32 @@ type GoogleAdsErrorBody = {
   error?: {
     code?: number;
     message?: string;
-    details?: { errors?: { message?: string }[] }[];
+    details?: { errors?: { message?: string; errorCode?: Record<string, string> }[] }[];
   };
 };
 
-/** Google's REST errors bury the actually-useful message (e.g. "The developer token is only approved for use with test accounts") inside error.details[].errors[] — surface that first. */
+// The setup problems a Legado admin can actually fix, in Portuguese and
+// pointing at where to fix them. Anything else keeps Google's own message.
+const KNOWN_ERRORS: Record<string, string> = {
+  CLOUD_PROJECT_NOT_APPROVED_FOR_PRODUCTION:
+    "o projeto do Google Cloud ainda está no nível de acesso de teste, que só lê contas de teste. Peça o nível Explorer em Google Cloud → Google Ads API → Upgrade access level (docs/google-ads-setup.md).",
+  USER_PERMISSION_DENIED:
+    "a conta Google que gerou o refresh token não tem acesso a essa conta de anúncios pela conta de administrador informada em GOOGLE_ADS_LOGIN_CUSTOMER_ID.",
+};
+
+/** Google's REST errors bury the actually-useful message inside error.details[].errors[] — surface that first (translated when it's a known setup problem). */
 function describeApiError(status: number, body: unknown): string {
   const err = (body as GoogleAdsErrorBody | null)?.error;
-  const detailed = err?.details?.flatMap((d) => d.errors ?? []).find((e) => e.message)?.message;
+  const errors = err?.details?.flatMap((d) => d.errors ?? []) ?? [];
+  const known = errors.flatMap((e) => Object.values(e.errorCode ?? {})).find((code) => code in KNOWN_ERRORS);
+  if (known) return `Google Ads: ${KNOWN_ERRORS[known]}`;
+  const detailed = errors.find((e) => e.message)?.message;
   return `Google Ads API ${status}: ${detailed ?? err?.message ?? "erro desconhecido"}`;
 }
 
 function apiHeaders(config: GoogleAdsConfig, accessToken: string): Record<string, string> {
   return {
     Authorization: `Bearer ${accessToken}`,
-    "developer-token": config.developerToken,
     "Content-Type": "application/json",
     ...(config.loginCustomerId ? { "login-customer-id": config.loginCustomerId } : {}),
   };
@@ -186,6 +203,22 @@ function accountFrom(id: string, name: string | undefined, currencyCode: string 
  * produce an error row.
  */
 export async function listGoogleAdsAccounts(): Promise<GoogleAdsAccount[]> {
+  if (cachedAccounts && cachedAccounts.expiresAt > Date.now()) return cachedAccounts.value;
+  const accounts = await fetchGoogleAdsAccounts();
+  cachedAccounts = { value: accounts, expiresAt: Date.now() + ACCOUNTS_TTL_MS };
+  return accounts;
+}
+
+// The account list changes only when a client account is linked to or
+// unlinked from the manager account, while every dashboard load needs it —
+// and every query counts against the Cloud project's daily operations
+// (2,880/day on production accounts at the Explorer level). Five minutes
+// within a warm instance keeps that cost down; a newly linked account shows
+// up at most five minutes late.
+const ACCOUNTS_TTL_MS = 5 * 60_000;
+let cachedAccounts: { value: GoogleAdsAccount[]; expiresAt: number } | null = null;
+
+async function fetchGoogleAdsAccounts(): Promise<GoogleAdsAccount[]> {
   const config = getConfig();
 
   if (config.loginCustomerId) {

@@ -46,7 +46,7 @@ reset_db() {
 # Fresh app server (the login rate limit lives in memory, so each suite gets its own).
 start_server() {
   stop
-  rm -f "$FAKE_GRAPH_DIR"/sent.jsonl "$FAKE_GRAPH_DIR"/ratelimit "$FAKE_GRAPH_DIR"/ai.jsonl "$FAKE_GRAPH_DIR"/ai-error
+  rm -f "$FAKE_GRAPH_DIR"/sent.jsonl "$FAKE_GRAPH_DIR"/ratelimit "$FAKE_GRAPH_DIR"/ai.jsonl "$FAKE_GRAPH_DIR"/ai-error "$FAKE_GRAPH_DIR"/gads.jsonl "$FAKE_GRAPH_DIR"/gads-error
   # Meta Ads answers are cached by URL across runs; start from the fake's current ones.
   rm -rf .next/cache/fetch-cache
   node tests/fixtures/fake-graph.mjs > "$LOGS/fake-graph.log" 2>&1 &
@@ -66,6 +66,12 @@ start_server() {
   CRON_SECRET="${CRON_SECRET_FOR_TEST:-}" \
   ANTHROPIC_API_KEY="${AI_KEY_FOR_TEST:-}" \
   CRM_AI_BASE_URL="http://localhost:${FAKE_GRAPH_PORT}" \
+  GOOGLE_ADS_CLIENT_ID="${GADS_FOR_TEST:+test-client.apps.googleusercontent.com}" \
+  GOOGLE_ADS_CLIENT_SECRET="${GADS_FOR_TEST:+test-only-client-secret}" \
+  GOOGLE_ADS_REFRESH_TOKEN="${GADS_FOR_TEST:+test-only-refresh-token}" \
+  GOOGLE_ADS_LOGIN_CUSTOMER_ID="${GADS_FOR_TEST:+975-000-0000}" \
+  GOOGLE_ADS_DEVELOPER_TOKEN="${GADS_FOR_TEST:+retired-developer-token}" \
+  GOOGLE_ADS_BASE_URL="http://localhost:${FAKE_GRAPH_PORT}/gads" \
     "${cmd[@]}" > "$LOGS/server.log" 2>&1 &
   SERVER_PID=$!
   for _ in $(seq 1 120); do
@@ -116,6 +122,8 @@ run_suite() {
     media-e2e) reset_db base campaigns && start_server && node tests/suites/media.e2e.mjs ;;
     intelligence-import) reset_db base campaigns && start_server && node tests/suites/intelligence-import.api.mjs ;;
     success-api) reset_db base campaigns && start_server && node tests/suites/success.api.mjs ;;
+    # Google Ads against the fake API in fake-graph.mjs (test-only credentials, plus a retired developer token that must never be sent).
+    google-ads-api) local GADS_FOR_TEST=1; reset_db base campaigns && start_server && node tests/suites/google-ads.api.mjs ;;
     # The AI assistant: first without a key (not configured), then with a test-only key against the fake API.
     ai-api) reset_db base campaigns && start_server && node tests/suites/ai-off.api.mjs
       local AI_KEY_FOR_TEST="test-only-anthropic-key"; start_server && node tests/suites/ai.api.mjs ;;
@@ -145,7 +153,7 @@ run_suite() {
 }
 
 SUITES=("$@")
-[ ${#SUITES[@]} -eq 0 ] && SUITES=(schema dashboard-data dashboard-e2e campaigns-api campaigns-e2e catalog-api catalog-e2e fields-api fields-e2e team-api team-e2e access-api access-e2e tasks-api tasks-e2e automations-api automations-e2e conversations-api conversations-e2e campaign-audience-api campaign-audience-e2e clients-api clients-e2e client-followup-api client-followup-e2e dashboard-reports-api dashboard-reports-e2e goals-api goals-e2e media-api media-e2e intelligence-import ai-api ai-e2e funnel-api funnel-e2e transfers-api transfers-e2e cadastro-api cadastro-e2e proposals-api proposals-e2e operations-api operations-e2e finance-api finance-e2e success-api automations-ev-api scheduled-messages-api scheduled-messages-e2e reports-api reports-e2e security-api security-e2e pentest-api regression)
+[ ${#SUITES[@]} -eq 0 ] && SUITES=(schema dashboard-data dashboard-e2e campaigns-api campaigns-e2e catalog-api catalog-e2e fields-api fields-e2e team-api team-e2e access-api access-e2e tasks-api tasks-e2e automations-api automations-e2e conversations-api conversations-e2e campaign-audience-api campaign-audience-e2e clients-api clients-e2e client-followup-api client-followup-e2e dashboard-reports-api dashboard-reports-e2e goals-api goals-e2e media-api media-e2e intelligence-import google-ads-api ai-api ai-e2e funnel-api funnel-e2e transfers-api transfers-e2e cadastro-api cadastro-e2e proposals-api proposals-e2e operations-api operations-e2e finance-api finance-e2e success-api automations-ev-api scheduled-messages-api scheduled-messages-e2e reports-api reports-e2e security-api security-e2e pentest-api regression)
 for s in "${SUITES[@]}"; do run_suite "$s"; done
 echo
 echo "ALL SUITES PASSED (${SUITES[*]})"

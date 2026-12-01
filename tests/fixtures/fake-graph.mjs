@@ -12,6 +12,15 @@
 // act_111 (two campaigns), act_222 (one) and act_999 (always fails). Numbers
 // scale with the month asked (October = 10×, November = 11×) so a month's
 // sync is recognizable; every other report (breakdowns, daily, ads) is empty.
+//
+// Google Ads (the Intelligence's Google Ads tab), under /gads: POST
+// /gads/token trades the test-only refresh token for an access token; POST
+// /gads/<version>/customers/<id>/googleAds:search answers by what the GAQL
+// reads. Manager 9750000000 has 1111111111 (two campaigns, served one page
+// at a time), 2222222222 (one) and 3333333333 (always USER_PERMISSION_DENIED);
+// numbers scale with the month asked, like Meta's. Every search's headers go
+// to $FAKE_GRAPH_DIR/gads.jsonl; the file $FAKE_GRAPH_DIR/gads-error makes
+// every search fail as a Cloud project still at the Test access level.
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
@@ -92,6 +101,83 @@ const MEDIA = {
   "media-svg": { mime: "image/svg+xml", body: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(document.cookie)</script></svg>') },
 };
 
+const GADS_MANAGER = "9750000000";
+const GADS_ACCOUNTS = [
+  { id: "1111111111", name: "Alta Tensão Solar - Google" },
+  { id: "2222222222", name: "Clínica Sol - Google" },
+  { id: "3333333333", name: "Conta Google sem acesso" },
+];
+const GADS_CAMPAIGNS = {
+  1111111111: [
+    { id: "g-11", name: "Pesquisa Energia Solar", status: "ENABLED", channel: "SEARCH", cost: 120.5, impressions: 8000, clicks: 400, conversions: 20 },
+    { id: "g-12", name: "Performance Max Solar", status: "PAUSED", channel: "PERFORMANCE_MAX", cost: 80, impressions: 12000, clicks: 150, conversions: 5.5 },
+  ],
+  2222222222: [{ id: "g-21", name: "Pesquisa Clínica", status: "ENABLED", channel: "SEARCH", cost: 40, impressions: 2000, clicks: 90, conversions: 3 }],
+};
+
+const gadsFailure = (code, kind, value, message) => [
+  code,
+  {
+    error: {
+      code,
+      message: "The caller does not have permission",
+      status: "PERMISSION_DENIED",
+      details: [{ "@type": "type.googleapis.com/google.ads.googleads.v26.errors.GoogleAdsFailure", errors: [{ errorCode: { [kind]: value }, message }] }],
+    },
+  },
+];
+
+/** The fake Google Ads API (OAuth token + GAQL search), or null when the request isn't for it. */
+function googleAds(req, body) {
+  const url = new URL(req.url, "http://localhost");
+  if (!url.pathname.startsWith("/gads/")) return null;
+  if (req.method === "POST" && url.pathname === "/gads/token") {
+    const p = new URLSearchParams(body);
+    const valid = p.get("grant_type") === "refresh_token" && p.get("refresh_token") === "test-only-refresh-token" && p.get("client_secret") === "test-only-client-secret";
+    return valid ? [200, { access_token: "fake-google-access", expires_in: 3599, token_type: "Bearer" }] : [400, { error: "invalid_grant" }];
+  }
+  const m = url.pathname.match(/^\/gads\/(v\d+)\/customers\/(\d+)\/googleAds:search$/);
+  if (req.method !== "POST" || !m) return [404, { error: { code: 404, message: "fake: not found" } }];
+  const [, version, customer] = m;
+  const b = JSON.parse(body || "{}");
+  const q = String(b.query ?? "");
+  fs.appendFileSync(
+    path.join(DIR, "gads.jsonl"),
+    JSON.stringify({ version, customer, developerToken: req.headers["developer-token"] ?? null, loginCustomerId: req.headers["login-customer-id"] ?? null, auth: req.headers.authorization ?? null, query: q, pageToken: b.pageToken ?? null }) + "\n"
+  );
+  if (req.headers.authorization !== "Bearer fake-google-access") return [401, { error: { code: 401, message: "fake: bad access token", status: "UNAUTHENTICATED" } }];
+  if (fs.existsSync(path.join(DIR, "gads-error"))) {
+    return gadsFailure(403, "authorizationError", "CLOUD_PROJECT_NOT_APPROVED_FOR_PRODUCTION", "The Google Cloud project is not approved for production access.");
+  }
+  if (/FROM customer_client\b/.test(q)) {
+    if (customer !== GADS_MANAGER) return gadsFailure(403, "authorizationError", "USER_PERMISSION_DENIED", "fake: not the manager account");
+    return [200, { results: GADS_ACCOUNTS.map((a) => ({ customerClient: { id: a.id, descriptiveName: a.name, currencyCode: "BRL" } })) }];
+  }
+  if (customer === "3333333333") return gadsFailure(403, "authorizationError", "USER_PERMISSION_DENIED", "fake: no access to this customer");
+  const range = q.match(/BETWEEN '(\d{4}-\d{2}-\d{2})' AND '(\d{4}-\d{2}-\d{2})'/);
+  const f = range ? Number(range[1].slice(5, 7)) : 1;
+  const metrics = (c, share = 1) => ({
+    costMicros: String(Math.round(c.cost * f * share * 1e6)),
+    impressions: String(Math.round(c.impressions * f * share)),
+    clicks: String(Math.round(c.clicks * f * share)),
+    conversions: c.conversions * f * share,
+    conversionsValue: 0,
+  });
+  const camps = GADS_CAMPAIGNS[customer] ?? [];
+  if (/FROM campaign\b/.test(q)) {
+    const rows = camps.map((c) => ({ campaign: { resourceName: `customers/${customer}/campaigns/${c.id}`, id: c.id, name: c.name, status: c.status, advertisingChannelType: c.channel }, metrics: metrics(c) }));
+    if (rows.length > 1) return b.pageToken === "p2" ? [200, { results: rows.slice(1) }] : [200, { results: rows.slice(0, 1), nextPageToken: "p2" }];
+    return [200, { results: rows }];
+  }
+  if (/FROM customer\b/.test(q) && range) {
+    // The account's whole period, split evenly between its first and last day.
+    const total = camps.reduce((t, c) => ({ cost: t.cost + c.cost, impressions: t.impressions + c.impressions, clicks: t.clicks + c.clicks, conversions: t.conversions + c.conversions }), { cost: 0, impressions: 0, clicks: 0, conversions: 0 });
+    const days = range[1] === range[2] ? [range[1]] : [range[1], range[2]];
+    return [200, { results: days.map((date) => ({ segments: { date }, metrics: metrics(total, 1 / days.length) })) }];
+  }
+  return [200, { results: [] }];
+}
+
 http
   .createServer((req, res) => {
     let body = "";
@@ -122,6 +208,8 @@ http
           usage: { input_tokens: Math.ceil(prompt.length / 4), output_tokens: Math.ceil(text.length / 4) },
         });
       }
+      const gads = googleAds(req, body);
+      if (gads) return json(...gads);
       const mediaMeta = req.method === "GET" && req.url.match(/^\/v\d+\.\d+\/(media-[a-z]+)$/);
       if (mediaMeta && MEDIA[mediaMeta[1]]) return json(200, { url: `http://localhost:${PORT}/media-file/${mediaMeta[1]}`, mime_type: MEDIA[mediaMeta[1]].mime });
       const mediaFile = req.method === "GET" && req.url.match(/^\/media-file\/(media-[a-z]+)$/);

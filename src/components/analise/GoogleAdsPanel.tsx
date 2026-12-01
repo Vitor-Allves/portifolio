@@ -96,9 +96,11 @@ type GoogleAdsPanelProps = {
   /** Internal Legado viewer — sees raw campaign names and setup instructions; a client sees cleaned names and a plain "not available" message. */
   isInternal: boolean;
   hideCompare: boolean;
+  /** Tells the page how many Google accounts loaded, so the top bar counts those (not Meta's) while this tab is open. */
+  onAccountsLoaded?: (count: number) => void;
 };
 
-export default function GoogleAdsPanel({ period, compare, onPeriodChange, onCompareChange, isInternal, hideCompare }: GoogleAdsPanelProps) {
+export default function GoogleAdsPanel({ period, compare, onPeriodChange, onCompareChange, isInternal, hideCompare, onAccountsLoaded }: GoogleAdsPanelProps) {
   const [data, setData] = useState<GoogleAdsDashboardData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
@@ -120,6 +122,7 @@ export default function GoogleAdsPanel({ period, compare, onPeriodChange, onComp
         if (cancelled) return;
         setData(next);
         setError(null);
+        onAccountsLoaded?.(next.accounts.length);
         // Keep the account selection across period changes, dropping only
         // ids that no longer exist; first load selects everything.
         setAccountIds((prev) => {
@@ -139,7 +142,7 @@ export default function GoogleAdsPanel({ period, compare, onPeriodChange, onComp
     return () => {
       cancelled = true;
     };
-  }, [period, effectiveCompare, requestKey]);
+  }, [period, effectiveCompare, requestKey, onAccountsLoaded]);
 
   const selected = useMemo(() => accountIds ?? new Set(data?.accounts.map((a) => a.id) ?? []), [accountIds, data]);
 

@@ -169,6 +169,9 @@ export default function Dashboard({
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
 
+  // How many Google accounts the Google Ads tab loaded (null until it has):
+  // the top bar counts those instead of Meta's while that tab is open.
+  const [googleAccountsCount, setGoogleAccountsCount] = useState<number | null>(null);
   // A client whose only accounts are on Google would otherwise land on the
   // empty Meta overview.
   const [section, setSection] = useState<SectionId>(
@@ -1025,7 +1028,7 @@ export default function Dashboard({
           sectionLabel={sectionLabel}
           clientLabel={reportClientLabel}
           isMultiClient={reportIsMultiClient}
-          accountsCount={data.accounts.length}
+          accountsCount={section === "googleAds" && googleAccountsCount !== null ? googleAccountsCount : data.accounts.length}
           lastSyncIso={data.generatedAt}
           connectionState={connectionState}
           onOpenMobileMenu={() => setMobileNavOpen(true)}
@@ -1046,6 +1049,7 @@ export default function Dashboard({
               onCompareChange={(c) => refetch(period, c)}
               isInternal={isInternal}
               hideCompare={hiddenFilterIds.has("compare")}
+              onAccountsLoaded={setGoogleAccountsCount}
             />
           )}
 
