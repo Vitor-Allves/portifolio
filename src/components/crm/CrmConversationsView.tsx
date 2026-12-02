@@ -276,7 +276,7 @@ export default function CrmConversationsView({
               className={`${CRM_INPUT} !rounded-full !py-1.5`}
             />
             <div className="flex flex-wrap items-center gap-2">
-              <div className={CRM_SEGMENT_TRACK} role="group" aria-label="Mostrar">
+              <div className={`${CRM_SEGMENT_TRACK} max-w-full overflow-x-auto [&>button]:whitespace-nowrap [&>button]:shrink-0`} role="group" aria-label="Mostrar">
                 <button type="button" aria-pressed={show === "all"} onClick={() => changeFilter(() => setShow("all"))} className={crmSegment(show === "all")}>
                   Todas
                 </button>
