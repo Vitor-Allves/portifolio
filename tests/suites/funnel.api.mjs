@@ -107,7 +107,10 @@ ok((await board()).find((d) => d.id === "d6").probability === 100, "a sale is 10
 ok((await patch(joao, "d3", { stage: "perdido", lostReason: "contato_invalido", lostNote: "O número não existe" })).status === 200, "a Comercial closes their own as sem conversão");
 ok((await sql(`SELECT close_group || '|' || closed_by_name FROM crm_deals WHERE id = 'd3'`)) === "sem_conversao|João", "group from the reason, closed by João");
 dash = (await json(await vitor.get(`${BASE}/api/crm/dashboard/?from=${today}&to=${today}`))).body.dashboard;
-ok(dash.current.lostCount === 1 && dash.current.conversion === 0.5, `the Painel: 1 lost, conversion 1 ÷ (1 + 1) (${dash.current.lostCount}, ${dash.current.conversion})`);
+ok(
+  dash.current.lostCount === 0 && dash.current.noContactCount === 1 && dash.current.conversion === 1,
+  `the Painel (dez/2026): sem contato apart from the losses, and out of the conversion (${dash.current.lostCount}, ${dash.current.noContactCount}, ${dash.current.conversion})`
+);
 ok(dash.funnel.map((f) => f.stage).join() === stages.map((s) => s.id).join(), "the Painel's funnel follows the order set in Personalização");
 
 // ---- the tabulação report ----
@@ -119,7 +122,7 @@ ok(rep.reopened === 1, "…and 1 reopening");
 ok(rep.results.length === 1 && rep.results[0].result === "proposta_aprovada" && rep.groups.find((x) => x.group === "positivo").valueCents === 120000, "the positive one: proposta aprovada, R$ 1.200");
 const vit = rep.people.find((p) => p.name === "Vitor");
 const jo = rep.people.find((p) => p.name === "João");
-ok(vit.positivo === 1 && vit.conversion === 1 && jo.sem_conversao === 1 && jo.conversion === 0, "by seller, with conversion");
+ok(vit.positivo === 1 && vit.conversion === 1 && jo.sem_conversao === 1 && jo.conversion === null, "by seller, with conversion (sem contato doesn't count)");
 const d3row = rep.rows.find((x) => x.id === "d3");
 ok(d3row.group === "sem_conversao" && d3row.reason === "contato_invalido" && d3row.note === "O número não existe" && d3row.closedByName === "João", "each closing listed with reason, observation and who closed it");
 ok((await report(vitor, `from=${today}&to=${today}&group=sem_conversao`)).body.report.rows.map((x) => x.id).join() === "d3", "filter by group");

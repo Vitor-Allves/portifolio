@@ -10,7 +10,7 @@
 
 import type { PoolClient } from "pg";
 import { withTransaction } from "./db";
-import { CrmInputError, CrmNotFoundError, addEvent, cleanText, type CrmActor } from "./crm-core";
+import { CrmForbiddenError, CrmInputError, CrmNotFoundError, addEvent, cleanText, type CrmActor } from "./crm-core";
 import { canAct, canSee, requireCap, type CrmSession } from "./crm-access";
 import { isLostCloseGroup, type CloseGroup } from "./crm-catalog";
 import { requireOptionId } from "./crm-options";
@@ -50,7 +50,7 @@ async function lockForEnding(client: PoolClient, s: CrmSession, contactId: strin
   );
   const c = rows[0];
   if (!c || !canSee(s, c.owner_id)) throw new CrmNotFoundError("Contato não encontrado.");
-  if (!canAct(s, c.owner_id)) throw new CrmInputError("Este contato é de outra pessoa: só o responsável (ou um Gestor) encerra o atendimento.");
+  if (!canAct(s, c.owner_id)) throw new CrmForbiddenError("Este contato é de outra pessoa: só o responsável (ou um Gestor) encerra o atendimento.");
   return c;
 }
 

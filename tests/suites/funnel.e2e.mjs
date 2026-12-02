@@ -26,7 +26,7 @@ ok(true, "Administrador changes a stage's probability");
 await a.getByRole("tab", { name: "Motivos de encerramento" }).click();
 const reasons = a.getByRole("list", { name: "Motivos de encerramento" });
 await reasons.getByText("Contato inválido", { exact: true }).waitFor();
-ok(await reasons.getByText("Sem conversão ·", { exact: false }).first().isVisible(), "each closing reason shows its group");
+ok(await reasons.getByText("Sem contato (não respondeu) ·", { exact: false }).first().isVisible(), "each closing reason shows its group");
 await shot(a, "ev1-etapas-personalizacao");
 
 // ---- Gestor: the board, the tabulação, reopening ----
@@ -46,14 +46,16 @@ await panel.getByLabel("Etapa da oportunidade").selectOption("perdido");
 const lost = g.getByRole("dialog", { name: /Encerrar sem venda/ });
 await lost.waitFor();
 ok(await lost.getByRole("button", { name: "Encerrar" }).isDisabled(), "can't close without the tabulação");
-await lost.getByText("Oportunidade futura", { exact: true }).click();
+await lost.getByText("Retomar depois", { exact: true }).click();
 await lost.getByLabel("Motivo do encerramento").selectOption({ label: "Retomar em data programada" });
 ok((await lost.getByLabel("Motivo do encerramento").locator("option").allTextContents()).every((t) => !/Contato inválido|Perda por preço/.test(t)), "only the group's reasons are offered");
 await lost.getByLabel("Retomar em").fill("2027-03-02");
 await lost.getByLabel("Observações do encerramento").fill("Orçamento aprovado só no próximo ano");
 await shot(g, "ev2-dialogo-tabulacao");
+// Ending the contact has its own suite (ending): here Ana stays in the lists.
+await lost.getByRole("checkbox", { name: /Encerrar o contato/ }).uncheck();
 await lost.getByRole("button", { name: "Encerrar" }).click();
-await panel.getByText("Oportunidade futura: Retomar em data programada · retomar em 02/03/2027", { exact: false }).waitFor();
+await panel.getByText("Retomar depois: Retomar em data programada · retomar em 02/03/2027", { exact: false }).waitFor();
 ok(await panel.getByText("encerrada por Vitor").isVisible(), "the tabulação and who closed it show on the opportunity");
 await panel.getByRole("tab", { name: "Negócio e tarefas" }).click();
 await panel.getByText("Retomar: d6").first().waitFor();
@@ -90,7 +92,7 @@ await rep.getByLabel("Data inicial").fill("2026-10-01");
 await rep.getByLabel("Data final").fill("2026-10-31");
 await rep.getByRole("table", { name: "Oportunidades encerradas" }).getByRole("button", { name: "d2" }).waitFor();
 ok(await rep.getByRole("table", { name: "Encerramentos por motivo" }).getByText("Fechamento com concorrente").isVisible(), "October: the loss to a competitor");
-await rep.getByRole("button", { name: /Perda comercial/ }).click();
+await rep.getByRole("button", { name: /Venda perdida/ }).click();
 await g.waitForTimeout(600);
 ok((await rep.getByRole("table", { name: "Oportunidades encerradas" }).getByRole("button").count()) === 1, "clicking a group filters by it");
 await shot(g, "ev2-relatorio-tabulacao");

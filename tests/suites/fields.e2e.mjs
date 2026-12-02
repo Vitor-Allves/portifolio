@@ -61,6 +61,8 @@ ok(await wonDialog.getByText("Falta: observação").isVisible(), "…the observa
 await wonDialog.getByLabel("Observações do fechamento").fill("plano anual");
 await g.waitForTimeout(300);
 await shot(g, "f1e2-dialogo-ganho");
+// Ending the contact has its own suite (ending): here Eva stays on the board.
+await wonDialog.getByRole("checkbox", { name: /Encerrar o contato/ }).uncheck();
 await wonDialog.getByRole("button", { name: "Registrar venda" }).click();
 await g.getByText("Conquista!").waitFor();
 await panel.getByText("Venda realizada: Confiança nos resultados apresentados · plano anual").waitFor();
