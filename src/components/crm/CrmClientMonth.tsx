@@ -30,7 +30,7 @@ export default function ClientMonthBlock({ client, onLinkChanged }: { client: Cr
   const [month, setMonth] = useState(thisMonth);
   const months = monthsOf(client, thisMonth);
   return (
-    <section aria-label="Mês do cliente" className="space-y-2">
+    <section aria-label="Mídia e resultado do mês" className="space-y-2">
       <div className="flex flex-wrap items-end gap-2">
         <label className="block min-w-0">
           <span className={CRM_LABEL}>Mês</span>

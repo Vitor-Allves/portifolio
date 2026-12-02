@@ -9,8 +9,8 @@
 // login-customer-id. On the screen: no separate Google Ads tab, the Visão
 // geral's "Por plataforma" block, the Plataforma filter, Google campaigns in
 // the Campanhas list. Reports: Meta + Google (summary page, then Meta, then
-// Google), Só Meta, Só Google — PDF and planilha. And the CRM's media sync
-// (Meta only) leaving a client's Google accounts out.
+// Google), Só Meta, Só Google — PDF and planilha. And the CRM's mídia do mês
+// reading a client's Meta and Google accounts together (dez/2026).
 // Google detalhado: conversions by action, conversion value/ROAS, Search
 // impression share, devices, regions and hours with the dataset; one
 // campaign's ad groups, keywords, search terms and ads only when it is opened
@@ -410,7 +410,7 @@ const singlePdf = await augPdf("tecnico", ["cmp-11"]);
 ok(mixedPdf.status === 200 && singlePdf.status === 200 && mixedPdf.pages > singlePdf.pages, `PDF with several objectives: results by objective and one part per objective (${mixedPdf.pages} vs ${singlePdf.pages} pages)`);
 ok((await augPdf("simplificado")).status === 200, "…the Simplificado version too");
 
-// ---- the CRM's media sync stays Meta-only ----
+// ---- the CRM's mídia do mês: Meta and Google together ----
 await sql(
   `INSERT INTO client_access (id, slug, label, account_ids) VALUES
    ('ca-gads', 'so-google', 'Só Google', '{gads_1111111111}'),
@@ -423,14 +423,22 @@ const bothClient = await newClient("co-b");
 const link = async (id, clientAccessId) => json(await vitor.put(`${BASE}/api/crm/clients/${id}/media/`, { data: { clientAccessId } }));
 const sync = async (id) => json(await vitor.post(`${BASE}/api/crm/clients/${id}/media/`, { data: { month: "2026-10" } }));
 ok((await link(onlyGoogleClient, "ca-gads")).status === 200 && (await link(bothClient, "ca-both")).status === 200, "both linked to their Intelligence clients");
+const octoberAll = (await json(await vitor.get(`${BASE}/api/meta-ads/campaigns/?since=2026-10-01&until=2026-10-31`))).body;
+const spendOf = (ids) => octoberAll.campaigns.filter((c) => ids.includes(c.accountId)).reduce((sum, c) => sum + c.spend, 0);
 r = await sync(onlyGoogleClient);
-ok(r.status === 400 && /só tem contas do Google Ads/.test(r.body?.error), `a client with only Google accounts is told the CRM's media is Meta-only (${r.status} ${r.body?.error})`);
+ok(r.status === 200 && Math.abs(r.body.media.latest.totals.spend - spendOf(["gads_1111111111"])) < 0.005, `a client with only Google accounts reads its Google numbers (${r.status} ${r.body?.error ?? r.body?.media?.latest?.totals?.spend})`);
+ok(r.body.media.latest.source === "Meta e Google Ads (Legado Intelligence)" && r.body.media.latest.totals.objectives.length > 0, "…with its results by objective");
 r = await sync(bothClient);
-ok(r.status === 200, `a client with both syncs its Meta numbers (${r.status} ${JSON.stringify(r.body?.error)})`);
+ok(r.status === 200, `a client with both reads Meta and Google (${r.status} ${JSON.stringify(r.body?.error)})`);
 ok(
-  (await sql(`SELECT array_to_string(missing_accounts, ',') FROM crm_media_syncs WHERE client_access_id = 'ca-both'`)) === "" &&
-    (await sql(`SELECT array_to_string(account_ids, ',') FROM crm_media_syncs WHERE client_access_id = 'ca-both'`)) === "act_111",
-  "…with its Google account neither read as Meta nor listed as unreadable"
+  Math.abs(r.body.media.latest.totals.spend - spendOf(["act_111", "gads_1111111111"])) < 0.005 &&
+    r.body.media.latest.campaigns.some((c) => c.accountName && /Google|gads/i.test(`${c.accountName} ${c.id}`)) &&
+    r.body.media.latest.missingAccounts.length === 0,
+  "…the same investment as the Intelligence for both accounts, the Google campaigns listed, nothing missing"
+);
+ok(
+  (await sql(`SELECT array_to_string(account_ids, ',') FROM crm_media_syncs WHERE client_access_id = 'ca-both'`)) === "act_111,gads_1111111111",
+  "the reading keeps both accounts"
 );
 
 await browser.close();

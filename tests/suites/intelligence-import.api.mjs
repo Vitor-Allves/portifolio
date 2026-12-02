@@ -4,7 +4,12 @@
 // reused, an existing client only gets the link, revoked / outside one's
 // Intelligence access / archived ones are left out and say why, the start
 // date stays blank, everything is in the history and the audit log, and
-// asking twice creates nothing new.
+// asking twice creates nothing new. Espelhamento automático (dez/2026):
+// opening Clientes ativos brings, by itself, every Intelligence client not
+// yet in the CRM (at most once every 5 minutes), with its consultant as the
+// responsible when the name matches someone on the team; a revoked one isn't
+// brought; the manual "Trazer do Intelligence" is left with what the mirror
+// couldn't bring.
 import pg from "pg";
 import { BASE, closeDb, launchBrowser, login, ok, shot, sql } from "../lib/helpers.mjs";
 
@@ -92,26 +97,46 @@ ok((await sql(`SELECT count(*) FROM crm_clients`)) === before, "…and no client
 const list = (await json(await vitor.get(`${BASE}/api/crm/intelligence/clients/`))).body.clients;
 ok(list.find((c) => c.id === "ca-fac")?.linkedClientName === "Grupo Facility" && !list.some((c) => c.id === "ca-out"), "the Intelligence list shows who is linked, within one's access");
 
-// ---- on the screen ----
+// ---- espelhamento automático (on the screen) ----
+await sql(`UPDATE client_access SET consultant_name = 'João' WHERE id = 'ca-ui'`);
+await sql(`UPDATE client_access SET consultant_name = 'Alguém de Fora' WHERE id = 'ca-out'`);
 const errors = [];
 const { page: g } = await login(browser, "vitor", { errors });
 await g.getByRole("navigation", { name: "Seções do CRM" }).getByRole("button", { name: /^Clientes ativos/ }).click();
+const table = g.getByRole("table", { name: "Clientes ativos" });
+await table.getByRole("button", { name: "Clínica Nova" }).waitFor();
+ok(true, "opening Clientes ativos brought Clínica Nova by itself");
+const nova = (await q(`SELECT cl.id, cl.owner_id, cl.status, cl.started_on, cl.client_access_id FROM crm_clients cl JOIN crm_companies co ON co.id = cl.company_id WHERE co.name = 'Clínica Nova'`))[0];
+ok(nova.owner_id === "u-joao" && nova.status === "ativo" && nova.started_on === null && nova.client_access_id === "ca-ui", "…active, linked, start date blank, with its consultant (João) as responsible");
+const fora = (await q(`SELECT cl.owner_id FROM crm_clients cl WHERE cl.client_access_id = 'ca-out'`))[0];
+ok(fora && fora.owner_id === null, "a client outside Vitor's Intelligence access is mirrored too (the CRM is the whole agency's); a consultant not on the team: no responsible");
+ok((await sql(`SELECT count(*) FROM crm_clients WHERE client_access_id = 'ca-old'`)) === "0", "a revoked Intelligence client isn't brought");
+ok((await sql(`SELECT count(*) FROM crm_clients WHERE client_access_id = 'ca-arq'`)) === "0", "…nor one whose company is archived in the CRM");
+const autoEv = await q(`SELECT kind, payload, user_name FROM crm_client_events WHERE client_id = $1 ORDER BY created_at, kind`, [nova.id]);
+ok(autoEv.some((e) => e.kind === "created" && e.payload.via === "intelligence") && autoEv.some((e) => e.kind === "intelligence" && e.payload.auto === true && e.user_name === "Sistema (Legado Intelligence)"), "history: created from the Intelligence and linked automatically, by the system");
+const autoAudit = await q(`SELECT actor_kind, actor_label, metadata FROM audit_log WHERE action = 'crm.intelligence_import' AND (metadata->>'auto')::boolean`);
+ok(autoAudit.length === 1 && autoAudit[0].actor_kind === "system" && autoAudit[0].metadata.created === 2, "audit: one automatic import line by the system (2 created)");
+
+// At most once every 5 minutes.
+await sql(`INSERT INTO client_access (id, slug, label, account_ids) VALUES ('ca-late', 'tarde', 'Chegou Depois', '{act_111}')`);
+await json(await vitor.get(`${BASE}/api/crm/clients/`));
+ok((await sql(`SELECT count(*) FROM crm_clients WHERE client_access_id = 'ca-late'`)) === "0", "a new Intelligence client within 5 minutes waits for the next round");
+await sql(`UPDATE crm_settings SET value = jsonb_build_object('at', now() - interval '6 minutes') WHERE key = 'intelligence_mirror'`);
+await json(await vitor.get(`${BASE}/api/crm/clients/`));
+ok((await sql(`SELECT count(*) FROM crm_clients WHERE client_access_id = 'ca-late'`)) === "1", "…and comes in the next one");
+
+// The manual "Trazer do Intelligence" is left with what the mirror couldn't bring.
 await g.getByRole("button", { name: "Trazer do Intelligence" }).click();
 const box = g.getByRole("region", { name: "Trazer clientes do Intelligence" });
 const pending = box.getByRole("list", { name: "Clientes do Intelligence" });
-await pending.getByText("Clínica Nova", { exact: true }).waitFor();
-ok((await pending.getByRole("checkbox").count()) === 2, "only the ones not in the CRM are offered (Clínica Nova, Empresa Arquivada), all checked");
-ok(await box.getByText(/Já no CRM: .*Grupo Facility/).isVisible(), "the ones already in the CRM are listed apart");
-await pending.getByRole("checkbox").nth(0).waitFor();
-await box.getByRole("button", { name: "Desmarcar todos" }).click();
-await pending.locator("label", { hasText: "Clínica Nova" }).getByRole("checkbox").check();
+await pending.getByText("Empresa Arquivada", { exact: true }).waitFor();
+ok((await pending.getByRole("checkbox").count()) === 1, "only Empresa Arquivada (archived company) is still offered");
+ok(await box.getByText(/Já no CRM: .*Clínica Nova/).isVisible(), "the mirrored ones are listed as already in the CRM");
 await shot(g, "intelligence-trazer");
 await box.getByRole("button", { name: "Trazer 1 cliente" }).click();
-await box.getByRole("list", { name: "Resultado" }).getByText("Criado").waitFor();
-ok(await box.getByText(/1 criados/).isVisible(), "result: 1 created");
+await box.getByRole("list", { name: "Resultado" }).getByText(/arquivada/).waitFor();
+ok(true, "bringing it says why it can't (the company is archived)");
 await box.getByRole("button", { name: "Fechar" }).first().click();
-await g.getByRole("region", { name: "Clientes ativos" }).getByText("Clínica Nova").first().waitFor();
-ok(true, "the list shows the new client");
 ok(errors.length === 0, `no page errors (${errors.join(" | ")})`);
 
 const { page: c } = await login(browser, "joao", { errors });

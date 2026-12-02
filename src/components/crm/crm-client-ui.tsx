@@ -107,7 +107,7 @@ export function clientEventText(e: CrmClientEvent): string {
     }
     case "intelligence":
       return p.to
-        ? `Ligado ao Legado Intelligence: ${str(p.to)}${p.from ? ` (antes: ${str(p.from)})` : ""}`
+        ? `Ligado ao Legado Intelligence: ${str(p.to)}${p.from ? ` (antes: ${str(p.from)})` : ""}${p.auto ? " · automático" : ""}`
         : `Desligado do Legado Intelligence${p.from ? ` (era ${str(p.from)})` : ""}`;
     default:
       return "";

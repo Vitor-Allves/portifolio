@@ -121,6 +121,7 @@ run_suite() {
     media-api) reset_db base campaigns && start_server && node tests/suites/media.api.mjs ;;
     media-e2e) reset_db base campaigns && start_server && node tests/suites/media.e2e.mjs ;;
     intelligence-import) reset_db base campaigns && start_server && node tests/suites/intelligence-import.api.mjs ;;
+    client-results) reset_db base campaigns && start_server && node tests/suites/client-results.mjs ;;
     success-api) reset_db base campaigns && start_server && node tests/suites/success.api.mjs ;;
     # Google Ads against the fake API in fake-graph.mjs (test-only credentials, plus a retired developer token that must never be sent).
     google-ads-api) local GADS_FOR_TEST=1; reset_db base campaigns && start_server && node tests/suites/google-ads.api.mjs ;;
@@ -156,7 +157,7 @@ run_suite() {
 }
 
 SUITES=("$@")
-[ ${#SUITES[@]} -eq 0 ] && SUITES=(schema dashboard-data dashboard-e2e campaigns-api campaigns-e2e catalog-api catalog-e2e fields-api fields-e2e team-api team-e2e access-api access-e2e tasks-api tasks-e2e automations-api automations-e2e conversations-api conversations-e2e campaign-audience-api campaign-audience-e2e clients-api clients-e2e client-followup-api client-followup-e2e dashboard-reports-api dashboard-reports-e2e goals-api goals-e2e media-api media-e2e intelligence-import google-ads-api ai-api ai-e2e funnel-api funnel-e2e transfers-api transfers-e2e cadastro-api cadastro-e2e proposals-api proposals-e2e operations-api operations-e2e finance-api finance-e2e payments alerts ending success-api automations-ev-api scheduled-messages-api scheduled-messages-e2e reports-api reports-e2e security-api security-e2e pentest-api regression)
+[ ${#SUITES[@]} -eq 0 ] && SUITES=(schema dashboard-data dashboard-e2e campaigns-api campaigns-e2e catalog-api catalog-e2e fields-api fields-e2e team-api team-e2e access-api access-e2e tasks-api tasks-e2e automations-api automations-e2e conversations-api conversations-e2e campaign-audience-api campaign-audience-e2e clients-api clients-e2e client-followup-api client-followup-e2e dashboard-reports-api dashboard-reports-e2e goals-api goals-e2e media-api media-e2e intelligence-import client-results google-ads-api ai-api ai-e2e funnel-api funnel-e2e transfers-api transfers-e2e cadastro-api cadastro-e2e proposals-api proposals-e2e operations-api operations-e2e finance-api finance-e2e payments alerts ending success-api automations-ev-api scheduled-messages-api scheduled-messages-e2e reports-api reports-e2e security-api security-e2e pentest-api regression)
 for s in "${SUITES[@]}"; do run_suite "$s"; done
 echo
 echo "ALL SUITES PASSED (${SUITES[*]})"
