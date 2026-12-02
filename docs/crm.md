@@ -119,13 +119,18 @@ WhatsApp está em [`whatsapp-crm-setup.md`](./whatsapp-crm-setup.md).
 - `crm_clients.client_access_id` (v20) — o cliente do Legado Intelligence
   (`client_access`) a que o cliente ativo está ligado; no máximo um cliente
   ativo por cliente do Intelligence (índice único).
-  `crm_media_syncs` (v20) — cada sincronização dos indicadores de mídia de
-  um cliente ativo, nunca sobrescrita: cliente, cliente do Intelligence (id
-  e nome na hora), mês de referência e dias cobertos, fonte (`meta_ads`),
-  contas de anúncio lidas e as que falharam, totais (investimento,
-  impressões, alcance, cliques, conversas, CTR, CPC, CPM, custo por
-  conversa), campanhas (id, nome, objetivo, status e números), quem
-  sincronizou e quando.
+  `crm_media_syncs` (v20) — cada leitura da mídia do mês de um cliente
+  ativo, nunca sobrescrita: cliente, cliente do Intelligence (id e nome na
+  hora), mês de referência e dias cobertos, fonte (`ads` = Meta e Google
+  desde dez/2026; as antigas, só Meta, `meta_ads`), contas de anúncio lidas
+  e as que falharam, totais (investimento, impressões, alcance, cliques,
+  conversas, CTR, CPC, CPM, custo por conversa e, desde dez/2026, os
+  resultados por objetivo em `objectives`), campanhas (id, nome, objetivo,
+  status e números), quem leu ("Automático" quando foi sozinho) e quando.
+- `crm_client_month_results` (v32) — o resultado do cliente no mês,
+  digitado pela equipe: vendas, faturamento (centavos) e observação, quem
+  mudou por último e quando. Um por cliente e mês (chave), editado no lugar;
+  cada mudança vai para o histórico do cliente e para a auditoria.
 - `crm_options` — as listas editáveis (Personalização): origens, segmentos,
   serviços, motivos de perda e de ganho, tipos de tarefa, departamentos e
   prioridades. Tipos de tarefa e prioridades têm cor (`color`, v13), usada na
@@ -277,9 +282,23 @@ WhatsApp está em [`whatsapp-crm-setup.md`](./whatsapp-crm-setup.md).
   liga, sincroniza ou vê os números quem lá vê todas as contas de anúncio do
   cliente. Investimento e custos seguem "ver valores".
 
+  **Espelhamento automático** (dez/2026): todo cliente do Intelligence
+  (não revogado) aparece sozinho em Clientes ativos, já ligado — ao abrir
+  Clientes ativos ou o Acompanhamento de clientes, no máximo uma vez a cada
+  5 minutos para o sistema todo (`crm_settings.intelligence_mirror`), feito
+  pelo "Sistema (Legado Intelligence)". Mesmas regras do "Trazer" abaixo
+  (empresa com o mesmo nome reaproveitada, cliente que já existia só ganha a
+  ligação, empresa arquivada fica de fora); o responsável é o consultor do
+  Intelligence quando o nome bate com alguém da equipe, senão fica sem
+  responsável. Cliente revogado no Intelligence continua no CRM, marcado
+  "Desativado no Intelligence" (os números param de atualizar) — nunca é
+  encerrado sozinho. Quem vê os números continua sendo só quem vê aquelas
+  contas no Intelligence.
+
   **Trazer do Intelligence** (Clientes ativos, Administrador e Gestor): os
   clientes do Intelligence que ainda não estão no CRM viram clientes ativos
-  já ligados, num clique. Uma empresa com o mesmo nome é reaproveitada; um
+  já ligados, num clique (com o espelhamento automático, sobra para ele só o
+  que o espelhamento não conseguiu trazer). Uma empresa com o mesmo nome é reaproveitada; um
   cliente que já existia só ganha a ligação; cliente revogado no
   Intelligence, fora do acesso da pessoa ou com a empresa arquivada fica de
   fora, com o motivo. A data de início fica em branco (preencha no cadastro)
@@ -389,16 +408,32 @@ WhatsApp está em [`whatsapp-crm-setup.md`](./whatsapp-crm-setup.md).
   última atividade, com a linha da equipe. Contatos arquivados ficam de
   fora, como no Painel. O Painel mostra as metas do mês corrente de quem ele
   está mostrando (equipe, a pessoa escolhida ou o próprio Comercial).
-- **Indicadores de mídia (Legado Intelligence):** o CRM e o Intelligence são
+- **Mídia do mês (Legado Intelligence):** o CRM e o Intelligence são
   o mesmo sistema (mesmo banco e login); o cliente do Intelligence é o
-  `client_access` com as contas de anúncio da Meta. Na aba Acompanhamento do
-  cliente ativo, "Sincronizar" lê o mês na API de Marketing da Meta do mesmo
-  jeito que o Intelligence (`getDashboardData` + `metrics.ts`: taxas a partir
-  dos totais somados; alcance = o alcance deduplicado de cada conta, somado)
-  e guarda uma sincronização nova — o mês corrente vai até hoje; mês que não
-  começou é recusado; uma segunda sincronização em menos de 1 minuto devolve
-  a anterior. Conta que falha fica de fora e é nomeada (sincronização
-  parcial); se nenhuma conta pode ser lida, nada é gravado. Só leitura na
+  `client_access` com as contas de anúncio da Meta e do Google. No topo da
+  aba Cliente (e no Acompanhamento), a mídia do mês aparece já preenchida:
+  resultados por objetivo (ex.: "96 conversas iniciadas", com o custo por
+  resultado), investimento, alcance, impressões, cliques, CTR, CPC e CPM,
+  lidos do mesmo jeito que a Visão geral do Intelligence
+  (`getAdsDashboardData` + `objective-groups.ts` + `metrics.ts`; alcance = o
+  alcance deduplicado de cada conta, somado). Ninguém precisa apertar botão:
+  abrir o cliente lê o mês corrente de novo quando a leitura tem mais de 15
+  minutos, e um mês passado só uma vez depois de terminado; abrir Clientes
+  ativos lê, depois de responder (`after()`), o mês corrente de até 4
+  clientes lidos há mais de 6 horas. "Atualizar agora" (quem edita o
+  cliente) continua lá; uma segunda leitura em menos de 1 minuto devolve a
+  anterior. Cada leitura é guardada (histórico do mês). O mês corrente vai
+  até hoje; mês que não começou é recusado. Conta que falha fica de fora e
+  é nomeada (leitura parcial); Google fora do ar deixa a Meta valer; se
+  nenhuma conta pode ser lida, nada é gravado e a tela mostra os últimos
+  números lidos. A lista de Clientes ativos mostra "Investimento no mês" e
+  "Resultado" (o objetivo com mais investimento).
+- **Resultado do cliente no mês** (v32): ao lado da mídia, a equipe digita
+  as vendas e o faturamento do cliente no mês (quem edita o cliente; o
+  faturamento só com "ver valores"). A tela mostra o faturamento ÷
+  investimento, o custo por venda (investimento ÷ vendas) e o retorno para a
+  Legado quando há contrato por êxito (os fechamentos registrados no mês,
+  com o valor vendido e o êxito). Entra no relatório mensal da IA. Só leitura na
   Meta, com a mesma chave do Intelligence; o Intelligence continua sendo a
   fonte oficial e a tela diz isso. Ligar, trocar ou desfazer a ligação fica
   no histórico do cliente e na auditoria (`crm.intelligence_link`); desfazer
@@ -565,6 +600,29 @@ WhatsApp está em [`whatsapp-crm-setup.md`](./whatsapp-crm-setup.md).
    trabalhados ficam e são informados.
 
 ## Registro de alterações
+
+### Intelligence no CRM: espelhamento, mídia já preenchida e resultado do mês (schema v32)
+
+Pedido do Vitor (dez/2026): os clientes do Intelligence espelhados no CRM, as
+informações da Meta já populadas, e a equipe só preenche o resultado do mês.
+
+- **Espelhamento automático:** todo cliente do Intelligence aparece em
+  Clientes ativos, ligado, sem duplicar (empresa com o mesmo nome
+  reaproveitada; cliente que já existia só ganha a ligação); responsável =
+  o consultor do Intelligence quando o nome bate com alguém da equipe.
+  Revogado no Intelligence continua aqui, marcado "Desativado no
+  Intelligence". Ver Permissões.
+- **Mídia do mês já preenchida, Meta e Google:** no topo da aba Cliente, com
+  escolha do mês: resultados por objetivo, investimento, alcance, cliques —
+  os mesmos números da Visão geral do Intelligence, lidos sozinhos (no
+  máximo a cada 15 minutos) e guardados mês a mês; "Sincronizar" virou
+  "Atualizar agora". Lista com "Investimento no mês" e "Resultado".
+- **Resultado do cliente no mês:** vendas e faturamento digitados pela
+  equipe; faturamento ÷ investimento, custo por venda e o retorno para a
+  Legado do contrato por êxito. Nova tabela `crm_client_month_results`;
+  histórico (`month_result`) e auditoria (`crm.client_month_result`).
+- Testes: `media-api`, `media-e2e`, `intelligence-import` e `google-ads-api`
+  atualizados; nova suíte `client-results`; `schema` cobre a v32.
 
 ### Encerramento com tabulação (schema v31)
 

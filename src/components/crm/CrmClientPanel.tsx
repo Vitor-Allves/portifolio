@@ -27,6 +27,7 @@ import { dateTime, todaySp } from "./crm-format";
 import { shiftMonth } from "./CrmFollowUpView";
 import { ClientStatusChip, clientEventText, contractDue, contractValue } from "./crm-client-ui";
 import ClientMediaSection from "./CrmClientMedia";
+import ClientMonthBlock from "./CrmClientMonth";
 import CrmFiles from "./CrmFiles";
 import CrmClientOperation from "./CrmClientOperation";
 import CrmContractDetails from "./CrmContractDetails";
@@ -233,6 +234,8 @@ export default function CrmClientPanel({
 
               {tab === "cliente" && (
                 <>
+                  <ClientMonthBlock client={client} onLinkChanged={() => void load()} />
+
                   <section className="space-y-2" aria-label="Dados do cliente">
                     <h3 className={CRM_LABEL}>Situação e responsável</h3>
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">

@@ -5,6 +5,10 @@
 // way the Intelligence reads them (and matching its own API), every sync
 // kept as history, accounts that fail left out and said so, and nobody
 // seeing more than their Intelligence access (or "ver valores") allows.
+// Mídia já preenchida (dez/2026): the results by objective, the month read
+// by itself when the client opens (and in the background when Clientes
+// ativos opens), the list's "Investimento no mês" / "Resultado", and an
+// Intelligence client deactivated there staying here with a warning.
 import { BASE, closeDb, launchBrowser, login, ok, sql } from "../lib/helpers.mjs";
 
 // Intelligence clients and each person's Intelligence ad accounts.
@@ -60,8 +64,13 @@ m = r.body.media;
 const t = m.latest.totals;
 ok(t.spend === 1500.5 && t.impressions === 150000 && t.clicks === 3000 && t.linkClicks === 2300 && t.conversations === 120, `investimento R$ 1.500,50, 150 mil impressões, 3 mil cliques, 120 conversas (${JSON.stringify(t)})`);
 ok(t.reach === 50000, "alcance = the account's own (deduplicated) reach, not the campaigns' sum");
+ok(
+  t.objectives.map((o) => `${o.label}|${o.phrase}|${o.costLabel}|${o.spend}`).join() === "Mensagens|120 conversas iniciadas|Custo por conversa|1000.5,Tráfego|800 cliques no link|Custo por clique no link|500" &&
+    Math.abs(t.objectives[0].costPerResult - 1000.5 / 120) < 1e-9,
+  "the results by objective, as the Intelligence groups them: 120 conversas iniciadas (custo por conversa), 800 cliques no link"
+);
 ok(t.ctr === 2 && Math.abs(t.cpc - 1500.5 / 3000) < 1e-9 && Math.abs(t.cpm - 10.003333) < 1e-5 && Math.abs(t.costPerConversation - 1500.5 / 120) < 1e-9, "CTR, CPC, CPM and custo por conversa from the summed totals");
-ok(m.latest.periodFrom === "2026-10-01" && m.latest.periodTo === "2026-10-31" && m.latest.source === "Meta Ads (Legado Intelligence)" && m.latest.intelligenceClient === "Ribeiro Odonto", "period, source and Intelligence client kept");
+ok(m.latest.periodFrom === "2026-10-01" && m.latest.periodTo === "2026-10-31" && m.latest.source === "Meta e Google Ads (Legado Intelligence)" && m.latest.intelligenceClient === "Ribeiro Odonto", "period, source and Intelligence client kept");
 ok(m.latest.campaigns.map((c) => `${c.id}:${c.status}:${c.objective}`).join() === "cmp-11:ACTIVE:OUTCOME_ENGAGEMENT,cmp-12:PAUSED:OUTCOME_TRAFFIC", "each campaign with its objective and status");
 ok(m.latest.syncedByName === "Vitor" && m.latest.missingAccounts.length === 0, "who synced, nothing missing");
 
@@ -103,6 +112,7 @@ ok(m.blocked && m.latest === null && m.history.length === 0, `Marketing without 
 await sql(`UPDATE internal_users SET account_ids = '{act_111}' WHERE id = 'u-maria'`);
 m = (await media(maria, rib)).body.media;
 ok(m.blocked === null && m.latest.totals.impressions === 150000 && m.latest.totals.spend === null && m.latest.totals.cpc === null && m.latest.campaigns.every((c) => c.spend === null), "with access: the numbers, but no money (no \"ver valores\")");
+ok(m.latest.totals.objectives[0].phrase === "120 conversas iniciadas" && m.latest.totals.objectives.every((o) => o.spend === null && o.costPerResult === null), "…the results by objective without their cost");
 ok(!m.canLink && !m.canSync && (await sync(maria, rib)).status === 403, "Marketing doesn't sync");
 m = (await media(joao, rib)).body.media;
 ok(m && !m.canSync && (await sync(joao, rib)).status === 403, "a Comercial sees someone else's client's numbers but doesn't sync them");
@@ -113,6 +123,52 @@ ok((await sync(joao, padaria)).status === 403, "…and can't sync it");
 await sql(`UPDATE internal_users SET account_ids = '{act_111,act_222}' WHERE id = 'u-joao'`);
 r = await sync(joao, padaria);
 ok(r.status === 200 && r.body.media.latest.totals.spend === 300, "with access to the account, the Comercial syncs his own client");
+
+// ---- read by itself (no button) ----
+await sql(`INSERT INTO client_access (id, slug, label, account_ids, consultant_name) VALUES ('ca-auto', 'auto', 'Clínica Auto', '{act_111}', 'Vitor')`);
+await sql(`DELETE FROM crm_settings WHERE key = 'intelligence_mirror'`);
+const listed = async (api) => (await json(await api.get(`${BASE}/api/crm/clients/`))).body.clients;
+let rows = await listed(vitor);
+const auto = rows.find((c) => c.companyName === "Clínica Auto");
+ok(auto && auto.intelligence?.label === "Clínica Auto" && auto.ownerName === "Vitor", "a new Intelligence client is already in Clientes ativos, linked, with its consultant as responsible");
+m = (await media(vitor, auto.id)).body.media;
+ok(m.latest && m.latest.syncedByName === "Automático" && m.latest.totals.spend === 1500.5 && m.history.length === 1, "opening it, October is read by itself (no Sincronizar)");
+ok((await media(vitor, auto.id)).body.media.history.length === 1, "a past month already read up to its last day isn't read again");
+m = (await media(vitor, auto.id, month)).body.media;
+ok(m.latest?.periodTo === today && m.history.length === 1, "the current month too, up to today");
+ok((await media(vitor, auto.id, month)).body.media.history.length === 1, "…not again within 15 minutes");
+await sql(`UPDATE crm_media_syncs SET synced_at = synced_at - interval '16 minutes' WHERE client_id = $1`, [auto.id]);
+ok((await media(vitor, auto.id, month)).body.media.history.length === 2, "…and again after 15 minutes (a new reading in the history)");
+await sql(`UPDATE internal_users SET account_ids = '{act_222}' WHERE id = 'u-maria'`);
+await sql(`UPDATE crm_media_syncs SET synced_at = synced_at - interval '16 minutes' WHERE client_id = $1`, [auto.id]);
+m = (await media(maria, auto.id, month)).body.media;
+ok(m.blocked && m.latest === null && (await sql(`SELECT count(*) FROM crm_media_syncs WHERE client_id = $1`, [auto.id])) === "3", "someone outside the accounts doesn't see it, and opening doesn't read for them");
+
+// Opening Clientes ativos (above) read, in the background, the current month of the clients read longest ago.
+const mixNow = () => sql(`SELECT count(*) FROM crm_media_syncs WHERE client_id = $1 AND month = $2::date AND synced_by_name = 'Automático'`, [mix, `${month}-01`]);
+for (let i = 0; i < 40 && (await mixNow()) === "0"; i++) await new Promise((r) => setTimeout(r, 250));
+ok((await mixNow()) === "1", "the list's visit read this month for a client without it (Grupo Misto), in the background");
+await listed(vitor);
+await new Promise((r) => setTimeout(r, 1500));
+ok((await mixNow()) === "1", "…and not again on the next visit (read less than 6 hours ago)");
+rows = await listed(vitor);
+const mixRow = rows.find((c) => c.id === mix);
+ok(mixRow.mediaNow && mixRow.mediaNow.spend > 0 && /^\d+ conversas iniciadas$/.test(mixRow.mediaNow.result) && mixRow.mediaNow.partial, `the list: Investimento no mês, the main result and "parcial" (${JSON.stringify(mixRow.mediaNow)})`);
+ok(mixRow.mediaNow.costLabel === "Custo por conversa" && mixRow.mediaNow.costPerResult > 0, "…with the cost per result");
+const mariaRows = await listed(maria);
+ok(mariaRows.find((c) => c.id === mix).mediaNow === null, "Marketing outside the accounts: no media on the list");
+await sql(`UPDATE internal_users SET account_ids = '{act_111,act_999}' WHERE id = 'u-maria'`);
+const mm = (await listed(maria)).find((c) => c.id === mix).mediaNow;
+ok(mm && mm.spend === null && mm.costPerResult === null && mm.result, "…with the accounts: the result, without the money");
+
+// ---- deactivated in the Intelligence ----
+await sql(`UPDATE client_access SET revoked_at = now() WHERE id = 'ca-auto'`);
+await sql(`DELETE FROM crm_settings WHERE key = 'intelligence_mirror'`);
+rows = await listed(vitor);
+const gone = rows.find((c) => c.id === auto.id);
+ok(gone && gone.status === "ativo" && gone.intelligence.revokedAt, "deactivated in the Intelligence: still an active client here, marked");
+m = (await media(vitor, auto.id, month)).body.media;
+ok(m.link === null && m.revoked?.label === "Clínica Auto" && !m.canSync && m.latest, "the panel says so, keeps the last numbers and stops reading");
 
 // ---- unlinking keeps the history ----
 r = await link(vitor, rib, null);

@@ -44,6 +44,7 @@ export type AuditAction =
   | "crm.client_update"
   | "crm.contract_change"
   | "crm.payment"
+  | "crm.client_month_result"
   | "crm.report_export"
   | "crm.goals_change"
   | "crm.intelligence_link"

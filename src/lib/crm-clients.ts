@@ -14,9 +14,11 @@ import { requireCap, visibleTo, type CrmSession } from "./crm-access";
 import { seedOnboarding } from "./crm-onboarding-seed";
 import { canAssignOwner, type CrmCapabilities } from "./crm-permissions";
 import { optionLabel, requireOptionId } from "./crm-options";
+import { covers } from "./crm-media";
 import {
   isMonth,
   monthLabel,
+  type CrmMediaTotals,
   type CrmClientReport,
   type CrmFollowUpRow,
   clientStatusLabel,
@@ -76,6 +78,13 @@ type ClientDbRow = {
   created_at: Date;
   deal_id: string | null;
   created_by_name: string | null;
+  intelligence_label: string | null;
+  intelligence_revoked_at: Date | null;
+  intelligence_account_ids: string[] | null;
+  media_totals: CrmMediaTotals | null;
+  media_synced_at: Date | null;
+  media_missing: number | null;
+  media_account_ids: string[] | null;
 };
 
 // DATE columns come back as text: node-postgres would turn them into local-midnight Dates.
@@ -91,13 +100,42 @@ const CLIENT_SELECT = `
          (SELECT count(*) FROM crm_contracts k WHERE k.client_id = cl.id AND k.status = 'vigente') AS active_contracts,
          (SELECT json_agg(json_build_object('id', dm.id, 'name', dm.name) ORDER BY lower(dm.name))
             FROM crm_contacts dm WHERE dm.company_id = co.id AND dm.is_decision_maker AND dm.archived_at IS NULL) AS decision_makers,
-         ARRAY(SELECT ct.tag_id FROM crm_company_tags ct WHERE ct.company_id = co.id ORDER BY ct.applied_at, ct.tag_id) AS tag_ids
+         ARRAY(SELECT ct.tag_id FROM crm_company_tags ct WHERE ct.company_id = co.id ORDER BY ct.applied_at, ct.tag_id) AS tag_ids,
+         ca.label AS intelligence_label, ca.revoked_at AS intelligence_revoked_at, ca.account_ids AS intelligence_account_ids,
+         ms.totals AS media_totals, ms.synced_at AS media_synced_at, cardinality(ms.missing_accounts) AS media_missing, ms.account_ids AS media_account_ids
   FROM crm_clients cl
   JOIN crm_companies co ON co.id = cl.company_id
   LEFT JOIN internal_users u ON u.id = cl.owner_id
-  LEFT JOIN internal_users cb ON cb.id = cl.created_by`;
+  LEFT JOIN internal_users cb ON cb.id = cl.created_by
+  LEFT JOIN client_access ca ON ca.id = cl.client_access_id
+  LEFT JOIN LATERAL (SELECT m.totals, m.synced_at, m.missing_accounts, m.account_ids FROM crm_media_syncs m
+                     WHERE m.client_id = cl.id AND m.month = date_trunc('month', ${TODAY_SQL})::date
+                     ORDER BY m.synced_at DESC LIMIT 1) ms ON true`;
 
-function mapClient(r: ClientDbRow, showValues: boolean): CrmClientRow {
+/**
+ * The month's media on the list (Mídia já preenchida): only for whom the
+ * Intelligence would show those accounts; money only with "ver valores".
+ * The result is the objective with the most investment ("96 conversas iniciadas").
+ */
+function mediaNow(r: ClientDbRow, s: MediaViewer): CrmClientRow["mediaNow"] {
+  if (!r.media_totals || !r.media_synced_at || !covers(s, r.media_account_ids ?? [])) return null;
+  const t = r.media_totals;
+  const main = [...(t.objectives ?? [])].sort((a, b) => (b.spend ?? 0) - (a.spend ?? 0))[0];
+  const money = s.caps.seeContractValues;
+  return {
+    spend: money ? t.spend : null,
+    result: main ? main.phrase : t.conversations !== null ? `${t.conversations} conversas` : null,
+    costLabel: main && money ? main.costLabel : null,
+    costPerResult: main && money ? main.costPerResult : null,
+    syncedAt: iso(r.media_synced_at)!,
+    partial: (r.media_missing ?? 0) > 0,
+  };
+}
+
+type MediaViewer = Pick<CrmSession, "intelligenceAccountIds"> & { caps: Pick<CrmSession["caps"], "seeContractValues"> };
+
+function mapClient(r: ClientDbRow, s: MediaViewer): CrmClientRow {
+  const showValues = s.caps.seeContractValues;
   return {
     id: r.id,
     companyId: r.company_id,
@@ -119,6 +157,8 @@ function mapClient(r: ClientDbRow, showValues: boolean): CrmClientRow {
     decisionMakers: r.decision_makers ?? [],
     tagIds: r.tag_ids ?? [],
     createdAt: iso(r.created_at)!,
+    intelligence: r.intelligence_label !== null ? { label: r.intelligence_label, revokedAt: iso(r.intelligence_revoked_at) } : null,
+    mediaNow: mediaNow(r, s),
   };
 }
 
@@ -162,7 +202,7 @@ export async function listClients(s: CrmSession, f: ClientFilters): Promise<{ cl
   if (visible) add((n) => `(cl.owner_id = $${n} OR cl.owner_id IS NULL)`, visible);
   const db = await getDb();
   const { rows } = await db.query<ClientDbRow>(`${CLIENT_SELECT} ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY lower(co.name), cl.id LIMIT 500`, values);
-  return { clients: rows.map((r) => mapClient(r, s.caps.seeContractValues)), valuesHidden: !s.caps.seeContractValues };
+  return { clients: rows.map((r) => mapClient(r, s)), valuesHidden: !s.caps.seeContractValues };
 }
 
 const canSee = (s: ClientActor, ownerId: string | null) => s.caps.seeAllLeads || ownerId === null || ownerId === s.userId;
@@ -342,7 +382,7 @@ export async function getClient(s: CrmSession, id: string): Promise<CrmClientDet
     : [];
   const thisMonth = todayBr().slice(0, 7);
   return {
-    ...mapClient(r, show),
+    ...mapClient(r, s),
     dealId: r.deal_id,
     createdByName: r.created_by_name,
     contracts: contracts.rows.map((k) => mapContract(k, show, wins.filter((w) => w.contract_id === k.id), thisMonth)),

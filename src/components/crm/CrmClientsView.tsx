@@ -31,6 +31,8 @@ async function post(url: string, body: unknown): Promise<{ id?: string; error?: 
   return data;
 }
 
+const reais = (v: number) => new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(v);
+
 export default function CrmClientsView({
   team,
   caps,
@@ -258,8 +260,10 @@ export default function CrmClientsView({
                   <th className={`${CRM_TH} hidden lg:table-cell`}>Responsável</th>
                   <th className={`${CRM_TH} hidden md:table-cell`}>Serviços</th>
                   {!data.valuesHidden && <th className={`${CRM_TH} text-right hidden md:table-cell`}>Valor mensal</th>}
+                  {!data.valuesHidden && <th className={`${CRM_TH} text-right hidden md:table-cell`}>Investimento no mês</th>}
+                  <th className={`${CRM_TH} hidden md:table-cell`}>Resultado</th>
                   <th className={CRM_TH}>Contrato</th>
-                  <th className={`${CRM_TH} hidden lg:table-cell`}>Cliente desde</th>
+                  <th className={`${CRM_TH} hidden xl:table-cell`}>Cliente desde</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-crm-line">
@@ -286,8 +290,17 @@ export default function CrmClientsView({
                             <ClientStatusChip value={c.status} />
                           </span>
                           <TagChips ids={c.tagIds} max={2} />
+                          {c.intelligence?.revokedAt && (
+                            <span
+                              className="text-[10.5px] font-semibold px-1.5 py-0.5 rounded-full bg-crm-amber/10 text-crm-amber border border-crm-amber/30"
+                              title={`${c.intelligence.label} foi desativado no Legado Intelligence: os números deixam de ser atualizados.`}
+                            >
+                              Desativado no Intelligence
+                            </span>
+                          )}
                         </span>
                         <span className="md:hidden block text-[11.5px] text-crm-dim mt-0.5">{c.services.map((s) => label("service", s)).join(", ")}</span>
+                        {c.mediaNow?.result && <span className="md:hidden block text-[11.5px] text-crm-dim">{c.mediaNow.result} no mês</span>}
                       </td>
                       <td className={`${CRM_TD} hidden sm:table-cell`}>
                         <ClientStatusChip value={c.status} />
@@ -306,6 +319,26 @@ export default function CrmClientsView({
                       {!data.valuesHidden && (
                         <td className={`${CRM_TD} text-right tabular-nums font-semibold hidden md:table-cell`}>{c.monthlyCents !== null ? formatBRL(c.monthlyCents) : "—"}</td>
                       )}
+                      {!data.valuesHidden && (
+                        <td className={`${CRM_TD} text-right tabular-nums hidden md:table-cell whitespace-nowrap`}>
+                          {c.mediaNow?.spend != null ? reais(c.mediaNow.spend) : <span className="text-crm-faint">—</span>}
+                          {c.mediaNow?.partial && <span className="block text-[10.5px] text-crm-amber">parcial</span>}
+                        </td>
+                      )}
+                      <td className={`${CRM_TD} hidden md:table-cell min-w-[9rem]`}>
+                        {c.mediaNow?.result ? (
+                          <>
+                            <span className="block">{c.mediaNow.result}</span>
+                            {c.mediaNow.costPerResult != null && (
+                              <span className="block text-[11px] text-crm-faint whitespace-nowrap">
+                                {c.mediaNow.costLabel} {reais(c.mediaNow.costPerResult)}
+                              </span>
+                            )}
+                          </>
+                        ) : (
+                          <span className="text-crm-faint">{c.intelligence ? "—" : "Sem Intelligence"}</span>
+                        )}
+                      </td>
                       <td className={`${CRM_TD} whitespace-nowrap`}>
                         {c.activeContracts === 0 ? (
                           <span className="text-crm-faint">Sem contrato vigente</span>
@@ -316,7 +349,7 @@ export default function CrmClientsView({
                           </>
                         )}
                       </td>
-                      <td className={`${CRM_TD} text-crm-dim hidden lg:table-cell`}>{c.startedOn ? brDay(c.startedOn) : "—"}</td>
+                      <td className={`${CRM_TD} text-crm-dim hidden xl:table-cell`}>{c.startedOn ? brDay(c.startedOn) : "—"}</td>
                     </tr>
                   );
                 })}

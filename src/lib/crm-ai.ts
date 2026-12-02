@@ -26,6 +26,7 @@ import { getCatalog } from "./crm-options";
 import { dashboardParams, getDashboard } from "./crm-dashboard";
 import { getClient } from "./crm-clients";
 import { getClientMedia } from "./crm-media";
+import { getClientMonthResult } from "./crm-client-results";
 import {
   CRM_CONSENT,
   clientStatusLabel,
@@ -252,7 +253,7 @@ async function dashboardAnalysis(s: CrmSession, p: Record<string, unknown>): Pro
   };
 }
 
-const MEDIA_LABEL: [keyof CrmMediaTotals, string, (v: number | null) => string][] = [
+const MEDIA_LABEL: [Exclude<keyof CrmMediaTotals, "objectives">, string, (v: number | null) => string][] = [
   ["spend", "Investimento", reais],
   ["impressions", "Impressões", (v) => (v === null ? "—" : int(v))],
   ["reach", "Alcance", (v) => (v === null ? "—" : int(v))],
@@ -267,7 +268,13 @@ const MEDIA_LABEL: [keyof CrmMediaTotals, string, (v: number | null) => string][
 async function clientAnalysis(s: CrmSession, clientId: string, month: string): Promise<Built> {
   if (!isMonth(month)) throw new CrmInputError("Mês inválido.");
   const prev = shiftMonth(month, -1);
-  const [client, catalog, media, mediaPrev] = await Promise.all([getClient(s, clientId), getCatalog(), getClientMedia(s, clientId, month), getClientMedia(s, clientId, prev)]);
+  const [client, catalog, media, mediaPrev, result] = await Promise.all([
+    getClient(s, clientId),
+    getCatalog(),
+    getClientMedia(s, clientId, month),
+    getClientMedia(s, clientId, prev),
+    getClientMonthResult(s, clientId, month),
+  ]);
   const label = (kind: string, id: string) => catalog.options.find((o) => o.kind === kind && o.id === id)?.label ?? id;
   const report = client.reports.find((r) => r.month === month) ?? null;
   const prevReport = client.reports.find((r) => r.month === prev) ?? null;
@@ -314,13 +321,35 @@ async function clientAnalysis(s: CrmSession, clientId: string, month: string): P
             )
           : [item("Nenhum", "—")],
       },
+      {
+        title: `Resultado do cliente em ${monthLabel(month)}`,
+        items:
+          result.salesCount === null && result.revenueCents === null && !result.success
+            ? [item("Não preenchido", "—")]
+            : [
+                item("Vendas no mês", result.salesCount !== null ? String(result.salesCount) : null),
+                item("Faturamento do cliente", result.revenueCents !== null ? money(result.revenueCents) : null),
+                item("Faturamento ÷ investimento", result.roas !== null ? `${result.roas.toFixed(1).replace(".", ",")}x` : null),
+                item("Custo por venda", result.costPerSale !== null ? reais(result.costPerSale) : null),
+                ...(result.success
+                  ? [
+                      item(
+                        "Retorno para a Legado (êxito)",
+                        `${result.success.closings} ${result.success.closings === 1 ? "fechamento" : "fechamentos"}${result.success.feeCents !== null ? ` · ${money(result.success.feeCents)}` : ""}`
+                      ),
+                    ]
+                  : []),
+                item("Observação", result.notes),
+              ],
+      },
       { title: `Acompanhamento de ${monthLabel(month)}`, items: reportItems(report) },
       { title: `Acompanhamento de ${monthLabel(prev)}`, items: reportItems(prevReport) },
       {
         title: `Indicadores de mídia de ${monthLabel(month)}`,
         items: t
           ? [
-              ...MEDIA_LABEL.filter(([k]) => t[k] !== null || k === "conversations").map(([k, name, fmt]) => item(name, fmt(t[k]))),
+              ...MEDIA_LABEL.filter(([k]) => t[k] !== null || k === "conversations").map(([k, name, fmt]) => item(name, fmt(t[k] ?? null))),
+              ...(t.objectives ?? []).map((o) => item(`Resultado (${o.label})`, [o.phrase, o.costPerResult !== null ? `${o.costLabel} ${reais(o.costPerResult)}` : null].filter(Boolean).join(" · "))),
               item("Fonte", `${media.latest!.source} · ${brDay(media.latest!.periodFrom)} a ${brDay(media.latest!.periodTo)} · sincronizado em ${brDateTime(media.latest!.syncedAt)}`),
             ]
           : [item("Não sincronizado", media.blocked ?? "—")],

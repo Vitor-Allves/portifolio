@@ -850,6 +850,20 @@ export type CrmMediaTotals = {
   cpc: number | null;
   cpm: number | null;
   costPerConversation: number | null;
+  /** Results by objective (dez/2026): each group with its own result and cost, as the Intelligence shows them. Absent in older syncs. */
+  objectives?: CrmMediaObjective[];
+};
+
+/** One objective group's result in the month ("Mensagens: 96 conversas iniciadas · R$ 12,30 por conversa"). Money null = hidden. */
+export type CrmMediaObjective = {
+  group: string;
+  label: string;
+  /** "96 conversas iniciadas", "Não disponível" */
+  phrase: string;
+  value: number | null;
+  costLabel: string;
+  costPerResult: number | null;
+  spend: number | null;
 };
 
 export type CrmMediaCampaign = {
@@ -895,6 +909,34 @@ export type CrmClientMedia = {
   latest: CrmMediaSync | null;
   /** Every sync of the month, newest first. */
   history: { id: string; syncedAt: string; syncedByName: string | null; periodTo: string; partial: boolean }[];
+  /** The automatic update failed this time (the numbers shown are the last ones read). */
+  refreshError?: string | null;
+  /** The Intelligence client was deactivated there: the client stays here, the numbers stop updating. */
+  revoked?: { label: string; revokedAt: string } | null;
+};
+
+/**
+ * Resultado do cliente no mês (v32): what the client sold and billed, typed
+ * by the team, next to the month's media and the success-fee closings.
+ */
+export type CrmClientMonthResult = {
+  month: string;
+  salesCount: number | null;
+  /** Faturamento do cliente no mês (centavos); null when not informed or hidden ("ver valores"). */
+  revenueCents: number | null;
+  notes: string | null;
+  updatedByName: string | null;
+  updatedAt: string | null;
+  canEdit: boolean;
+  valuesHidden: boolean;
+  /** Contrato por êxito: the month's closings (null when the client has no success contract). Money null when hidden. */
+  success: { closings: number; dealsCents: number | null; feeCents: number | null } | null;
+  /** The month's media investment (reais) from the latest reading; null when not read, outside the person's Intelligence access or hidden. */
+  spend: number | null;
+  /** Faturamento ÷ investimento. */
+  roas: number | null;
+  /** Investimento ÷ vendas (reais). */
+  costPerSale: number | null;
 };
 
 /** An Intelligence client that can be linked (within the person's Intelligence access). */
@@ -1146,6 +1188,21 @@ export type CrmClientRow = {
   decisionMakers: { id: string; name: string }[];
   tagIds: string[];
   createdAt: string;
+  /** The Intelligence client it mirrors; revokedAt when it was deactivated there (the client stays here, with a warning). */
+  intelligence: { label: string; revokedAt: string | null } | null;
+  /**
+   * The current month's media (Meta + Google, read by itself): the investment
+   * and the main result ("96 conversas iniciadas"). Null when not read yet or
+   * outside this person's Intelligence access; money null without "ver valores".
+   */
+  mediaNow: {
+    spend: number | null;
+    result: string | null;
+    costLabel: string | null;
+    costPerResult: number | null;
+    syncedAt: string;
+    partial: boolean;
+  } | null;
 };
 
 export type CrmClientEvent = {
@@ -1159,6 +1216,7 @@ export type CrmClientEvent = {
     | "note"
     | "report"
     | "intelligence"
+    | "month_result"
     | "onboarding"
     | "deliverable"
     | "satisfaction"

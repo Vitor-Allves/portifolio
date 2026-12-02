@@ -54,7 +54,7 @@ async function structure(name) {
   const cons = await query(name, `SELECT conname, pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE connamespace = 'public'::regnamespace ORDER BY 1`);
   return JSON.stringify({ cols, idx, cons });
 }
-const LATEST = 31;
+const LATEST = 32;
 
 // The task types v9 seeded (the rest of DEFAULT_OPTIONS.task_kind came with v13).
 const V9_TASK_KINDS = ["ligacao", "reuniao", "whatsapp", "email", "tarefa"];
@@ -63,8 +63,14 @@ const V9_TASK_KINDS = ["ligacao", "reuniao", "whatsapp", "email", "tarefa"];
 const V21_REASONS = ["preco", "desistencia", "sem_interesse", "contato_invalido", "desqualificado", "duplicado", "retornar", "aguardando_decisao", "aguardando_orcamento", "retomar_data"];
 const V9_REASON_LABELS = { sem_orcamento: "Sem orçamento", concorrente: "Escolheu outra empresa", sem_resposta: "Parou de responder", sem_perfil: "Sem perfil para o serviço", adiou: "Adiou o projeto", outro: "Outro" };
 
-// Back to v30: undo exactly what v31 (encerramento) added.
+// Back to v31: undo exactly what v32 (resultado do cliente no mês) added.
+async function downgradeToV31(name) {
+  await query(name, `DROP TABLE crm_client_month_results; DELETE FROM schema_migrations WHERE version = 32;`);
+}
+
+// Back to v30: undo exactly what v32 and v31 (encerramento) added.
 async function downgradeToV30(name) {
+  await downgradeToV31(name);
   await query(
     name,
     `DROP INDEX crm_contacts_ended_idx;
@@ -528,6 +534,24 @@ await downgradeToV30(db25);
 await query(db25, `UPDATE crm_options SET label = 'Sem retorno' WHERE kind = 'lost_reason' AND id = 'sem_resposta'`);
 migrate(db25, { VERCEL_ENV: "production" });
 ok((await query(db25, `SELECT label FROM crm_options WHERE kind = 'lost_reason' AND id = 'sem_resposta'`))[0].label === "Não respondeu", "v31: \"Sem retorno\" becomes \"Não respondeu\"");
+// v32: the month results start empty; one per client and month; no negative numbers.
+await downgradeToV31(db25);
+ok(migrate(db25, { VERCEL_ENV: "production" }).version === LATEST, `production upgrades v31 → v${LATEST}`);
+ok((await query(db25, `SELECT count(*)::int AS n FROM crm_client_month_results`))[0].n === 0, "v32: no month result invented");
+await query(db25, `INSERT INTO crm_client_month_results (client_id, month, sales_count, revenue_cents) VALUES ('cl-x', '2026-05-01', 3, 100000)`);
+let refusedDup = false;
+try {
+  await query(db25, `INSERT INTO crm_client_month_results (client_id, month, sales_count) VALUES ('cl-x', '2026-05-01', 1)`);
+} catch {
+  refusedDup = true;
+}
+let refusedNeg = false;
+try {
+  await query(db25, `INSERT INTO crm_client_month_results (client_id, month, sales_count) VALUES ('cl-x', '2026-06-01', -1)`);
+} catch {
+  refusedNeg = true;
+}
+ok(refusedDup && refusedNeg, "v32: one result per client and month, never negative");
 await admin(`DROP DATABASE IF EXISTS ${db25} WITH (FORCE)`);
 
 await admin(`DROP DATABASE IF EXISTS ${A} WITH (FORCE)`);
