@@ -5,8 +5,23 @@ import type { CampaignInsight } from "@/lib/meta-ads-types";
 import { objectiveLabel } from "@/lib/campaign-labels";
 import { formatCurrencyBRL, formatCompactNumber, formatPercent } from "@/lib/format";
 import { ctr, cpc, cpm, costPerConversation } from "@/lib/metrics";
+import { isGoogleAccountId } from "@/lib/google-ads-types";
 
-type RankingMetric = "spend" | "impressions" | "clicks" | "ctr" | "cpc" | "cpm" | "linkClicks" | "conversations" | "costPerConversation";
+type RankingMetric =
+  | "spend"
+  | "impressions"
+  | "clicks"
+  | "ctr"
+  | "cpc"
+  | "cpm"
+  | "linkClicks"
+  | "conversations"
+  | "costPerConversation"
+  | "googleConversions";
+
+/** Offered only while that platform has a campaign in the list. */
+const META_ONLY = new Set<RankingMetric>(["linkClicks", "conversations", "costPerConversation"]);
+const GOOGLE_ONLY = new Set<RankingMetric>(["googleConversions"]);
 
 const METRICS: { id: RankingMetric; label: string }[] = [
   { id: "spend", label: "Investimento" },
@@ -15,6 +30,7 @@ const METRICS: { id: RankingMetric; label: string }[] = [
   { id: "linkClicks", label: "Cliques no link" },
   { id: "conversations", label: "Conversa iniciada" },
   { id: "costPerConversation", label: "Custo/Conversa" },
+  { id: "googleConversions", label: "Conversões (Google)" },
   { id: "ctr", label: "CTR" },
   { id: "cpc", label: "CPC" },
   { id: "cpm", label: "CPM" },
@@ -34,6 +50,8 @@ function rankingValue(c: CampaignInsight, metric: RankingMetric): number | null 
       return c.conversations;
     case "costPerConversation":
       return costPerConversation(c);
+    case "googleConversions":
+      return c.googleConversions ?? null;
     case "ctr":
       return ctr(c);
     case "cpc":
@@ -54,6 +72,7 @@ function formatValue(value: number, metric: RankingMetric): string {
     case "clicks":
     case "linkClicks":
     case "conversations":
+    case "googleConversions":
       return formatCompactNumber(value);
     case "ctr":
       return formatPercent(value);
@@ -65,7 +84,12 @@ type RankingChartProps = { campaigns: CampaignInsight[] };
 const MAX_ROWS = 8;
 
 export default function RankingChart({ campaigns }: RankingChartProps) {
-  const [metric, setMetric] = useState<RankingMetric>("spend");
+  const [chosenMetric, setMetric] = useState<RankingMetric>("spend");
+  const hasMeta = campaigns.some((c) => !isGoogleAccountId(c.accountId));
+  const hasGoogle = campaigns.some((c) => isGoogleAccountId(c.accountId));
+  const offered = (id: RankingMetric) => (hasMeta || !META_ONLY.has(id)) && (hasGoogle || !GOOGLE_ONLY.has(id));
+  const metric: RankingMetric = offered(chosenMetric) ? chosenMetric : "spend";
+  const visibleMetrics = METRICS.filter((m) => offered(m.id));
   const [objectiveFilter, setObjectiveFilter] = useState<string>("all");
 
   const objectiveOptions = useMemo(() => {
@@ -90,7 +114,7 @@ export default function RankingChart({ campaigns }: RankingChartProps) {
       <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
         <h3 className="text-[13px] font-medium text-intel-text">Ranking de campanhas</h3>
         <div className="flex flex-wrap gap-1" role="group" aria-label="Selecionar métrica do ranking">
-          {METRICS.map((m) => (
+          {visibleMetrics.map((m) => (
             <button
               key={m.id}
               type="button"

@@ -23,6 +23,8 @@ type Column = {
   numeric: boolean;
   defaultVisible: boolean;
   value: (c: CampaignInsight) => number | string | null;
+  /** What the column sorts by when `value` is a phrase ("60,5 conversões"): the number behind it. */
+  sortValue?: (c: CampaignInsight) => number | null;
   render: (c: CampaignInsight) => string;
 };
 
@@ -39,6 +41,29 @@ const GOOGLE_COLUMN_IDS = new Set<ColumnId>([
   "searchImpressionShare",
   "searchBudgetLostImpressionShare",
   "searchRankLostImpressionShare",
+]);
+
+// Shown only while a Meta campaign is among the rows: a Google-only table
+// (a client with no Meta campaign) never shows columns that can only be "—".
+const META_COLUMN_IDS = new Set<ColumnId>([
+  "linkClicks",
+  "conversations",
+  "costPerConversation",
+  "reach",
+  "purchases",
+  "purchaseValue",
+  "roas",
+  "leads",
+  "addToCart",
+  "completeRegistrations",
+  "postEngagement",
+  "videoViews",
+  "videoCompletions",
+  "videoAvgWatchTimeSeconds",
+  "outboundClicks",
+  "uniqueClicks",
+  "estimatedAdRecallRate",
+  "estimatedAdRecallers",
 ]);
 
 const googleShare = (v: number | null | undefined) => (v == null ? "—" : formatPercent(v, 1));
@@ -87,6 +112,7 @@ const COLUMNS: Column[] = [
       const { value } = primaryResultFor(kind, c);
       return value === null ? null : primaryResultPhrase(kind, value);
     },
+    sortValue: (c) => primaryResultFor(primaryResultKind(c.objective), c).value,
     render: (c) => {
       const kind = primaryResultKind(c.objective);
       const { value } = primaryResultFor(kind, c);
@@ -418,7 +444,8 @@ function SortButton({
     <button
       type="button"
       onClick={() => onToggle(columnId)}
-      className={`inline-flex items-center gap-1 hover:text-intel-text transition-colors duration-200 ${numeric ? "flex-row-reverse" : ""}`}
+      title={`Ordenar por ${label}`}
+      className={`inline-flex items-center gap-1 hover:text-intel-text transition-colors duration-200 ${active ? "text-intel-text" : ""} ${numeric ? "flex-row-reverse" : ""}`}
     >
       <span>{label}</span>
       <svg
@@ -471,6 +498,8 @@ function ColumnFilterButton({
   numericRange,
   onChangeNumericRange,
   onClear,
+  sortDir,
+  onSort,
 }: {
   column: Column;
   isOpen: boolean;
@@ -481,7 +510,20 @@ function ColumnFilterButton({
   numericRange: NumericRange;
   onChangeNumericRange: (range: NumericRange) => void;
   onClear: () => void;
+  /** This column's current sort direction, null when the table is sorted by another column. */
+  sortDir: "asc" | "desc" | null;
+  onSort: (dir: "asc" | "desc") => void;
 }) {
+  const sortsByNumber = column.numeric || column.sortValue !== undefined;
+  const sortOptions: { dir: "asc" | "desc"; label: string }[] = sortsByNumber
+    ? [
+        { dir: "desc", label: "Maior → menor" },
+        { dir: "asc", label: "Menor → maior" },
+      ]
+    : [
+        { dir: "asc", label: "A → Z" },
+        { dir: "desc", label: "Z → A" },
+      ];
   const active = column.numeric ? numericRange.min !== null || numericRange.max !== null : selectedValues.size > 0;
   return (
     <div className="relative inline-flex">
@@ -490,13 +532,32 @@ function ColumnFilterButton({
         onClick={onToggleOpen}
         aria-expanded={isOpen}
         aria-haspopup="true"
-        aria-label={`Filtrar ${column.label}`}
+        aria-label={`Ordenar ou filtrar ${column.label}`}
         className="p-0.5 rounded hover:bg-white/[0.08] transition-colors duration-150"
       >
         <FilterIcon active={active} />
       </button>
       {isOpen && (
         <div className={`absolute z-30 top-full mt-2 w-56 py-2.5 normal-case ${column.numeric ? "left-0" : "right-0"} ${INTEL_POPOVER}`}>
+          <div className="px-3.5 pb-2.5 mb-2.5 border-b border-white/[0.06]">
+            <p className="mb-1.5 text-[10.5px] tracking-[0.08em] uppercase text-intel-text-dim">Ordenar</p>
+            <div className="flex gap-1.5" role="group" aria-label={`Ordenar ${column.label}`}>
+              {sortOptions.map((o) => (
+                <button
+                  key={o.dir}
+                  type="button"
+                  aria-pressed={sortDir === o.dir}
+                  onClick={() => onSort(o.dir)}
+                  className={`flex-1 text-[11.5px] px-2 py-1.5 rounded-lg border transition-colors duration-150 ${
+                    sortDir === o.dir ? "border-intel-cyan/50 bg-intel-cyan/[0.12] text-intel-text" : "border-white/[0.08] text-intel-text-dim hover:text-intel-text"
+                  }`}
+                >
+                  {o.label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <p className="px-3.5 mb-1.5 text-[10.5px] tracking-[0.08em] uppercase text-intel-text-dim">Filtrar</p>
           {column.numeric ? (
             <div className="px-3.5 space-y-2.5">
               <div>
@@ -573,9 +634,17 @@ type CampaignsTableProps = {
 
 export default function CampaignsTable({ campaigns, adSets, ads, comparisonByCampaignId, hiddenColumnIds, range }: CampaignsTableProps) {
   const hasGoogleRows = useMemo(() => campaigns.some(isGoogleRow), [campaigns]);
+  const hasMetaRows = useMemo(() => campaigns.some((c) => !isGoogleRow(c)), [campaigns]);
   const availableColumns = useMemo(
-    () => COLUMNS.filter((c) => !hiddenColumnIds.has(c.id) && (hasGoogleRows || !GOOGLE_COLUMN_IDS.has(c.id))),
-    [hiddenColumnIds, hasGoogleRows]
+    () =>
+      COLUMNS.filter(
+        (c) =>
+          !hiddenColumnIds.has(c.id) &&
+          (hasGoogleRows || !GOOGLE_COLUMN_IDS.has(c.id)) &&
+          // An empty table keeps every column (nothing to hide them for).
+          (hasMetaRows || !hasGoogleRows || !META_COLUMN_IDS.has(c.id))
+      ),
+    [hiddenColumnIds, hasGoogleRows, hasMetaRows]
   );
 
   const [search, setSearch] = useState("");
@@ -709,20 +778,27 @@ export default function CampaignsTable({ campaigns, adSets, ads, comparisonByCam
 
   const sorted = useMemo(() => {
     const column = sortColumn === "name" ? null : COLUMNS.find((c) => c.id === sortColumn) ?? null;
+    const keyOf = (c: CampaignInsight) => (column ? (column.sortValue ?? column.value)(c) : c.campaignName);
     const rows = [...filtered];
     rows.sort((a, b) => {
-      const va = column ? column.value(a) : a.campaignName;
-      const vb = column ? column.value(b) : b.campaignName;
-      let cmp: number;
-      if (va === null && vb === null) cmp = 0;
-      else if (va === null) cmp = 1;
-      else if (vb === null) cmp = -1;
-      else if (typeof va === "number" && typeof vb === "number") cmp = va - vb;
-      else cmp = String(va).localeCompare(String(vb), "pt-BR");
+      const va = keyOf(a);
+      const vb = keyOf(b);
+      // Rows without the metric ("—", "Não disponível") stay at the bottom
+      // in either direction — never on top of a "maior → menor" list.
+      if (va === null && vb === null) return 0;
+      if (va === null) return 1;
+      if (vb === null) return -1;
+      const cmp = typeof va === "number" && typeof vb === "number" ? va - vb : String(va).localeCompare(String(vb), "pt-BR");
       return sortDir === "asc" ? cmp : -cmp;
     });
     return rows;
   }, [filtered, sortColumn, sortDir]);
+
+  function sortBy(columnId: ColumnId | "name", dir: "asc" | "desc") {
+    setSortColumn(columnId);
+    setSortDir(dir);
+    setOpenFilterColumn(null);
+  }
 
   function toggleSort(columnId: ColumnId | "name") {
     if (sortColumn === columnId) {
@@ -832,7 +908,7 @@ export default function CampaignsTable({ campaigns, adSets, ads, comparisonByCam
           <table className="w-full min-w-[820px] border-collapse">
             <thead>
               <tr>
-                <th className={th}>
+                <th className={th} aria-sort={sortColumn === "name" ? (sortDir === "asc" ? "ascending" : "descending") : undefined}>
                   <SortButton
                     columnId="name"
                     label="Campanha"
@@ -843,7 +919,11 @@ export default function CampaignsTable({ campaigns, adSets, ads, comparisonByCam
                   />
                 </th>
                 {activeColumns.map((c) => (
-                  <th key={c.id} className={c.numeric ? thNum : th}>
+                  <th
+                    key={c.id}
+                    className={c.numeric ? thNum : th}
+                    aria-sort={sortColumn === c.id ? (sortDir === "asc" ? "ascending" : "descending") : undefined}
+                  >
                     <div className={`inline-flex items-center gap-1 ${c.numeric ? "flex-row-reverse" : ""}`}>
                       <SortButton
                         columnId={c.id}
@@ -863,6 +943,8 @@ export default function CampaignsTable({ campaigns, adSets, ads, comparisonByCam
                         numericRange={numericFilters.get(c.id) ?? EMPTY_RANGE}
                         onChangeNumericRange={(range) => setNumericRange(c.id, range)}
                         onClear={() => clearColumnFilter(c.id)}
+                        sortDir={sortColumn === c.id ? sortDir : null}
+                        onSort={(dir) => sortBy(c.id, dir)}
                       />
                     </div>
                   </th>

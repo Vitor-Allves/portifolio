@@ -296,12 +296,11 @@ export default function RankedEntityTable({ title, nameLabel, rows, csvFilePrefi
     list.sort((a, b) => {
       const va = column ? column.value(a) : a.name;
       const vb = column ? column.value(b) : b.name;
-      let cmp: number;
-      if (va === null && vb === null) cmp = 0;
-      else if (va === null) cmp = 1;
-      else if (vb === null) cmp = -1;
-      else if (typeof va === "number" && typeof vb === "number") cmp = va - vb;
-      else cmp = String(va).localeCompare(String(vb), "pt-BR");
+      // Rows without the metric stay at the bottom in either direction.
+      if (va === null && vb === null) return 0;
+      if (va === null) return 1;
+      if (vb === null) return -1;
+      const cmp = typeof va === "number" && typeof vb === "number" ? va - vb : String(va).localeCompare(String(vb), "pt-BR");
       return sortDir === "asc" ? cmp : -cmp;
     });
     return list;

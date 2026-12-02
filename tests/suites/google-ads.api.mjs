@@ -15,7 +15,12 @@
 // impression share, devices, regions and hours with the dataset; one
 // campaign's ad groups, keywords, search terms and ads only when it is opened
 // (/api/google-ads/campaign/, scoped like the dataset); keywords and search
-// terms in the PDF and in their own planilha — never read by the dashboard.
+// terms in the PDF and in their own planilha — never read by the dashboard
+// data itself. The Visão geral's "O que mais trouxe contatos no Google"
+// (/api/google-ads/top-terms/: searches and keywords with the most
+// conversions). A client with Google and no Meta campaign sees no empty Meta
+// block, tab, column or report. Campanhas sorts every column, empty values
+// last either way.
 import fs from "node:fs";
 import path from "node:path";
 import { BASE, FAKE_GRAPH_DIR, closeDb, launchBrowser, login, ok, shot, sql } from "../lib/helpers.mjs";
@@ -28,7 +33,7 @@ await sql(`UPDATE internal_users SET role = 'administrador_geral' WHERE id = 'u-
 const browser = await launchBrowser();
 const json = async (r) => ({ status: r.status(), body: await r.json().catch(() => null) });
 const { api: vitor } = await login(browser, "vitor", { open: false }); // Gestor
-const { api: joao } = await login(browser, "joao", { open: false }); // Comercial
+const { api: joao, ctx: joaoCtx } = await login(browser, "joao", { open: false }); // Comercial
 const { api: maria } = await login(browser, "maria", { open: false }); // Marketing
 const { api: admin } = await login(browser, "admin", { open: false }); // administrador geral
 const D = (q = "") => `${BASE}/api/meta-ads/campaigns/?since=2026-11-01&until=2026-11-30${q}`;
@@ -162,6 +167,24 @@ ok(injected.status === 404 && !calls().some((c) => /OR 1=1/.test(c.query)), "a c
 ok((await json(await vitor.get(DETAIL("gads_1111111111", "gads_1101", "since=2026-11-01'--&until=2026-11-30")))).status === 400, "dates are validated first");
 ok((await json(await vitor.get(DETAIL("act_111", "cmp-11")))).status === 404, "a Meta campaign isn't read here");
 
+// ---- O que mais trouxe contatos no Google ----
+const TOP = (q) => `${BASE}/api/google-ads/top-terms/?since=2026-11-01&until=2026-11-30&${q}`;
+r = await json(await vitor.get(TOP("accounts=gads_1111111111,gads_2222222222&campaigns=gads_1101,gads_1102,gads_2201")));
+ok(r.status === 200 && r.body.topTerms.ranksByConversions === true, `top searches and keywords load (${r.status} ${JSON.stringify(r.body?.error)})`);
+const top = r.body.topTerms;
+ok(
+  top.searchTerms.map((t) => t.text).join() === "energia solar sorocaba,quanto custa placa solar" && near(top.searchTerms[0].conversions, 99),
+  "searches ranked by conversions — the excluded one left out"
+);
+ok(top.keywords.map((t) => t.text).join() === "energia solar,instalação painel solar,placa solar preço" && top.keywords[0].detail === "BROAD", "keywords ranked by conversions, with match type");
+r = await json(await vitor.get(TOP("accounts=gads_1111111111,gads_2222222222&campaigns=gads_2201")));
+ok(r.status === 200 && r.body.topTerms.searchTerms.length === 0 && r.body.topTerms.keywords.length === 0, "only the campaigns on screen count");
+r = await json(await joao.get(TOP("accounts=gads_1111111111&campaigns=gads_1101")));
+ok(r.status === 200 && r.body.topTerms.searchTerms.length === 0 && r.body.topTerms.keywords.length === 0, "an account outside the person's access is never read for them");
+ok((await json(await vitor.get(TOP("accounts=gads_1111111111&campaigns=gads_1101%20OR%201=1")))).status === 400, "a campaign id that isn't one is refused");
+ok((await json(await vitor.get(`${BASE}/api/google-ads/top-terms/?since=2026-11-01'--&until=2026-11-30&accounts=gads_1111111111`))).status === 400, "dates validated first");
+ok((await json(await browser.newContext().then((ctx) => ctx.request.get(TOP("accounts=gads_1111111111"))))).status === 401, "no session, nothing");
+
 // ---- Usuários e acessos ----
 const adminPage = await (await admin.get(`${BASE}/intelligence/admin/`)).text();
 ok(adminPage.includes("Google Ads · Alta Tensão Solar - Google") && adminPage.includes("Google Ads · Conta Google sem acesso"), "Google accounts offered in Usuários e acessos, prefixed");
@@ -198,6 +221,11 @@ ok(await g.getByRole("region", { name: "Dispositivos (Google)" }).getByText("Cel
 ok(await g.getByRole("region", { name: "Regiões (Google)" }).getByText("São Paulo").isVisible(), "…regions");
 ok(await g.getByRole("region", { name: "Melhores horários (Google)" }).getByText("10h").isVisible(), "…best hours");
 ok(await split.getByRole("region", { name: "Google Ads" }).getByText("2,87x").isVisible(), "Por plataforma: Google's ROAS (R$ 7.590 ÷ R$ 2.645,50)");
+const topBlock = g.getByRole("region", { name: "O que mais trouxe contatos no Google" });
+await topBlock.getByText("energia solar sorocaba").waitFor();
+ok((await topBlock.getByText("99 conversões").isVisible()) && (await topBlock.getByText("curso energia solar").count()) === 0, "Visão geral: the searches that brought the most contacts");
+ok(await topBlock.getByRole("region", { name: "Palavras-chave" }).getByText("energia solar", { exact: true }).isVisible(), "…and the keywords");
+ok((await g.getByText("Público por idade (Meta)").count()) === 1, "with Meta campaigns too, Meta's blocks stay");
 await shot(g, "intelligence-meta-google-visao-geral");
 await action.scrollIntoViewIfNeeded();
 await shot(g, "intelligence-google-detalhado-visao-geral");
@@ -228,7 +256,45 @@ await panel.getByRole("tab", { name: /Anúncios/ }).click();
 ok(await panel.getByText(/Energia Solar em Sorocaba/).isVisible(), "…and the ad");
 await shot(g, "intelligence-google-campanha-anuncios");
 await panel.getByRole("button", { name: "Fechar", exact: true }).click();
+
+// Sorting: empty values ("—") stay last whichever way.
+const campaignTable = g.locator("table").filter({ has: g.getByRole("columnheader", { name: /Plataforma/ }) });
+const firstCells = async () => (await campaignTable.locator("tbody > tr > td:first-child").allInnerTexts()).map((t) => t.trim());
+await campaignTable.getByRole("button", { name: "Ordenar ou filtrar Conversões (Google)" }).click();
+await g.getByRole("button", { name: "Maior → menor" }).click();
+let order = await firstCells();
+ok(order[0] === "Pesquisa Energia Solar" && order.slice(-2).every((n) => /Odonto|Tráfego/.test(n)), `Campanhas: sorted by Google conversions, highest first, Meta rows last (${order.join(" / ")})`);
+await campaignTable.getByRole("button", { name: "Ordenar ou filtrar Conversões (Google)" }).click();
+await g.getByRole("button", { name: "Menor → maior" }).click();
+order = await firstCells();
+ok(order[0] === "Pesquisa Clínica" && order.slice(-2).every((n) => /Odonto|Tráfego/.test(n)), `…lowest first, and the rows without it still last (${order.join(" / ")})`);
+await campaignTable.getByRole("columnheader", { name: /Investimento/ }).first().getByRole("button", { name: "Investimento", exact: true }).click();
+order = await firstCells();
+ok(order[0] === "Pesquisa Energia Solar" && (await campaignTable.getByRole("columnheader", { name: /Investimento/ }).first().getAttribute("aria-sort")) === "descending", "…a click on the header sorts too");
 ok(errors.length === 0, `no page errors (${errors.join(" | ")})`);
+
+// ---- a client with Google and no Meta campaign ----
+// (Same session as joao's API calls above: the login rate limit allows only so many in a row.)
+const j = await joaoCtx.newPage();
+j.setDefaultTimeout(60_000);
+const joaoErrors = [];
+j.on("pageerror", (e) => joaoErrors.push(e.message));
+const joaoTopTerms = j.waitForResponse((res) => res.url().includes("/api/google-ads/top-terms/"));
+await j.goto(`${BASE}/intelligence/`);
+await j.getByText("Conversões (Google)").first().waitFor();
+await joaoTopTerms;
+ok((await j.getByText(/Público por idade|Público por gênero|Distribuição por plataforma|Melhores horários do período/).count()) === 0, "Google only: no empty Meta audience, distribution or hours blocks");
+ok((await j.getByText(/^(Conversa iniciada|Alcance|Cliques no link)/).count()) === 0, "…no Meta indicators or chart tabs");
+const evolution = j.getByRole("group", { name: "Selecionar métrica", exact: true });
+ok(await evolution.getByRole("button", { name: "Conversões (Google)" }).isVisible(), "…and Google's conversions as a line in Evolução");
+await j.getByRole("region", { name: "O que mais trouxe contatos no Google" }).waitFor({ state: "detached" });
+ok((await j.getByRole("region", { name: "O que mais trouxe contatos no Google" }).count()) === 0, "a campaign with no searches (like Performance Max) shows no empty searches block");
+await shot(j, "intelligence-so-google-visao-geral");
+await j.getByRole("navigation", { name: "Navegação principal" }).getByRole("button", { name: /Campanhas/ }).click();
+await j.getByText("Pesquisa Clínica").first().waitFor();
+ok((await j.getByRole("columnheader", { name: /Conversa iniciada|Alcance|Cliques no link/ }).count()) === 0, "Campanhas: no Meta-only columns");
+ok((await j.getByText(/^Conjuntos|^Melhores anúncios/).count()) === 0, "…no empty ad set and ad lists");
+ok(joaoErrors.length === 0, `no page errors (${joaoErrors.join(" | ")})`);
 
 // ---- reports: Meta + Google, Só Meta, Só Google ----
 const filters = (platforms) => ({
