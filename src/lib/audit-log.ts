@@ -43,6 +43,7 @@ export type AuditAction =
   | "crm.client_create"
   | "crm.client_update"
   | "crm.contract_change"
+  | "crm.payment"
   | "crm.report_export"
   | "crm.goals_change"
   | "crm.intelligence_link"

@@ -70,6 +70,12 @@ export function clientEventText(e: CrmClientEvent): string {
       const money = typeof p.value === "number" && typeof p.fee === "number" ? ` · contrato de ${formatBRL(p.value)} → êxito de ${formatBRL(p.fee)}` : "";
       return `Fechamento de ${brDay(str(p.closedOn))}${p.description ? ` (${str(p.description)})` : ""}${money}${p.terms ? ` · ${str(p.terms)}` : ""}`;
     }
+    case "payment": {
+      const ref = typeof p.refMonth === "string" ? ` · referente a ${str(p.refMonth).split("-").reverse().join("/")}` : "";
+      return `Pagamento de ${typeof p.value === "number" ? formatBRL(p.value) : ""} em ${brDay(str(p.paidOn))}${ref}${p.method ? ` · ${str(p.method)}` : ""}${p.notes ? ` · ${str(p.notes)}` : ""}`;
+    }
+    case "payment_removed":
+      return `Pagamento de ${typeof p.value === "number" ? formatBRL(p.value) : ""} (${brDay(str(p.paidOn))}) retirado da conta${p.reason ? `: ${str(p.reason)}` : ""}`;
     case "contract_win_removed":
       return `Fechamento de ${brDay(str(p.closedOn))} retirado da conta${p.reason ? `: ${str(p.reason)}` : ""}`;
     case "contract_edited":

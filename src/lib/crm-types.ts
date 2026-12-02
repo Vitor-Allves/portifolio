@@ -674,6 +674,10 @@ export type CrmDashboardMetrics = {
   finishedContacts: number;
   /** Proposals approved in the period (proposals module). */
   proposalsApproved: number;
+  /** Tempo médio de resposta in the period, in minutes (clock time): from a contact's first message waiting for us to our first reply that isn't a campaign; by whoever replied when filtered by owner. null = nothing answered. */
+  avgResponseMinutes: number | null;
+  /** How many of those waits were answered. */
+  answeredWaits: number;
 };
 
 export type CrmDashboard = {
@@ -1144,7 +1148,9 @@ export type CrmClientEvent = {
     | "satisfaction"
     | "contract_details"
     | "contract_win"
-    | "contract_win_removed";
+    | "contract_win_removed"
+    | "payment"
+    | "payment_removed";
   payload: Record<string, unknown>;
   userName: string | null;
   createdAt: string;
@@ -1209,3 +1215,51 @@ export function monthTitle(month: string): string {
 export function isMonth(value: unknown): value is string {
   return typeof value === "string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(value);
 }
+
+/** Recebimentos (v30): a payment a client made, typed by hand in Financeiro. */
+export const CRM_PAYMENT_METHODS = [
+  { id: "pix", label: "Pix" },
+  { id: "boleto", label: "Boleto" },
+  { id: "cartao", label: "Cartão" },
+  { id: "transferencia", label: "Transferência" },
+  { id: "dinheiro", label: "Dinheiro" },
+  { id: "outro", label: "Outro" },
+] as const;
+export type CrmPaymentMethod = (typeof CRM_PAYMENT_METHODS)[number]["id"];
+
+export type CrmPayment = {
+  id: string;
+  clientId: string;
+  clientName: string;
+  amountCents: number;
+  paidOn: string;
+  /** "YYYY-MM" */
+  refMonth: string;
+  method: string | null;
+  notes: string | null;
+  createdByName: string | null;
+  createdAt: string;
+  removedAt: string | null;
+  removedByName: string | null;
+  removeReason: string | null;
+};
+
+/** One client's month: what its monthly contracts expect and what was received for it. */
+export type CrmMonthlyDue = {
+  clientId: string;
+  clientName: string;
+  ownerName: string | null;
+  /** Sum of its monthly contracts in force that month; 0 when it has none (a payment for something else). */
+  expectedCents: number;
+  receivedCents: number;
+  /** pago | parcial | pendente | avulso (received without a monthly fee expected) */
+  status: "pago" | "parcial" | "pendente" | "avulso";
+};
+
+export type CrmPaymentsMonth = {
+  /** "YYYY-MM" */
+  month: string;
+  dues: CrmMonthlyDue[];
+  payments: CrmPayment[];
+  totals: { expectedCents: number; receivedCents: number; pendingCents: number };
+};

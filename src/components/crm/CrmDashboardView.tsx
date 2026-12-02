@@ -10,7 +10,7 @@ import {
   type CrmTeamMember,
 } from "@/lib/crm-types";
 import { CRM_ALERT, CRM_BTN_OUTLINE, CRM_FILTER, CRM_INPUT, CRM_LABEL, CRM_LINK_BTN, CRM_TD, CRM_TH } from "./crm-styles";
-import { PRESETS, dateTime, presetRange, relativeTime, shortDate, spDate, type Preset } from "./crm-format";
+import { PRESETS, dateTime, minutesLabel, presetRange, relativeTime, shortDate, spDate, type Preset } from "./crm-format";
 import { Mascot } from "./crm-brand";
 import { GoalsSummary } from "./CrmGoalsView";
 import CrmAnalysisDialog from "./CrmAnalysisDialog";
@@ -514,6 +514,14 @@ export default function CrmDashboardView({
               <Tile label="Novas oportunidades" value={String(c.newDeals)} now={c.newDeals} before={p.newDeals} onOpen={() => setRecords("deals")} />
               <Tile label="Reuniões agendadas" value={String(c.meetings)} now={c.meetings} before={p.meetings} note="tarefas do tipo Reunião" onOpen={() => setRecords("meetings")} />
               <Tile label="Propostas enviadas" value={String(c.proposals)} now={c.proposals} before={p.proposals} onOpen={() => setRecords("proposals")} />
+              <Tile
+                label="Tempo médio de resposta"
+                value={minutesLabel(c.avgResponseMinutes)}
+                now={c.avgResponseMinutes}
+                before={p.avgResponseMinutes}
+                goodWhenUp={false}
+                note={c.answeredWaits ? `${c.answeredWaits} ${c.answeredWaits === 1 ? "conversa respondida" : "conversas respondidas"}` : "nenhuma conversa respondida"}
+              />
               <Tile
                 label="Ganhos"
                 value={String(c.wonCount)}

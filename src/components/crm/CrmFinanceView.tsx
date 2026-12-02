@@ -11,6 +11,7 @@ import { formatBRL, type CrmTeamMember } from "@/lib/crm-types";
 import { CRM_ALERT, CRM_BTN_PRIMARY, CRM_FILTER, CRM_INPUT, CRM_LABEL, CRM_LINK_BTN, CRM_TD, CRM_TH } from "./crm-styles";
 import { PRESETS, presetRange, spDate, type Preset } from "./crm-format";
 import { useCatalog } from "./crm-catalog-context";
+import CrmPayments from "./CrmPayments";
 
 const brl = (c: number) => formatBRL(c) || "R$ 0";
 const day = (d: string) => d.split("-").reverse().join("/");
@@ -38,6 +39,7 @@ export default function CrmFinanceView({
   seeAll,
   canExport,
   canManageRules,
+  canRegisterPayments = false,
   version,
   now,
 }: {
@@ -46,6 +48,8 @@ export default function CrmFinanceView({
   seeAll: boolean;
   canExport: boolean;
   canManageRules: boolean;
+  /** Recebimentos: may register and take out payments (edits clients). */
+  canRegisterPayments?: boolean;
   version: number;
   now: number;
 }) {
@@ -111,6 +115,8 @@ export default function CrmFinanceView({
 
   return (
     <section aria-label="Financeiro comercial" className="space-y-5">
+      <CrmPayments canRegister={canRegisterPayments} version={version} now={now} />
+      <h3 className={`${CRM_LABEL} pt-3 border-t border-crm-line`}>Comercial</h3>
       <div className="flex flex-wrap items-center gap-2">
         <select value={preset} onChange={(e) => setPreset(e.target.value as Preset)} aria-label="Período" className={CRM_FILTER}>
           {PRESETS.map((o) => (

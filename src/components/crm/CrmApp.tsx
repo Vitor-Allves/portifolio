@@ -797,6 +797,7 @@ function CrmAppInner({
             seeAll={caps.seeTeamProductivity}
             canExport={caps.exportReports}
             canManageRules={caps.manageGoals}
+            canRegisterPayments={caps.editClients}
             version={dataVersion}
             now={now}
           />
