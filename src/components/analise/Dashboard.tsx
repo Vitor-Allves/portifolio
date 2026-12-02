@@ -31,7 +31,7 @@ import IntelligenceSidebar, { SECTIONS, type SectionId } from "./IntelligenceSid
 import IntelligenceTopBar from "./IntelligenceTopBar";
 import FilterBar from "./FilterBar";
 import KpiCard from "./KpiCard";
-import TrendChart, { type TrendMetric } from "./TrendChart";
+import TrendChart, { availableTrendMetric, type TrendMetric } from "./TrendChart";
 import SpendDistributionChart from "./SpendDistributionChart";
 import RankingChart from "./RankingChart";
 import BreakdownAnalysis, { AGE_ORDER, GENDER_ORDER, GENDER_LABEL, PLATFORM_LABEL, DEVICE_LABEL } from "./BreakdownAnalysis";
@@ -49,6 +49,7 @@ import type { ConsultantInfo } from "@/lib/consultant-whatsapp";
 import BudgetCard from "./BudgetCard";
 import PlatformSplit from "./PlatformSplit";
 import GoogleBreakdowns from "./GoogleBreakdowns";
+import GoogleTopTerms from "./GoogleTopTerms";
 import { matchesPlatform, platformOfAccount, sanitizePlatformFilter, type PlatformFilter } from "@/lib/ad-platforms";
 
 type DashboardProps = {
@@ -818,6 +819,8 @@ export default function Dashboard({
       hours: inView(data.google.hours),
     };
   }, [data.google, googleInView, googleCampaignsInView]);
+  const googleAccountIdsInView = useMemo(() => [...new Set(googleCampaignsInView.map((c) => c.accountId))], [googleCampaignsInView]);
+  const googleCampaignIdsInView = useMemo(() => googleCampaignsInView.map((c) => c.campaignId), [googleCampaignsInView]);
   // Meta's cost per conversation divides Meta's spend only (Google's spend
   // never buys a Meta conversation); same for its comparison and its daily
   // line in the trend chart.
@@ -1117,6 +1120,10 @@ export default function Dashboard({
   // read as a zero they aren't, and "cliques no link" would just repeat
   // "cliques" — they step aside instead.
   const metaInView = metaCampaignsInView.length > 0;
+  // A client (or filter) with Google campaigns and no Meta one: everything
+  // that only Meta reports steps aside instead of sitting there empty. With
+  // nothing on screen at all, the layout stays as it always was.
+  const showMeta = metaInView || !googleInView;
   const visibleKpis = metaInView || !googleInView ? kpis : kpis.filter((k) => !META_ONLY_KPIS.has(k.id));
   const kpisById = new Map(visibleKpis.map((k) => [k.id, k]));
   const primaryOrder = primaryKpiIds(filteredCampaigns);
@@ -1126,7 +1133,8 @@ export default function Dashboard({
 
   // Conversations exist only on Meta: their line (and their cost's) reads
   // Meta's days alone, so Google's spend never inflates a Meta cost.
-  const metaOnlyTrend = trendMetric === "conversations" || trendMetric === "costPerConversation";
+  const shownTrendMetric = availableTrendMetric(trendMetric, { meta: showMeta, google: googleInView });
+  const metaOnlyTrend = shownTrendMetric === "conversations" || shownTrendMetric === "costPerConversation";
   const metaComparisonDailyFiltered = useMemo(
     () => (data.comparison ? aggregateDailyByDate(data.comparison.daily, metaAccountIdsInView) : null),
     [data.comparison, metaAccountIdsInView]
@@ -1354,9 +1362,15 @@ export default function Dashboard({
                       </m.div>
                     )}
 
+                    {googleInView && (
+                      <m.div custom={6.8} initial="hidden" animate="visible" variants={fadeUp}>
+                        <GoogleTopTerms accountIds={googleAccountIdsInView} campaignIds={googleCampaignIdsInView} range={data.resolvedRange} />
+                      </m.div>
+                    )}
+
                     <div
                       className={
-                        hiddenSectionIds.has("insights")
+                        hiddenSectionIds.has("insights") || !showMeta
                           ? "grid grid-cols-1 gap-4"
                           : "grid grid-cols-1 lg:grid-cols-[1fr_360px] gap-4 items-stretch"
                       }
@@ -1365,11 +1379,12 @@ export default function Dashboard({
                         <TrendChart
                           current={trendCurrent}
                           comparison={trendComparison}
-                          metric={trendMetric}
+                          metric={shownTrendMetric}
                           onMetricChange={setTrendMetric}
+                          platforms={{ meta: showMeta, google: googleInView }}
                         />
                       </m.div>
-                      {!hiddenSectionIds.has("insights") && (
+                      {!hiddenSectionIds.has("insights") && showMeta && (
                         <m.div custom={8} initial="hidden" animate="visible" variants={fadeUp}>
                           <StrategicInsightsCompact
                             insights={insights}
@@ -1394,6 +1409,8 @@ export default function Dashboard({
                       </m.div>
                     </div>
 
+                    {showMeta && (
+                      <>
                     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                       <m.div custom={11} initial="hidden" animate="visible" variants={fadeUp}>
                         <BreakdownAnalysis
@@ -1450,6 +1467,8 @@ export default function Dashboard({
                     <m.div custom={18} initial="hidden" animate="visible" variants={fadeUp}>
                       <TopHoursTable segments={filteredHours} />
                     </m.div>
+                      </>
+                    )}
 
                     {googleBreakdownsInView && (
                       <m.div custom={19} initial="hidden" animate="visible" variants={fadeUp}>
@@ -1475,8 +1494,12 @@ export default function Dashboard({
                       hiddenColumnIds={hiddenColumnIds}
                       range={data.resolvedRange}
                     />
-                    <RankedEntityTable title="Conjuntos" nameLabel="Conjunto" rows={adSetRows} csvFilePrefix="conjuntos" />
-                    <RankedEntityTable title="Melhores anúncios" nameLabel="Anúncio" rows={adRows} csvFilePrefix="anuncios" />
+                    {showMeta && (
+                      <>
+                        <RankedEntityTable title="Conjuntos" nameLabel="Conjunto" rows={adSetRows} csvFilePrefix="conjuntos" />
+                        <RankedEntityTable title="Melhores anúncios" nameLabel="Anúncio" rows={adRows} csvFilePrefix="anuncios" />
+                      </>
+                    )}
                   </div>
                 )}
 
@@ -1488,11 +1511,18 @@ export default function Dashboard({
                       title="Análises estratégicas"
                       description="Leituras automáticas por regras estatísticas — trate como hipóteses a validar."
                     />
-                    <StrategicInsightsPanel
-                      insights={insights}
-                      onShowFlaggedCampaigns={showFlaggedCampaigns}
-                      isProcessing={isPending}
-                    />
+                    {showMeta ? (
+                      <StrategicInsightsPanel
+                        insights={insights}
+                        onShowFlaggedCampaigns={showFlaggedCampaigns}
+                        isProcessing={isPending}
+                      />
+                    ) : (
+                      <p className="rounded-2xl border border-white/[0.07] bg-intel-surface-1 p-5 text-[13px] text-intel-text-dim">
+                        As análises estratégicas leem as campanhas da Meta, e não há campanha da Meta neste filtro. Os números do Google Ads estão na
+                        Visão geral e em Campanhas.
+                      </p>
+                    )}
                   </div>
                 )}
 

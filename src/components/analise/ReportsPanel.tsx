@@ -334,7 +334,13 @@ export default function ReportsPanel({
   const reportPlatforms = platformChoice && platformChoice.base === platform ? platformChoice.value : platform;
   // The Google keywords/search terms sheet only when there are Google campaigns to read them from.
   const hasGoogleCampaigns = campaigns.some((c) => platformOfAccount(c.accountId) === "google") && reportPlatforms !== "meta";
-  const visiblePredefined = PREDEFINED_REPORTS.filter((r) => r.id !== "googleTerms" || hasGoogleCampaigns);
+  // Público e distribuição and Criativos e qualidade read Meta only: without
+  // a Meta campaign they could only come out empty.
+  const hasMetaCampaigns = campaigns.some((c) => platformOfAccount(c.accountId) === "meta") && reportPlatforms !== "google";
+  const META_ONLY_REPORTS = new Set<PredefinedReport["id"]>(["audience", "creative"]);
+  const visiblePredefined = PREDEFINED_REPORTS.filter(
+    (r) => (r.id !== "googleTerms" || hasGoogleCampaigns) && (!META_ONLY_REPORTS.has(r.id) || hasMetaCampaigns || !hasGoogleCampaigns)
+  );
   const setReportPlatforms = (value: PlatformFilter) => setPlatformChoice({ base: platform, value });
 
   const [templates, setTemplates] = useState<ReportTemplateSummary[] | null>(null);

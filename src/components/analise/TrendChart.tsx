@@ -10,8 +10,30 @@ export type TrendPoint = {
   clicks: number;
   linkClicks: number;
   conversations: number | null;
+  googleConversions?: number | null;
 };
-export type TrendMetric = "spend" | "impressions" | "clicks" | "ctr" | "cpc" | "cpm" | "linkClicks" | "conversations" | "costPerConversation";
+export type TrendMetric =
+  | "spend"
+  | "impressions"
+  | "clicks"
+  | "ctr"
+  | "cpc"
+  | "cpm"
+  | "linkClicks"
+  | "conversations"
+  | "costPerConversation"
+  | "googleConversions";
+
+/** Metrics that only exist on one platform — offered only while that platform is on screen. */
+const META_ONLY_TREND = new Set<TrendMetric>(["linkClicks", "conversations", "costPerConversation"]);
+const GOOGLE_ONLY_TREND = new Set<TrendMetric>(["googleConversions"]);
+
+/** The metric to draw: the chosen one, or Investimento when the chosen one's platform isn't on screen. */
+export function availableTrendMetric(metric: TrendMetric, platforms: { meta: boolean; google: boolean }): TrendMetric {
+  if (!platforms.meta && META_ONLY_TREND.has(metric)) return "spend";
+  if (!platforms.google && GOOGLE_ONLY_TREND.has(metric)) return "spend";
+  return metric;
+}
 
 const METRICS: { id: TrendMetric; label: string }[] = [
   { id: "spend", label: "Investimento" },
@@ -20,6 +42,7 @@ const METRICS: { id: TrendMetric; label: string }[] = [
   { id: "linkClicks", label: "Cliques no link" },
   { id: "conversations", label: "Conversa iniciada" },
   { id: "costPerConversation", label: "Custo/Conversa" },
+  { id: "googleConversions", label: "Conversões (Google)" },
   { id: "ctr", label: "CTR" },
   { id: "cpc", label: "CPC" },
   { id: "cpm", label: "CPM" },
@@ -39,6 +62,8 @@ function metricValue(p: TrendPoint, metric: TrendMetric): number {
       return p.conversations ?? 0;
     case "costPerConversation":
       return p.conversations !== null && p.conversations > 0 ? p.spend / p.conversations : 0;
+    case "googleConversions":
+      return p.googleConversions ?? 0;
     case "ctr":
       return p.impressions > 0 ? (p.clicks / p.impressions) * 100 : 0;
     case "cpc":
@@ -59,6 +84,7 @@ function formatMetric(value: number, metric: TrendMetric): string {
     case "clicks":
     case "linkClicks":
     case "conversations":
+    case "googleConversions":
       return formatCompactNumber(value);
     case "ctr":
       return formatPercent(value);
@@ -86,11 +112,17 @@ function niceMax(value: number): number {
 type TrendChartProps = {
   current: TrendPoint[];
   comparison: TrendPoint[] | null;
+  /** Already passed through availableTrendMetric. */
   metric: TrendMetric;
   onMetricChange: (metric: TrendMetric) => void;
+  /** Which platforms are on screen: a platform's own metrics are offered only while it is (default: Meta only, as before Google). */
+  platforms?: { meta: boolean; google: boolean };
 };
 
-export default function TrendChart({ current, comparison, metric, onMetricChange }: TrendChartProps) {
+export default function TrendChart({ current, comparison, metric, onMetricChange, platforms = { meta: true, google: false } }: TrendChartProps) {
+  const visibleMetrics = METRICS.filter(
+    (m) => (platforms.meta || !META_ONLY_TREND.has(m.id)) && (platforms.google || !GOOGLE_ONLY_TREND.has(m.id))
+  ).map((m) => (platforms.meta && platforms.google && META_ONLY_TREND.has(m.id) && m.id !== "linkClicks" ? { ...m, label: `${m.label} (Meta)` } : m));
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
 
@@ -175,7 +207,7 @@ export default function TrendChart({ current, comparison, metric, onMetricChange
       <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
         <h3 className="text-[13px] font-medium text-intel-text">Evolução no período</h3>
         <div className="flex flex-wrap gap-1" role="group" aria-label="Selecionar métrica">
-          {METRICS.map((m) => (
+          {visibleMetrics.map((m) => (
             <button
               key={m.id}
               type="button"
