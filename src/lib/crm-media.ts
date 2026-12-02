@@ -38,8 +38,10 @@ export const MEDIA_SOURCE = "ads";
 const SOURCE_LABEL: Record<string, string> = { meta_ads: "Meta Ads (Legado Intelligence)", ads: "Meta e Google Ads (Legado Intelligence)" };
 /** The panel reads the current month again when its numbers are older than this (the Intelligence itself reuses an answer for 15 min). */
 const AUTO_FRESH_MINUTES = 15;
-/** Clientes ativos refreshes, in the background, the current month of clients read longer ago than this. */
+/** Clientes ativos refreshes, in the background, the current month of clients read longer ago than this… */
 const BACKGROUND_STALE_HOURS = 6;
+/** …at most once every this many minutes for the whole system. */
+const BACKGROUND_EVERY_MINUTES = 2;
 /** A second sync of the same client and month within this window answers with the one just made (the Intelligence itself reuses Meta's answer for 15 min). */
 const SYNC_COOLDOWN_SECONDS = 60;
 
@@ -351,6 +353,15 @@ async function autoRefresh(c: LinkedClient, month: string): Promise<string | nul
  */
 export async function refreshStaleClientMedia(limit = 4): Promise<void> {
   const db = await getDb();
+  // One round at a time for the whole team: two people opening the list together don't read the same clients twice.
+  const due = await db.query(
+    `INSERT INTO crm_settings (key, value, updated_by_name) VALUES ('media_background', jsonb_build_object('at', now()), $1)
+     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()
+       WHERE (crm_settings.value->>'at')::timestamptz < now() - make_interval(mins => ${BACKGROUND_EVERY_MINUTES})
+     RETURNING key`,
+    [AUTO_NAME]
+  );
+  if (due.rows.length === 0) return;
   const month = todayBr().slice(0, 7);
   const { rows } = await db.query<LinkedClient>(
     `SELECT cl.id, cl.client_access_id, ca.label, ca.account_ids, ca.revoked_at

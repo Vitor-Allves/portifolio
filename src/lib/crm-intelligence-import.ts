@@ -18,9 +18,6 @@ import { requireCap, type CrmSession } from "./crm-access";
 import { auditClientCreated, createClientTx, type ClientActor } from "./crm-clients";
 import { listTeam } from "./crm";
 import { crmCapabilities } from "./crm-permissions";
-import type { PoolClient } from "pg";
-
-type Q = PoolClient;
 import { covers } from "./crm-media";
 import { companyKey, isCrmClientStatus } from "./crm-types";
 
@@ -164,8 +161,7 @@ const SYSTEM_NAME = "Sistema (Legado Intelligence)";
 export type MirrorResult = { created: number; linked: number; skipped: { label: string; reason: string }[] };
 
 /** The team member whose name matches the Intelligence consultant: the whole name, else a unique first name. */
-async function consultantOwner(q: Q, consultant: string | null, team: { id: string; name: string }[]): Promise<string | null> {
-  void q;
+function consultantOwner(consultant: string | null, team: { id: string; name: string }[]): string | null {
   const norm = (v: string) => v.normalize("NFD").replace(/[̀-ͯ]/g, "").trim().toLowerCase().replace(/\s+/g, " ");
   const name = consultant ? norm(consultant) : "";
   if (!name) return null;
@@ -231,7 +227,7 @@ export async function mirrorIntelligenceClients(): Promise<MirrorResult> {
         companyId = randomUUID();
         await q.query(`INSERT INTO crm_companies (id, name, name_key, status) VALUES ($1, $2, $3, 'cliente_ativo')`, [companyId, name, key]);
       }
-      const ownerId = await consultantOwner(q, ca.consultant_name, team);
+      const ownerId = consultantOwner(ca.consultant_name, team);
       const made = await createClientTx(q, system, { companyId, status: "ativo", startedOnUnknown: true, ownerId });
       await link(made.id);
       return { created: { id: made.id, name: made.companyName ?? name } };
