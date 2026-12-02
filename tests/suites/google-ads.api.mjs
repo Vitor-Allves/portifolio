@@ -245,6 +245,33 @@ ok((await g.getByText("Conversa iniciada (Meta)").count()) === 0 && (await g.get
 await g.getByLabel("Plataforma", { exact: true }).selectOption("all");
 await split.waitFor();
 
+// One client chosen: Campanha / Objetivo / Conjunto offer only what that client has (asked by Vitor, dez/2026).
+const optionTexts = async (pill) => {
+  await g.getByRole("button", { name: pill, exact: true }).click();
+  const texts = (await g.getByRole("listbox").getByRole("option").allInnerTexts()).map((t) => t.trim());
+  await g.getByRole("button", { name: pill, exact: true }).click();
+  return texts;
+};
+let campaignsOffered = await optionTexts("Campanha");
+ok(campaignsOffered.includes("Mensagens Odonto") && campaignsOffered.includes("Pesquisa Energia Solar"), "every client: every campaign offered");
+await g.getByRole("button", { name: "Todos os clientes", exact: true }).click();
+await g.getByRole("listbox").getByRole("button", { name: "Desmarcar todos" }).click();
+await g.getByRole("listbox").getByRole("option", { name: "Ribeiro Odonto - Meta" }).click();
+await g.getByRole("button", { name: "Ribeiro Odonto - Meta", exact: true }).click();
+campaignsOffered = await optionTexts("Campanha");
+ok(campaignsOffered.join() === "Mensagens Odonto,Tráfego site", `one client: only its campaigns (${campaignsOffered.join(" | ")})`);
+const objectivesOffered = await optionTexts("Objetivo");
+ok(objectivesOffered.length === 2 && !objectivesOffered.some((t) => /Google/.test(t)), `…only its objectives (${objectivesOffered.join(" | ")})`);
+await g.getByRole("button", { name: "Campanha", exact: true }).click();
+await g.getByRole("listbox").getByRole("option", { name: "Tráfego site" }).click();
+await g.getByRole("button", { name: "Mensagens Odonto", exact: true }).click();
+ok(await g.getByText("Campanha: Mensagens Odonto").isVisible(), "narrowing within the client: the chip names what's left");
+await shot(g, "intelligence-filtro-um-cliente");
+await g.getByRole("button", { name: "Limpar filtros" }).click();
+await g.getByRole("button", { name: "Todos os clientes", exact: true }).waitFor();
+campaignsOffered = await optionTexts("Campanha");
+ok(campaignsOffered.includes("Pesquisa Energia Solar") && (await g.getByText("Campanha: Mensagens Odonto").count()) === 0, "Limpar filtros: every client and every campaign again");
+
 await nav.getByRole("button", { name: /Campanhas/ }).click();
 await g.getByText("Pesquisa Energia Solar").first().waitFor();
 ok(await g.getByRole("columnheader", { name: /Plataforma/ }).first().isVisible(), "Campanhas: one list with a Plataforma column");

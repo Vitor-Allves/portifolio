@@ -41,6 +41,9 @@ export type FilterBarProps = {
   statusIds: Set<string>;
   onStatusIdsChange: (next: Set<string>) => void;
 
+  /** "Limpar filtros": when given, resets everything at once (the lists may show only part of what's selectable). */
+  onClearAll?: () => void;
+
   /** Filter keys ("campaign" | "adSet" | "objective" | "status" | "compare") hidden by the client's configured permissions — the admin always sees an empty set. */
   hiddenFilterIds: Set<string>;
 
@@ -80,6 +83,7 @@ export default function FilterBar({
   statusOptions,
   statusIds,
   onStatusIdsChange,
+  onClearAll,
   hiddenFilterIds,
   disabled,
   platform = "all",
@@ -155,6 +159,7 @@ export default function FilterBar({
   const hasActiveFilters = chips.length > 0;
 
   function clearAll() {
+    if (onClearAll) return onClearAll();
     onPlatformChange?.("all");
     onAccountIdsChange(new Set(accountOptions.map((o) => o.id)));
     onPeriodChange(defaultPeriod);
