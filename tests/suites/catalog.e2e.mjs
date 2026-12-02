@@ -9,7 +9,7 @@ const nav = (p) => p.getByRole("navigation", { name: "Seções do CRM" });
 // ---- Administrador: grouped menu + Personalização ----
 const { page: a } = await login(browser, "admin", { errors });
 for (const g of ["Visão geral", "Comercial", "Operação", "Administração"]) ok(await nav(a).getByRole("group", { name: g }).isVisible(), `menu group ${g}`);
-ok((await nav(a).getByRole("group", { name: "Comercial" }).getByRole("button").count()) === 6, "Comercial has 6 sections");
+ok((await nav(a).getByRole("group", { name: "Comercial" }).getByRole("button").count()) === 4, "Comercial has 4 sections (Propostas and Empresas left the menu)");
 await go(a, "Personalização");
 await a.getByRole("heading", { level: 1, name: "Personalização" }).waitFor();
 const origens = a.getByRole("list", { name: "Origens" });

@@ -1,8 +1,8 @@
 // Fase 4 · entrega 1 in the browser, on base + campaign fixtures: Conversas
 // with the response-time strip, the "Aguardando" view and badge; answering
 // takes the conversation; Atendimento tag; transfer with a notice in the
-// other person's bell; "Assumir e responder"; + Tarefa / + Oportunidade from
-// the conversation; Enter sends (Shift+Enter breaks the line, never a
+// other person's bell; "Assumir e responder"; + Tarefa from the conversation
+// (no opportunities there); Enter sends (Shift+Enter breaks the line, never a
 // takeover); the atendimento filter; phone and dark theme.
 import { go, inbound, launchBrowser, login, ok, shot, sql } from "../lib/helpers.mjs";
 
@@ -90,9 +90,11 @@ ok(await dlg.getByText("Eva Prado").isVisible(), "+ Tarefa opens the task form o
 await dlg.getByLabel("Título", { exact: true }).fill("Ligar para a Eva");
 await dlg.getByRole("button", { name: "Criar tarefa" }).click();
 await dlg.waitFor({ state: "detached" });
-await bar.getByRole("button", { name: "+ Oportunidade" }).click();
-await panel.getByLabel("Título da nova oportunidade").waitFor();
-ok(await panel.getByRole("button", { name: "Detalhes: Ligar para a Eva" }).isVisible(), "+ Oportunidade opens the new-opportunity form, the new task is listed");
+// No opportunities in the conversation (Vitor, dez/2026): only tasks.
+ok((await bar.getByRole("button", { name: "+ Oportunidade" }).count()) === 0, "no + Oportunidade in the conversation");
+await panel.getByRole("tab", { name: "Tarefas", exact: true }).click();
+await panel.getByRole("button", { name: "Detalhes: Ligar para a Eva" }).waitFor();
+ok((await panel.getByLabel("Título da nova oportunidade").count()) === 0, "the Tarefas tab lists the new task, no opportunity form");
 await panel.getByRole("tab", { name: "Conversa" }).click();
 
 // ---- filter: meus atendimentos ----

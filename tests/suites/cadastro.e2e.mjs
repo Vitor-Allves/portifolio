@@ -136,9 +136,12 @@ ok(true, "the history says so");
 await shot(g, "ev4-negociacao-paralela-historico");
 await ritaPanel.getByRole("button", { name: "Fechar painel" }).click();
 
-// ---- Company: phone and e-mail ----
-await go(g, "Empresas");
-await g.getByRole("row", { name: /Clínica Sol/ }).click();
+// ---- Company: phone and e-mail (reached from the active client: Empresas left the menu) ----
+await sql(`INSERT INTO crm_clients (id, company_id, status) VALUES ('cl-sol', 'co-sol', 'ativo')`);
+await go(g, "Clientes ativos");
+await g.getByRole("table", { name: "Clientes ativos" }).getByRole("button", { name: "Clínica Sol" }).click();
+const solClient = g.getByRole("dialog", { name: "Cliente Clínica Sol" });
+await solClient.getByRole("button", { name: "Abrir empresa" }).click();
 const coPanel = g.getByRole("dialog", { name: "Empresa Clínica Sol" });
 await coPanel.getByLabel("Telefone da empresa").fill("(15) 3333-4444");
 await coPanel.getByLabel("E-mail da empresa").fill("contato@clinicasol.com.br");

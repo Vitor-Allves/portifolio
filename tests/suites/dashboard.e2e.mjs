@@ -79,7 +79,7 @@ await g.getByLabel("Período", { exact: true }).selectOption("ano");
 await g.getByRole("region", { name: "Mês a mês" }).waitFor();
 ok(true, "a year shows month by month");
 // other sections still open
-for (const [label] of [["Funil"], ["Conversas"], ["Tarefas"], ["Agenda"], ["Contatos"], ["Empresas"], ["Painel"]]) {
+for (const [label] of [["Funil"], ["Conversas"], ["Tarefas"], ["Agenda"], ["Contatos"], ["Clientes ativos"], ["Painel"]]) {
   await nav.getByRole("button", { name: new RegExp(`^${label}`) }).click();
   await g.getByRole("heading", { level: 1, name: label }).waitFor();
 }
