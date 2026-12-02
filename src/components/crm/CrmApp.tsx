@@ -42,6 +42,7 @@ import { closeGroupLabel, type CrmCatalog } from "@/lib/crm-catalog";
 import CrmAgendaView from "./CrmAgendaView";
 import CrmTaskDialog, { type TaskDialogTarget, type TaskDraft } from "./CrmTaskDialog";
 import CrmReminderBell from "./CrmReminderBell";
+import CrmMessageAlerts, { CrmAlertSettings } from "./CrmMessageAlerts";
 import CrmAutomationsView from "./CrmAutomationsView";
 import CrmClientsView from "./CrmClientsView";
 import CrmClientPanel, { type ClientTab } from "./CrmClientPanel";
@@ -392,6 +393,22 @@ function CrmAppInner({
     setSelected({ contactId, tab, dealId });
   }, []);
 
+  // A message pop-up (or the browser notification): straight to the conversation.
+  const openConversation = useCallback(
+    (contactId: string) => {
+      setCompanyId(null);
+      setClientId(null);
+      setView("conversations");
+      if (isWide) {
+        setSelected(null);
+        setConversationId(contactId);
+      } else {
+        setSelected({ contactId, tab: "conversa", fromConversation: true });
+      }
+    },
+    [isWide]
+  );
+
   const openClient = useCallback((id: string, opts: { tab?: ClientTab; month?: string } = {}) => {
     setSelected(null);
     setCompanyId(null);
@@ -567,6 +584,7 @@ function CrmAppInner({
                 onOpenContact={(id) => openContact(id)}
                 onOpenClient={caps.viewClients ? (id) => openClient(id) : undefined}
                 onShowTasks={() => setView("tasks")}
+                settings={<CrmAlertSettings />}
               />
               <button type="button" onClick={() => setNewOpen(true)} aria-label="Novo contato" className={`${CRM_BTN_PRIMARY} shrink-0 gap-1`}>
                 <span aria-hidden="true">+</span>
@@ -1082,6 +1100,12 @@ function CrmAppInner({
           }}
         />
       )}
+
+      <CrmMessageAlerts
+        openContactId={conversationsBeside ? conversationId : selected?.contactId ?? null}
+        unreadConversations={unreadContacts}
+        onOpen={openConversation}
+      />
 
       {celebration && (
         <div
