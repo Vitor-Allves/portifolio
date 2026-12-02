@@ -5,7 +5,8 @@ import type { AdInsight, AdSetInsight, CampaignInsight, CampaignStatus, DateRang
 import type { CampaignColumnId } from "@/lib/client-permissions";
 import { objectiveLabel, statusLabel, ctaLabel, qualityRankingLabel } from "@/lib/campaign-labels";
 import { formatCurrencyBRL, formatDecimalCount, formatInteger, formatPercent, formatSignedPercent } from "@/lib/format";
-import { ctr, cpc, cpm, costPerConversation, costPerGoogleConversion, roas, pctChange, primaryResultKind, primaryResultFor, primaryResultPhrase } from "@/lib/metrics";
+import { ctr, cpc, cpm, costPerConversation, costPerGoogleConversion, roas, pctChange } from "@/lib/metrics";
+import { groupResult, objectiveGroupOf, resultPhrase } from "@/lib/objective-groups";
 import { PLATFORM_LABEL, platformOfAccount } from "@/lib/ad-platforms";
 import GoogleCampaignDetail from "./GoogleCampaignDetail";
 import { downloadCsv } from "@/lib/csv";
@@ -29,6 +30,7 @@ type Column = {
 };
 
 const isGoogleRow = (c: CampaignInsight) => platformOfAccount(c.accountId) === "google";
+const campaignResult = (c: CampaignInsight) => groupResult(objectiveGroupOf(c), [c]);
 
 // Shown only while a Google Ads campaign is among the rows (a Meta-only
 // table never grows empty Google columns).
@@ -107,28 +109,24 @@ const COLUMNS: Column[] = [
     label: "Resultado principal",
     numeric: false,
     defaultVisible: true,
+    // In the campaign's own unit (objective-groups.ts): "320 seguidores", "45 leads".
     value: (c) => {
-      const kind = primaryResultKind(c.objective);
-      const { value } = primaryResultFor(kind, c);
-      return value === null ? null : primaryResultPhrase(kind, value);
+      const r = campaignResult(c);
+      return r.value === null ? null : resultPhrase(r);
     },
-    sortValue: (c) => primaryResultFor(primaryResultKind(c.objective), c).value,
-    render: (c) => {
-      const kind = primaryResultKind(c.objective);
-      const { value } = primaryResultFor(kind, c);
-      if (kind === "undefined") return "Resultado não definido";
-      return value === null ? "Não disponível" : primaryResultPhrase(kind, value);
-    },
+    sortValue: (c) => campaignResult(c).value,
+    render: (c) => resultPhrase(campaignResult(c)),
   },
   {
     id: "costPerResult",
     label: "Custo por resultado",
     numeric: true,
     defaultVisible: true,
-    value: (c) => primaryResultFor(primaryResultKind(c.objective), c).costPerResult,
+    value: (c) => campaignResult(c).costPerResult,
     render: (c) => {
-      const { costPerResult } = primaryResultFor(primaryResultKind(c.objective), c);
-      return costPerResult === null ? "—" : formatCurrencyBRL(costPerResult);
+      const r = campaignResult(c);
+      if (r.costPerResult === null) return "—";
+      return r.group === "awareness" ? `${formatCurrencyBRL(r.costPerResult)} / mil` : formatCurrencyBRL(r.costPerResult);
     },
   },
   { id: "spend", label: "Investimento", numeric: true, defaultVisible: true, value: (c) => c.spend, render: (c) => formatCurrencyBRL(c.spend) },

@@ -65,6 +65,10 @@ export type CampaignInsight = {
   accountId: string;
   accountName: string;
   objective: string | null; // Meta's raw objective (e.g. "OUTCOME_TRAFFIC"), null when unavailable
+  /** What the campaign's ad sets optimize for (Meta's `optimization_goal`, e.g. "CONVERSATIONS", "PROFILE_VISIT") — decides the real objective group (objective-groups.ts). Absent/null when unknown. */
+  optimizationGoal?: string | null;
+  /** Meta's own "Resultados" for the campaign (the Ads Manager number) and what it counted; absent/null when Meta didn't send it. */
+  nativeResult?: { value: number; indicator: string | null } | null;
   status: CampaignStatus;
   spend: number;
   impressions: number;

@@ -12,6 +12,11 @@
 // act_111 (two campaigns), act_222 (one) and act_999 (always fails). Numbers
 // scale with the month asked (October = 10×, November = 11×) so a month's
 // sync is recognizable; every other report (breakdowns, daily, ads) is empty.
+// Each campaign's ad set says what it optimizes for (optimization_goal). Two
+// more campaigns — followers (with Meta's own "results": followers) and brand
+// awareness — deliver only in August 2026 (listed always, like a real
+// account's campaigns and ad sets), for the reports that separate results by
+// objective; no other month's numbers change.
 //
 // Google Ads (the Intelligence's Google Ads tab), under /gads: POST
 // /gads/token trades the test-only refresh token for an access token; POST
@@ -43,11 +48,20 @@ const AD_ACCOUNTS = [
 ];
 const CAMPAIGNS = {
   act_111: [
-    { id: "cmp-11", name: "Mensagens Odonto", objective: "OUTCOME_ENGAGEMENT", status: "ACTIVE", spend: 100, extra: 0.5, impressions: 10000, clicks: 200, link: 150, reach: 4000, conversations: 12 },
-    { id: "cmp-12", name: "Tráfego site", objective: "OUTCOME_TRAFFIC", status: "PAUSED", spend: 50, extra: 0, impressions: 5000, clicks: 100, link: 80, reach: 2000, conversations: null },
+    { id: "cmp-11", name: "Mensagens Odonto", objective: "OUTCOME_ENGAGEMENT", goal: "CONVERSATIONS", status: "ACTIVE", spend: 100, extra: 0.5, impressions: 10000, clicks: 200, link: 150, reach: 4000, conversations: 12 },
+    { id: "cmp-12", name: "Tráfego site", objective: "OUTCOME_TRAFFIC", goal: "LINK_CLICKS", status: "PAUSED", spend: 50, extra: 0, impressions: 5000, clicks: 100, link: 80, reach: 2000, conversations: null },
   ],
-  act_222: [{ id: "cmp-21", name: "Cadastros Sol", objective: "OUTCOME_LEADS", status: "ACTIVE", spend: 30, extra: 0, impressions: 3000, clicks: 60, link: 40, reach: 1000, conversations: 3 }],
+  act_222: [{ id: "cmp-21", name: "Cadastros Sol", objective: "OUTCOME_LEADS", goal: "LEAD_GENERATION", status: "ACTIVE", spend: 30, extra: 0, impressions: 3000, clicks: 60, link: 40, reach: 1000, conversations: 3 }],
 };
+const OBJECTIVE_CAMPAIGNS = {
+  act_111: [
+    { id: "cmp-13", name: "Seguidores Instagram", objective: "OUTCOME_ENGAGEMENT", goal: "PROFILE_AND_PAGE_ENGAGEMENT", status: "ACTIVE", spend: 20, extra: 0, impressions: 6000, clicks: 90, link: 0, reach: 3000, conversations: null, followers: 40 },
+  ],
+  act_222: [
+    { id: "cmp-22", name: "Reconhecimento Sol", objective: "OUTCOME_AWARENESS", goal: "REACH", status: "ACTIVE", spend: 10, extra: 0, impressions: 20000, clicks: 30, link: 10, reach: 8000, conversations: null },
+  ],
+};
+const campaignsOf = (node) => [...(CAMPAIGNS[node] ?? []), ...(OBJECTIVE_CAMPAIGNS[node] ?? [])];
 const ACCOUNT_REACH = { act_111: 5000, act_222: 1200 };
 
 /** GET /v21.0/... of the Marketing API, or null when it isn't one. */
@@ -59,17 +73,21 @@ function metaAds(url) {
   if (node === "biz-test" && !edge) return [200, { owned_ad_accounts: { data: AD_ACCOUNTS }, client_ad_accounts: { data: [] } }];
   if (!node.startsWith("act_")) return null;
   if (node === "act_999") return [400, { error: { message: "fake: account unavailable", code: 100 } }];
-  const camps = CAMPAIGNS[node] ?? [];
+  const camps = campaignsOf(node);
   if (edge === "campaigns") return [200, { data: camps.map((c) => ({ id: c.id, objective: c.objective, effective_status: c.status })) }];
+  if (edge === "adsets") {
+    return [200, { data: camps.map((c) => ({ id: `as-${c.id}`, campaign_id: c.id, optimization_goal: c.goal, name: `Conjunto ${c.name}`, effective_status: c.status })) }];
+  }
   if (edge !== "insights") return [200, { data: [] }];
   const range = JSON.parse(q.get("time_range") ?? "null");
   const f = range ? Number(range.since.slice(5, 7)) : 1;
   const plain = !q.get("breakdowns") && !q.get("time_increment") && !q.get("filtering");
   if (q.get("level") === "campaign" && plain) {
+    const delivering = range?.since?.startsWith("2026-08") ? camps : (CAMPAIGNS[node] ?? []);
     return [
       200,
       {
-        data: camps.map((c) => ({
+        data: delivering.map((c) => ({
           campaign_id: c.id,
           campaign_name: c.name,
           spend: String(c.spend * f + c.extra),
@@ -78,6 +96,8 @@ function metaAds(url) {
           inline_link_clicks: String(c.link * f),
           reach: String(c.reach * f),
           actions: c.conversations === null ? [] : [{ action_type: CONVERSATION, value: String(c.conversations * f) }],
+          // Meta's own "Resultados" (only the followers campaign has them here).
+          ...(c.followers ? { results: [{ indicator: "actions:instagram_profile_follow", values: [{ value: String(c.followers * f) }] }] } : {}),
         })),
       },
     ];

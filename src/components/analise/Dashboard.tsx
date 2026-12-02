@@ -16,10 +16,6 @@ import {
   costPerGoogleConversion,
   pctChange,
   aggregateDailyByDate,
-  primaryResultKind,
-  primaryResultFor,
-  PRIMARY_RESULT_LABEL,
-  type PrimaryResultKind,
 } from "@/lib/metrics";
 import { computeStrategicInsights } from "@/lib/strategic-insights";
 import { OBJECTIVE_NONE_KEY, filterCampaignsByIds, resolveIdFilter, toSavedIdFilter } from "@/lib/campaign-filters";
@@ -50,6 +46,7 @@ import BudgetCard from "./BudgetCard";
 import PlatformSplit from "./PlatformSplit";
 import GoogleBreakdowns from "./GoogleBreakdowns";
 import GoogleTopTerms from "./GoogleTopTerms";
+import { OBJECTIVE_GROUP_INFO, resultPhrase, resultsByObjectiveGroup } from "@/lib/objective-groups";
 import { matchesPlatform, platformOfAccount, sanitizePlatformFilter, type PlatformFilter } from "@/lib/ad-platforms";
 
 type DashboardProps = {
@@ -853,21 +850,9 @@ export default function Dashboard({
   // One card per result KIND actually present among the filtered campaigns
   // (never one combined number) — a lead and a conversation aren't
   // interchangeable units, so each kind sums only its own campaigns.
-  const resultsByObjective = useMemo(() => {
-    const byKind = new Map<PrimaryResultKind, CampaignInsight[]>();
-    for (const c of filteredCampaigns) {
-      const kind = primaryResultKind(c.objective);
-      if (kind === "undefined") continue;
-      const list = byKind.get(kind) ?? [];
-      list.push(c);
-      byKind.set(kind, list);
-    }
-    return [...byKind.entries()].map(([kind, campaigns]) => {
-      const kindTotals = sumTotals(campaigns);
-      const { value, costPerResult } = primaryResultFor(kind, kindTotals);
-      return { kind, label: PRIMARY_RESULT_LABEL[kind], value, costPerResult };
-    });
-  }, [filteredCampaigns]);
+  // One card per objective actually on screen (objective-groups.ts): each
+  // with its own result in its own unit — a follower is never added to a lead.
+  const resultsByObjective = useMemo(() => resultsByObjectiveGroup(filteredCampaigns), [filteredCampaigns]);
 
   function focusCampaign(campaignId: string | null) {
     setCampaignIds(campaignId ? new Set([campaignId]) : new Set(campaignOptions.map((o) => o.id)));
@@ -1348,13 +1333,20 @@ export default function Dashboard({
                         </p>
                         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
                           {resultsByObjective.map((r) => (
-                            <div key={r.kind} className="rounded-xl border border-white/[0.07] bg-intel-surface-1 px-4 py-3.5">
-                              <p className="text-[10px] tracking-[0.08em] uppercase text-intel-text-dim mb-1.5">{r.label}</p>
-                              <p className="text-[18px] font-semibold text-intel-text tabular-nums">
-                                {r.value === null ? "Não disponível" : r.kind === "googleConversions" ? formatDecimalCount(r.value) : formatInteger(r.value)}
-                              </p>
+                            <div
+                              key={r.group}
+                              role="group"
+                              aria-label={`Objetivo: ${OBJECTIVE_GROUP_INFO[r.group].label}`}
+                              className="rounded-xl border border-white/[0.07] bg-intel-surface-1 px-4 py-3.5"
+                            >
+                              <p className="text-[10px] tracking-[0.08em] uppercase text-intel-text-dim mb-1.5">{OBJECTIVE_GROUP_INFO[r.group].label}</p>
+                              <p className="text-[18px] font-semibold text-intel-text tabular-nums">{r.value === null ? "Não disponível" : resultPhrase(r)}</p>
                               <p className="mt-0.5 text-[12px] text-intel-text-dim tabular-nums">
-                                {r.costPerResult === null ? "—" : `${formatCurrencyBRL(r.costPerResult)} cada`}
+                                {r.costPerResult === null
+                                  ? `${formatCurrencyBRL(r.spend)} investidos`
+                                  : r.group === "awareness"
+                                    ? `${formatCurrencyBRL(r.costPerResult)} por mil pessoas`
+                                    : `${formatCurrencyBRL(r.costPerResult)} cada`}
                               </p>
                             </div>
                           ))}

@@ -580,6 +580,8 @@ async function getAccountCampaignInsights(
 
 type AdSetMetaNode = {
   id?: string;
+  campaign_id?: string;
+  optimization_goal?: string;
   name?: string;
   effective_status?: string;
   daily_budget?: string;
@@ -587,6 +589,8 @@ type AdSetMetaNode = {
   budget_remaining?: string;
 };
 type AdSetMeta = {
+  campaignId: string | null;
+  optimizationGoal: string | null;
   name: string;
   status: CampaignStatus;
   dailyBudget: number | null;
@@ -602,7 +606,7 @@ type AdSetMeta = {
 async function getAdSetMeta(account: MetaAdAccount, accessToken: string): Promise<Map<string, AdSetMeta>> {
   const data = await graphGet<{ data: AdSetMetaNode[] }>(
     `/${account.id}/adsets`,
-    { fields: "id,name,effective_status,daily_budget,lifetime_budget,budget_remaining", limit: "500" },
+    { fields: "id,campaign_id,optimization_goal,name,effective_status,daily_budget,lifetime_budget,budget_remaining", limit: "500" },
     accessToken
   );
 
@@ -610,6 +614,8 @@ async function getAdSetMeta(account: MetaAdAccount, accessToken: string): Promis
   for (const row of data.data ?? []) {
     if (!row.id) continue;
     map.set(row.id, {
+      campaignId: row.campaign_id ?? null,
+      optimizationGoal: row.optimization_goal ?? null,
       name: row.name ?? "Conjunto sem nome",
       status: normalizeStatus(row.effective_status),
       // See getCampaignMeta's own comment: these are in cents, unlike Insights' `spend`.
@@ -1259,6 +1265,72 @@ async function getAdQualityRankings(account: MetaAdAccount, period: Period, acce
   return map;
 }
 
+/** Each campaign's optimization goal: the one most of its ad sets use (under Meta's current objectives they all share it). */
+function goalByCampaign(adSetMeta: Map<string, AdSetMeta>): Map<string, string> {
+  const counts = new Map<string, Map<string, number>>();
+  for (const a of adSetMeta.values()) {
+    if (!a.campaignId || !a.optimizationGoal) continue;
+    const byGoal = counts.get(a.campaignId) ?? new Map<string, number>();
+    byGoal.set(a.optimizationGoal, (byGoal.get(a.optimizationGoal) ?? 0) + 1);
+    counts.set(a.campaignId, byGoal);
+  }
+  const out = new Map<string, string>();
+  for (const [campaignId, byGoal] of counts) {
+    out.set(campaignId, [...byGoal.entries()].sort((a, b) => b[1] - a[1])[0][0]);
+  }
+  return out;
+}
+
+/** Meta's "results" field, whatever shape it comes in: [{ indicator, values: [{ value }] }], { value }, or a bare number. */
+function parseNativeResult(raw: unknown): { value: number; indicator: string | null } | null {
+  const num = (v: unknown) => (typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : NaN);
+  if (typeof raw === "number" || typeof raw === "string") {
+    const value = num(raw);
+    return Number.isFinite(value) ? { value, indicator: null } : null;
+  }
+  const first = Array.isArray(raw) ? raw[0] : raw;
+  if (!first || typeof first !== "object") return null;
+  const node = first as { indicator?: unknown; value?: unknown; values?: unknown };
+  const indicator = typeof node.indicator === "string" ? node.indicator : null;
+  if (Array.isArray(node.values)) {
+    const v = node.values[0] as { value?: unknown } | undefined;
+    const value = num(v?.value);
+    return Number.isFinite(value) ? { value, indicator } : null;
+  }
+  const value = num(node.value);
+  return Number.isFinite(value) ? { value, indicator } : null;
+}
+
+// Meta's own per-campaign "Resultados" — read apart from everything else:
+// a field Meta might not accept for an account (or at all) must never take
+// the dashboard down. After Meta refuses the field once, this instance stops
+// asking. Logged either way, so the first production loads say which.
+let nativeResultsState: "unknown" | "works" | "refused" = "unknown";
+async function getAccountNativeResults(account: MetaAdAccount, period: Period, accessToken: string): Promise<Map<string, { value: number; indicator: string | null }>> {
+  const out = new Map<string, { value: number; indicator: string | null }>();
+  if (nativeResultsState === "refused") return out;
+  try {
+    const data = await graphGet<{ data: { campaign_id?: string; results?: unknown }[] }>(
+      `/${account.id}/insights`,
+      { level: "campaign", ...periodParams(period), fields: "campaign_id,results", limit: "500" },
+      accessToken
+    );
+    for (const row of data.data ?? []) {
+      const parsed = parseNativeResult(row.results);
+      if (row.campaign_id && parsed) out.set(row.campaign_id, parsed);
+    }
+    if (nativeResultsState === "unknown") {
+      nativeResultsState = "works";
+      console.info(`[meta-ads] native results read (${out.size} campaign(s); indicators: ${[...new Set([...out.values()].map((r) => r.indicator ?? "?"))].join(", ") || "none"})`);
+    }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    if (/\(#?100\)|invalid|not valid|nonexisting field|results/i.test(message)) nativeResultsState = "refused";
+    console.warn(`[meta-ads] native results unavailable: ${message}`);
+  }
+  return out;
+}
+
 async function fetchAccountPeriodData(
   account: MetaAdAccount,
   period: Period,
@@ -1283,7 +1355,7 @@ async function fetchAccountPeriodData(
     getAdMeta(account, accessToken).catch(() => new Map<string, AdMeta>()),
     getAdQualityRankings(account, period, accessToken).catch(() => new Map<string, AdQuality>()),
   ]);
-  const [campaigns, adSets, ads, daily, reach, audience, regions, platforms, placements, devices, countries, hours] = await Promise.all([
+  const [rawCampaigns, adSets, ads, daily, reach, audience, regions, platforms, placements, devices, countries, hours, nativeResults] = await Promise.all([
     getAccountCampaignInsights(account, period, campaignMeta, accessToken),
     getAccountAdSetInsights(account, period, adSetMeta, accessToken),
     getAccountAdInsights(account, period, adMeta, adQuality, accessToken),
@@ -1302,7 +1374,15 @@ async function fetchAccountPeriodData(
     getAccountDevices(account, period, accessToken).catch(() => []),
     getAccountCountries(account, period, accessToken).catch(() => []),
     getAccountHours(account, period, accessToken).catch(() => []),
+    getAccountNativeResults(account, period, accessToken),
   ]);
+  // What each campaign really aims for (objective-groups.ts).
+  const goals = goalByCampaign(adSetMeta);
+  const campaigns = rawCampaigns.map((c) => ({
+    ...c,
+    optimizationGoal: goals.get(c.campaignId) ?? null,
+    nativeResult: nativeResults.get(c.campaignId) ?? null,
+  }));
   return { campaigns, adSets, ads, daily, reach, audience, regions, platforms, placements, devices, countries, hours };
 }
 

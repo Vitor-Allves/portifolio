@@ -11,6 +11,7 @@ import { ctr, cpc, cpm, costPerConversation, costPerGoogleConversion, googleRoas
 import { PLATFORM_LABEL, platformOfAccount } from "@/lib/ad-platforms";
 import { rowsToCsv } from "@/lib/csv";
 import { getGoogleSearchInsights } from "@/lib/google-ads";
+import { OBJECTIVE_GROUP_INFO, groupResult, objectiveGroupOf, resultPhrase } from "@/lib/objective-groups";
 import { GOOGLE_MATCH_TYPE_LABEL, GOOGLE_SEARCH_TERM_STATUS_LABEL, type GoogleSegmentMetrics } from "@/lib/google-ads-types";
 import type { AdInsight, AdSetInsight, CampaignInsight } from "@/lib/meta-ads-types";
 import type { AllowedColumns } from "@/lib/pdf-report-core";
@@ -253,8 +254,11 @@ function buildCampaignsCsv(campaigns: CampaignInsight[], allowed: AllowedColumns
   if (originalNameById) header.push("Nome original");
   if (showPlatform) header.push("Plataforma");
   if (isAllowed(allowed, "account")) header.push("Conta");
-  if (isAllowed(allowed, "objective")) header.push(hasGoogle ? "Objetivo / tipo" : "Objetivo");
+  if (isAllowed(allowed, "objective")) header.push(hasGoogle ? "Objetivo / tipo" : "Objetivo", "Finalidade");
   if (isAllowed(allowed, "status")) header.push("Status");
+  // Each campaign's result in its own unit (objective-groups.ts): "320 seguidores", "45 leads".
+  header.push("Resultado");
+  if (isAllowed(allowed, "spend")) header.push("Custo por resultado");
   const metaCampaigns = campaigns.filter((c) => !isGoogleRow(c.accountId));
   const metricIds = [
     ...CAMPAIGN_METRIC_IDS.filter((id) => isAllowed(allowed, id) && (META_ONLY_IDS.has(id) ? hasMeta && isColumnPopulated(id, metaCampaigns) : isColumnPopulated(id, campaigns))),
@@ -270,8 +274,14 @@ function buildCampaignsCsv(campaigns: CampaignInsight[], allowed: AllowedColumns
     if (originalNameById) row.push(originalNameById.get(c.campaignId) ?? c.campaignName);
     if (showPlatform) row.push(PLATFORM_LABEL[google ? "google" : "meta"]);
     if (isAllowed(allowed, "account")) row.push(c.accountName);
-    if (isAllowed(allowed, "objective")) row.push(objectiveLabel(c.objective));
+    const group = objectiveGroupOf(c);
+    const result = groupResult(group, [c]);
+    if (isAllowed(allowed, "objective")) row.push(objectiveLabel(c.objective), OBJECTIVE_GROUP_INFO[group].label);
     if (isAllowed(allowed, "status")) row.push(statusLabel(c.status));
+    row.push(resultPhrase(result));
+    if (isAllowed(allowed, "spend")) {
+      row.push(result.costPerResult === null ? "—" : `${formatCurrencyBRL(result.costPerResult)}${group === "awareness" ? " por mil pessoas" : ""}`);
+    }
     for (const id of metricIds) row.push(google && META_ONLY_IDS.has(id) ? "—" : (metricCell(id, c) ?? "—"));
     for (const id of shareIds) row.push(google ? shareCell(c[id]) : "—");
     return row;
