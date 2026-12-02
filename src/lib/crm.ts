@@ -960,6 +960,11 @@ const MEDIA_LABEL: Record<string, string> = {
   location: "Localização",
 };
 
+/** What a message says in one line: its text, or the kind of media ("Áudio", "Imagem"…). */
+export function messagePreview(type: string, body: string | null, templateName: string | null): string {
+  return preview(type, body, templateName);
+}
+
 function preview(type: string, body: string | null, templateName: string | null): string {
   const text = body ?? (templateName ? `Modelo: ${templateName}` : MEDIA_LABEL[type] ?? "Mensagem");
   return text.slice(0, 140);

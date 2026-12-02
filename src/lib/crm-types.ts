@@ -469,6 +469,9 @@ export type CrmTaskEvent = { id: string; action: string; payload: Record<string,
 export type CrmReminders = { due: CrmTask[]; overdue: number };
 
 /** A notice in the bell (automações): a lead given to me, an alert, interest in a campaign. */
+/** A WhatsApp message that just arrived, for the pop-up and the browser notification (Avisos de mensagem). */
+export type CrmMessageAlert = { id: string; seq: number; contactId: string; contactName: string; preview: string; at: string };
+
 export type CrmBellNotice = { id: string; kind: string; title: string; body: string | null; contactId: string | null; clientId?: string | null; at: string };
 
 export type CrmContactDetail = CrmContactCard & {
