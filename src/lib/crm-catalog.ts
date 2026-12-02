@@ -40,10 +40,12 @@ export type StageOutcome = "open" | "won" | "lost";
 export type StageMeta = { probability: number; outcome: StageOutcome };
 /** Tabulação (especificação v1.0 evolução, item 5): the group of a closing reason. "positivo" is a won opportunity. */
 export const CLOSE_GROUPS = [
-  { id: "positivo", label: "Resultado positivo" },
-  { id: "negativo", label: "Perda comercial" },
-  { id: "sem_conversao", label: "Sem conversão" },
-  { id: "futuro", label: "Oportunidade futura" },
+  { id: "positivo", label: "Venda fechada" },
+  // Contato positivo (CPC): talked to the client, maybe sent a proposal, and lost.
+  { id: "negativo", label: "Venda perdida (houve contato)" },
+  // Never got to talk: didn't answer, wrong number, no interest from the start.
+  { id: "sem_conversao", label: "Sem contato (não respondeu)" },
+  { id: "futuro", label: "Retomar depois" },
 ] as const;
 export type CloseGroup = (typeof CLOSE_GROUPS)[number]["id"];
 export type LostCloseGroup = Exclude<CloseGroup, "positivo">;
@@ -51,7 +53,7 @@ export function isLostCloseGroup(v: unknown): v is LostCloseGroup {
   return v === "negativo" || v === "sem_conversao" || v === "futuro";
 }
 export function closeGroupLabel(id: string | null | undefined): string {
-  return CLOSE_GROUPS.find((g) => g.id === id)?.label ?? "Perda comercial";
+  return CLOSE_GROUPS.find((g) => g.id === id)?.label ?? "Venda perdida (houve contato)";
 }
 /** The result of a won opportunity (tabulação positiva). */
 export const WON_RESULTS = [
@@ -94,7 +96,7 @@ export const DEFAULT_OPTIONS: Record<OptionKind, Seed[]> = {
   lost_reason: [
     { id: "sem_orcamento", label: "Falta de orçamento", meta: { group: "negativo" } },
     { id: "concorrente", label: "Fechamento com concorrente", meta: { group: "negativo" } },
-    { id: "sem_resposta", label: "Sem retorno", meta: { group: "sem_conversao" } },
+    { id: "sem_resposta", label: "Não respondeu", meta: { group: "sem_conversao" } },
     { id: "sem_perfil", label: "Serviço incompatível", meta: { group: "negativo" } },
     { id: "adiou", label: "Momento inadequado", meta: { group: "negativo" } },
     { id: "outro", label: "Outro motivo", locked: true, meta: { group: "negativo" } },
@@ -108,6 +110,8 @@ export const DEFAULT_OPTIONS: Record<OptionKind, Seed[]> = {
     { id: "aguardando_decisao", label: "Aguardando decisão", meta: { group: "futuro" } },
     { id: "aguardando_orcamento", label: "Aguardando orçamento", meta: { group: "futuro" } },
     { id: "retomar_data", label: "Retomar em data programada", meta: { group: "futuro" } },
+    // v31: the client stopped answering after the proposal — a loss with contact, not "não respondeu".
+    { id: "parou_apos_proposta", label: "Parou de responder depois da proposta", meta: { group: "negativo" } },
   ],
   won_reason: [
     { id: "resultado", label: "Confiança nos resultados apresentados" },

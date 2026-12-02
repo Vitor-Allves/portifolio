@@ -566,6 +566,57 @@ WhatsApp está em [`whatsapp-crm-setup.md`](./whatsapp-crm-setup.md).
 
 ## Registro de alterações
 
+### Encerramento com tabulação (schema v31)
+
+Pedido do Vitor (dez/2026): quem tem mil contatos não pode ver todo mundo que
+já fechou ou perdeu misturado com quem ainda está em atendimento.
+
+- **Tipos de encerramento com nomes claros** (os mesmos quatro grupos de
+  antes, renomeados na tela, nos relatórios e nas exportações):
+  - **Venda fechada**;
+  - **Venda perdida (houve contato):** conversou com o cliente e/ou mandou
+    proposta e perdeu (preço, concorrente, desistência…). Ganha o motivo novo
+    **"Parou de responder depois da proposta"**;
+  - **Sem contato (não respondeu):** prospecção que nunca respondeu, número
+    inválido, sem interesse logo de cara, fora do perfil, duplicado. O "Sem
+    retorno" passa a se chamar **"Não respondeu"** (só onde ninguém tinha
+    renomeado);
+  - **Retomar depois:** com a data para voltar a falar (vira tarefa).
+- **"Encerrar o contato":** ao fechar ou perder uma oportunidade (no funil ou
+  no painel do contato), a caixinha vem marcada. Com ela, se o contato não
+  tiver outra oportunidade aberta, ele sai de Contatos, do funil e de
+  Conversas e vai para **Encerrados**; o atendimento termina (ninguém fica
+  atendendo) e as não lidas zeram. Desmarcada, nada muda para o contato.
+- **"Encerrar atendimento"** (na barra de atendimento da conversa): pergunta
+  como terminou. Com uma oportunidade aberta, segue para a tabulação dela
+  (sempre encerrando o contato); sem oportunidade aberta, pede o motivo e a
+  observação e grava no próprio contato. O antigo "Encerrar" (deixar a
+  conversa sem ninguém atendendo, sem tirar das listas) passa a se chamar
+  **"Liberar"**.
+- **Encerrados:** em Contatos (botão "Encerrados") e em Conversas
+  ("Encerradas"), com quando, como, o motivo e quem encerrou. O painel do
+  contato mostra o aviso "Atendimento encerrado" com **Reabrir**.
+- **Voltou:** quando um contato encerrado escreve de novo, ele volta sozinho
+  para as listas com a marca "Voltou" (por 7 dias). Se tinha sido venda
+  perdida, sem contato ou retomar depois, já volta com uma oportunidade nova
+  em "Novo lead"; se tinha sido venda fechada (é cliente), volta só a
+  conversa.
+- **Quem pode:** quem mexe no funil, nos contatos que pode trabalhar (o
+  Comercial, nos dele e nos sem dono).
+- **Painel:** "Perdidos" passa a contar só a **venda perdida com contato**; o
+  card novo **"Sem contato"** mostra os que não responderam. A conversão vira
+  vendas fechadas ÷ (fechadas + perdidas com contato), no Painel, nas metas e
+  no relatório de Tabulação. As campanhas continuam alcançando os
+  encerrados (um lead perdido pode ser chamado de volta). Nada some dos
+  números: as oportunidades guardam a tabulação como antes.
+- Banco v31: só acréscimos (sete colunas em `crm_contacts`, um índice, o
+  motivo novo; ninguém é encerrado pela atualização). Rotas: `PATCH
+  /api/crm/deals/[id]` com `closeContact`; `POST/DELETE
+  /api/crm/contacts/[id]/ending/` (encerrar sem oportunidade / reabrir);
+  `?ended=1` em Contatos e Conversas. Lógica em `src/lib/crm-ending.ts`.
+  Testes: `ending`; `schema` cobre a v31; `funnel` e `fields` com os nomes
+  novos.
+
 ### Aviso de mensagem nova
 
 Pedido do Vitor (dez/2026): saber na hora que chegou mensagem, em qualquer

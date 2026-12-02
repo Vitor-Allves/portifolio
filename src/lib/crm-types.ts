@@ -305,6 +305,14 @@ export type CrmContactCard = {
   attendantId: string | null;
   attendantName: string | null;
   attendantSince: string | null;
+  /** Encerrado (v31): out of the lists since then, with the tabulação (group, reason id, note) and who ended it. */
+  endedAt: string | null;
+  endedByName: string | null;
+  endedGroup: string | null;
+  endedReason: string | null;
+  endedNote: string | null;
+  /** Wrote again after being encerrado ("Voltou"). */
+  returnedAt: string | null;
 };
 
 /** A WhatsApp conversation in the Conversas list: the contact plus the funnel stages of its opportunities (the "tags"). */
@@ -368,7 +376,9 @@ export type CrmEventKind =
   /** Mensagem agendada (evolução v1.0): payload { action: scheduled|canceled|sent|failed, id, sendAt, kind, templateName, error }. */
   | "scheduled_message"
   /** LGPD (evolução v1.0): payload { action: anonymized }. */
-  | "lgpd";
+  | "lgpd"
+  /** Encerramento (dez/2026): payload { action: ended|reopened|returned, group, reason, note, previousGroup, newDeal }. */
+  | "ending";
 
 export type CrmEvent = {
   id: string;
@@ -662,9 +672,12 @@ export type CrmDashboardMetrics = {
   proposals: number;
   wonCount: number;
   wonValueCents: number;
+  /** Venda perdida with contact (the "negativo" group) — dez/2026. */
   lostCount: number;
   lostValueCents: number;
-  /** won / (won + lost); null with nothing closed. */
+  /** Closed without ever talking (sem contato / não respondeu). Not in the conversion. */
+  noContactCount: number;
+  /** won / (won + lost with contact); null with nothing closed. */
   conversion: number | null;
   /** Mean value of the won opportunities that have a value. */
   avgTicketCents: number | null;

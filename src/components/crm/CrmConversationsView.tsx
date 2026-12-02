@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { stageLabel, type CrmConversation, type CrmResponseStats, type CrmStage, type CrmTeamMember } from "@/lib/crm-types";
+import { closeGroupLabel } from "@/lib/crm-catalog";
 import { CRM_FILTER, CRM_INPUT, CRM_LINK_BTN, CRM_SEGMENT_TRACK, crmSegment } from "./crm-styles";
 import { chatTime, initials, minutesLabel, windowLabel } from "./crm-format";
 import { StageDot, TagChip, useCatalog } from "./crm-catalog-context";
@@ -80,6 +81,14 @@ function ConversationRow({ c, selected, now, currentUserId, onOpen }: { c: CrmCo
           {c.optedOutAt && (
             <span className="rounded-full border border-crm-red/25 bg-crm-red/10 px-2 py-0.5 text-[10.5px] font-semibold text-crm-red">Descadastrado</span>
           )}
+          {c.endedAt && (
+            <span className="rounded-full border border-crm-line bg-crm-sunken px-2 py-0.5 text-[10.5px] font-semibold text-crm-dim">Encerrada · {closeGroupLabel(c.endedGroup)}</span>
+          )}
+          {!c.endedAt && c.returnedAt && now - Date.parse(c.returnedAt) < 7 * 86_400_000 && (
+            <span title="Escreveu de novo depois de encerrado" className="rounded-full border border-crm-green/25 bg-crm-green/10 px-2 py-0.5 text-[10.5px] font-semibold text-crm-green">
+              Voltou
+            </span>
+          )}
           {attendanceTags.map((t) => (
             <TagChip key={t!.id} tag={t!} small />
           ))}
@@ -135,7 +144,7 @@ export default function CrmConversationsView({
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
   const { tagGroups, stages } = useCatalog();
-  const [show, setShow] = useState<"all" | "unread" | "waiting">("all");
+  const [show, setShow] = useState<"all" | "unread" | "waiting" | "ended">("all");
   const unreadOnly = show === "unread";
   const [stage, setStage] = useState("");
   const [owner, setOwner] = useState("all");
@@ -174,6 +183,7 @@ export default function CrmConversationsView({
     if (query) qs.set("q", query);
     if (show === "unread") qs.set("unread", "1");
     if (show === "waiting") qs.set("waiting", "1");
+    if (show === "ended") qs.set("ended", "1");
     if (stage) qs.set("stage", stage);
     if (attendant !== "all") qs.set("attendant", attendant);
     if (tagFilter) qs.set("tag", tagFilter);
@@ -266,7 +276,7 @@ export default function CrmConversationsView({
               className={`${CRM_INPUT} !rounded-full !py-1.5`}
             />
             <div className="flex flex-wrap items-center gap-2">
-              <div className={CRM_SEGMENT_TRACK} role="group" aria-label="Mostrar">
+              <div className={`${CRM_SEGMENT_TRACK} max-w-full overflow-x-auto [&>button]:whitespace-nowrap [&>button]:shrink-0`} role="group" aria-label="Mostrar">
                 <button type="button" aria-pressed={show === "all"} onClick={() => changeFilter(() => setShow("all"))} className={crmSegment(show === "all")}>
                   Todas
                 </button>
@@ -275,6 +285,15 @@ export default function CrmConversationsView({
                 </button>
                 <button type="button" aria-pressed={show === "waiting"} onClick={() => changeFilter(() => setShow("waiting"))} className={crmSegment(show === "waiting")}>
                   Aguardando
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={show === "ended"}
+                  onClick={() => changeFilter(() => setShow("ended"))}
+                  title="Atendimentos encerrados com tabulação: voltam sozinhos quando o contato escreve"
+                  className={crmSegment(show === "ended")}
+                >
+                  Encerradas
                 </button>
               </div>
               <select value={stage} onChange={(e) => changeFilter(() => setStage(e.target.value))} aria-label="Filtrar por etapa" className={`${CRM_FILTER} !text-[12px]`}>

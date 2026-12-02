@@ -54,7 +54,7 @@ async function structure(name) {
   const cons = await query(name, `SELECT conname, pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE connamespace = 'public'::regnamespace ORDER BY 1`);
   return JSON.stringify({ cols, idx, cons });
 }
-const LATEST = 30;
+const LATEST = 31;
 
 // The task types v9 seeded (the rest of DEFAULT_OPTIONS.task_kind came with v13).
 const V9_TASK_KINDS = ["ligacao", "reuniao", "whatsapp", "email", "tarefa"];
@@ -63,8 +63,21 @@ const V9_TASK_KINDS = ["ligacao", "reuniao", "whatsapp", "email", "tarefa"];
 const V21_REASONS = ["preco", "desistencia", "sem_interesse", "contato_invalido", "desqualificado", "duplicado", "retornar", "aguardando_decisao", "aguardando_orcamento", "retomar_data"];
 const V9_REASON_LABELS = { sem_orcamento: "Sem orçamento", concorrente: "Escolheu outra empresa", sem_resposta: "Parou de responder", sem_perfil: "Sem perfil para o serviço", adiou: "Adiou o projeto", outro: "Outro" };
 
-// Back to v29: undo exactly what v30 (recebimentos) added.
+// Back to v30: undo exactly what v31 (encerramento) added.
+async function downgradeToV30(name) {
+  await query(
+    name,
+    `DROP INDEX crm_contacts_ended_idx;
+     ALTER TABLE crm_contacts DROP COLUMN ended_at, DROP COLUMN ended_by, DROP COLUMN ended_by_name, DROP COLUMN ended_group, DROP COLUMN ended_reason, DROP COLUMN ended_note, DROP COLUMN returned_at;
+     DELETE FROM crm_options WHERE kind = 'lost_reason' AND id = 'parou_apos_proposta';
+     UPDATE crm_options SET label = 'Sem retorno' WHERE kind = 'lost_reason' AND id = 'sem_resposta' AND label = 'Não respondeu';
+     DELETE FROM schema_migrations WHERE version = 31;`
+  );
+}
+
+// Back to v29: undo exactly what v31 and v30 (recebimentos) added.
 async function downgradeToV29(name) {
+  await downgradeToV30(name);
   await query(name, `DROP TABLE crm_client_payments; DELETE FROM schema_migrations WHERE version = 30;`);
 }
 
@@ -371,7 +384,7 @@ ok(
 );
 ok(stagesV21.filter((r) => r.locked).map((r) => r.id).join(",") === "novo,ganho,perdido" && stagesV21.every((r) => r.color), "v21: Novo lead, Venda fechada and Venda perdida are fixed; every stage has a color");
 const reasonsV21 = Object.fromEntries((await query(B, `SELECT id, label, meta->>'group' AS g FROM crm_options WHERE kind = 'lost_reason'`)).map((r) => [r.id, r]));
-ok(Object.keys(reasonsV21).length === 17, `v21: sixteen closing reasons plus the team's own (${Object.keys(reasonsV21).length})`);
+ok(Object.keys(reasonsV21).length === 18, `v21 + v31: seventeen closing reasons plus the team's own (${Object.keys(reasonsV21).length})`);
 ok(reasonsV21.sem_orcamento.label === "Cliente sem verba" && reasonsV21.concorrente.label === "Fechamento com concorrente", "v21: a reason the team renamed keeps its name; the others take the spec's");
 ok(reasonsV21.sem_resposta.g === "sem_conversao" && reasonsV21.retornar.g === "futuro" && reasonsV21.preco.g === "negativo" && reasonsV21.faliu.g === "negativo", "v21: every reason has its tabulação group (the team's own: perda comercial)");
 const closedV21 = Object.fromEntries((await query(B, `SELECT id, stage, close_group, probability, closed_by, won_result FROM crm_deals WHERE id IN ('d-won', 'd-silent', 'd-custom', 'keep-deal')`)).map((r) => [r.id, r]));
@@ -503,6 +516,18 @@ try {
   refusedPay = true;
 }
 ok(refusedPay, "v30: a payment is above zero");
+// v31: no contact is ended by the upgrade; the new reason is a loss with contact; "Sem retorno" reads "Não respondeu" only where nobody renamed it.
+await downgradeToV30(db25);
+await query(db25, `UPDATE crm_options SET label = 'Sumiu' WHERE kind = 'lost_reason' AND id = 'sem_resposta'`);
+ok(migrate(db25, { VERCEL_ENV: "production" }).version === LATEST, `production upgrades v30 → v${LATEST}`);
+ok((await query(db25, `SELECT count(*)::int AS n FROM crm_contacts WHERE ended_at IS NOT NULL OR returned_at IS NOT NULL`))[0].n === 0, "v31: nobody is ended by the upgrade");
+const v31 = Object.fromEntries((await query(db25, `SELECT id, label, meta->>'group' AS g FROM crm_options WHERE kind = 'lost_reason' AND id IN ('parou_apos_proposta', 'sem_resposta')`)).map((r) => [r.id, r]));
+ok(v31.parou_apos_proposta?.g === "negativo" && v31.parou_apos_proposta.label === "Parou de responder depois da proposta", "v31: \"Parou de responder depois da proposta\" is a loss with contact");
+ok(v31.sem_resposta.label === "Sumiu" && v31.sem_resposta.g === "sem_conversao", "v31: a reason the team renamed keeps its name");
+await downgradeToV30(db25);
+await query(db25, `UPDATE crm_options SET label = 'Sem retorno' WHERE kind = 'lost_reason' AND id = 'sem_resposta'`);
+migrate(db25, { VERCEL_ENV: "production" });
+ok((await query(db25, `SELECT label FROM crm_options WHERE kind = 'lost_reason' AND id = 'sem_resposta'`))[0].label === "Não respondeu", "v31: \"Sem retorno\" becomes \"Não respondeu\"");
 await admin(`DROP DATABASE IF EXISTS ${db25} WITH (FORCE)`);
 
 await admin(`DROP DATABASE IF EXISTS ${A} WITH (FORCE)`);

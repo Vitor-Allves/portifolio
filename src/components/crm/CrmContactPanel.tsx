@@ -24,7 +24,8 @@ import type { CrmCapabilities } from "@/lib/crm-permissions";
 import CrmLostDialog from "./CrmLostDialog";
 import { CrmTransferBox } from "./CrmTransfers";
 import CrmFiles from "./CrmFiles";
-import { WON_RESULTS, closeGroupLabel } from "@/lib/crm-catalog";
+import { WON_RESULTS, closeGroupLabel, type LostCloseGroup } from "@/lib/crm-catalog";
+import CrmEndDialog from "./CrmEndDialog";
 import CrmStageDialog, { needsStageDialog } from "./CrmStageDialog";
 import { ServiceSelect, TemperatureChip, TemperatureSelect, brDay } from "./crm-fields";
 import CrmTagsEditor from "./CrmTagsEditor";
@@ -353,6 +354,10 @@ export default function CrmContactPanel({
   const [lostPending, setLostPending] = useState<string | null>(null);
   const [analysisOpen, setAnalysisOpen] = useState(false);
   const [stagePending, setStagePending] = useState<string | null>(null);
+  /** Encerrar atendimento (dez/2026): the "como terminou" dialog, then the opportunity's tabulação that always ends the contact. */
+  const [endOpen, setEndOpen] = useState(false);
+  const [forceEnd, setForceEnd] = useState(false);
+  const [lostGroup, setLostGroup] = useState<LostCloseGroup | undefined>(undefined);
   const [text, setText] = useState("");
   /** Enter was pressed on a conversation someone else attends: say how to take it over. */
   const [takeoverHint, setTakeoverHint] = useState(false);
@@ -561,6 +566,31 @@ export default function CrmContactPanel({
   const deal =
     detail?.deals.find((d) => d.id === dealPick) ?? detail?.deals.find((d) => !isClosedStage(d.stage)) ?? detail?.deals[0] ?? null;
   const nextTask = detail?.tasks.find((t) => !t.doneAt) ?? null;
+  const openDeal = detail?.deals.find((d) => !isClosedStage(d.stage)) ?? null;
+
+  async function endContact(fields: { group: string; reason: string; note: string }) {
+    const res = await fetch(`/api/crm/contacts/${contactId}/ending/`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(fields),
+    });
+    if (!res.ok) {
+      setActionError(await errorFrom(res, "Não foi possível encerrar o atendimento."));
+      return;
+    }
+    setEndOpen(false);
+    setActionError(null);
+    await load();
+    onChanged();
+  }
+
+  async function reopenContact() {
+    const res = await fetch(`/api/crm/contacts/${contactId}/ending/`, { method: "DELETE" });
+    if (!res.ok) return setActionError(await errorFrom(res, "Não foi possível reabrir."));
+    setActionError(null);
+    await load();
+    onChanged();
+  }
 
   async function patchDeal(body: Record<string, unknown>): Promise<boolean> {
     if (!deal) return false;
@@ -634,8 +664,16 @@ export default function CrmContactPanel({
                         <TagChips ids={detail.tagIds} max={4} />
                       </p>
                     )}
-                    {(detail.optedOutAt || detail.archivedAt) && (
+                    {(detail.optedOutAt || detail.archivedAt || detail.endedAt || (detail.returnedAt && now - Date.parse(detail.returnedAt) < 7 * 86_400_000)) && (
                       <p className="mt-1 flex flex-wrap gap-1.5">
+                        {detail.endedAt && (
+                          <span className="text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-crm-sunken text-crm-dim border border-crm-line">Encerrado</span>
+                        )}
+                        {!detail.endedAt && detail.returnedAt && now - Date.parse(detail.returnedAt) < 7 * 86_400_000 && (
+                          <span title="Escreveu de novo depois de encerrado" className="text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-crm-green/10 text-crm-green border border-crm-green/25">
+                            Voltou
+                          </span>
+                        )}
                         {detail.optedOutAt && (
                           <span className="text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-crm-red/10 text-crm-red border border-crm-red/25">Descadastrado</span>
                         )}
@@ -673,6 +711,22 @@ export default function CrmContactPanel({
                   onChanged();
                 }}
               />
+              {detail.endedAt && (
+                <div role="status" aria-label="Atendimento encerrado" className="rounded-xl border border-crm-line bg-crm-sunken px-3 py-2 text-[12px] flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <span className="min-w-0 flex-1">
+                    <strong className="font-semibold">Atendimento encerrado</strong> em {dateTime(detail.endedAt)}
+                    {detail.endedByName ? ` por ${detail.endedByName}` : ""} · {closeGroupLabel(detail.endedGroup)}
+                    {detail.endedReason ? ` · ${label(detail.endedGroup === "positivo" ? "won_reason" : "lost_reason", detail.endedReason)}` : ""}
+                    {detail.endedNote ? ` (${detail.endedNote})` : ""}
+                    <span className="block text-crm-dim">Fora de Contatos, do funil e de Conversas até escrever de novo.</span>
+                  </span>
+                  {caps.editPipeline && (
+                    <button type="button" onClick={() => void reopenContact()} className={`${CRM_LINK_BTN} !text-[12px]`}>
+                      Reabrir
+                    </button>
+                  )}
+                </div>
+              )}
               {deal ? (
                 <div className="rounded-xl border border-crm-line bg-crm-sunken px-2.5 py-2 space-y-1.5">
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -779,10 +833,15 @@ export default function CrmContactPanel({
                   deal={deal}
                   stage={stagePending}
                   canCustomize={caps.customize}
-                  onCancel={() => setStagePending(null)}
+                  endContact={forceEnd ? "force" : "ask"}
+                  onCancel={() => {
+                    setStagePending(null);
+                    setForceEnd(false);
+                  }}
                   onConfirm={async (fields) => {
                     const stage = stagePending;
                     setStagePending(null);
+                    setForceEnd(false);
                     if ((await patchDeal({ stage, ...fields })) && stage === "ganho") onWon?.(deal.title);
                   }}
                 />
@@ -791,10 +850,37 @@ export default function CrmContactPanel({
                 <CrmLostDialog
                   dealTitle={deal.title}
                   reopening={deal.stage === "ganho"}
-                  onCancel={() => setLostPending(null)}
+                  initialGroup={lostGroup}
+                  endContact={forceEnd ? "force" : "ask"}
+                  onCancel={() => {
+                    setLostPending(null);
+                    setForceEnd(false);
+                    setLostGroup(undefined);
+                  }}
                   onConfirm={async (fields) => {
                     setLostPending(null);
+                    setForceEnd(false);
+                    setLostGroup(undefined);
                     await patchDeal({ stage: "perdido", ...fields });
+                  }}
+                />
+              )}
+              {endOpen && (
+                <CrmEndDialog
+                  contactName={detail.name}
+                  hasOpenDeal={Boolean(openDeal)}
+                  onCancel={() => setEndOpen(false)}
+                  onEnd={endContact}
+                  onPick={(group) => {
+                    setEndOpen(false);
+                    if (!openDeal) return;
+                    setDealPick(openDeal.id);
+                    setForceEnd(true);
+                    if (group === "positivo") setStagePending("ganho");
+                    else {
+                      setLostGroup(group);
+                      setLostPending(openDeal.id);
+                    }
                   }}
                 />
               )}
@@ -903,8 +989,14 @@ export default function CrmContactPanel({
                       </select>
                     )}
                     {caps.sendWhatsApp && detail.attendantId && (detail.attendantId === currentUserId || caps.assignAnyOwner) && (
-                      <button type="button" disabled={busyAttendance} onClick={() => void attendance({ action: "end" })} className="text-[12px] text-crm-dim hover:text-crm-text">
-                        Encerrar
+                      <button
+                        type="button"
+                        disabled={busyAttendance}
+                        onClick={() => void attendance({ action: "end" })}
+                        title="Deixa a conversa sem ninguém atendendo (continua nas listas)"
+                        className="text-[12px] text-crm-dim hover:text-crm-text"
+                      >
+                        Liberar
                       </button>
                     )}
                     {(() => {
@@ -936,6 +1028,11 @@ export default function CrmContactPanel({
                       );
                     })()}
                     <span className="ml-auto flex items-center gap-3">
+                      {caps.editPipeline && !detail.endedAt && (
+                        <button type="button" onClick={() => setEndOpen(true)} className={`${CRM_LINK_BTN} !text-[12px]`}>
+                          Encerrar atendimento
+                        </button>
+                      )}
                       {onNewTask && caps.editPipeline && (
                         <button type="button" onClick={() => onNewTask({ contactId: detail.id, contactName: detail.name })} className={`${CRM_LINK_BTN} !text-[12px]`}>
                           + Tarefa

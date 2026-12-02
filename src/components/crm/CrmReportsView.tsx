@@ -253,19 +253,19 @@ function TabulationReport({
                     <thead className="border-y border-crm-line">
                       <tr>
                         <th className={CRM_TH}>Vendedor</th>
-                        <th className={`${CRM_TH} text-right`} title="Resultado positivo">
-                          Posit.
+                        <th className={`${CRM_TH} text-right`} title="Venda fechada">
+                          Fechadas
                         </th>
-                        <th className={`${CRM_TH} text-right`} title="Perda comercial">
-                          Perda
+                        <th className={`${CRM_TH} text-right`} title="Venda perdida (houve contato)">
+                          Perdidas
                         </th>
-                        <th className={`${CRM_TH} text-right`} title="Sem conversão">
-                          Sem conv.
+                        <th className={`${CRM_TH} text-right`} title="Sem contato (não respondeu)">
+                          Sem contato
                         </th>
-                        <th className={`${CRM_TH} text-right`} title="Oportunidade futura">
-                          Futura
+                        <th className={`${CRM_TH} text-right`} title="Retomar depois">
+                          Retomar
                         </th>
-                        <th className={`${CRM_TH} text-right`} title="Positivos ÷ (positivos + perdas comerciais + sem conversão)">
+                        <th className={`${CRM_TH} text-right`} title="Fechadas ÷ (fechadas + perdidas com contato)">
                           Conversão
                         </th>
                       </tr>

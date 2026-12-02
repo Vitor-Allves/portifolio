@@ -60,7 +60,7 @@ export async function GET(req: NextRequest) {
         ["Grupo", "Motivo", "Encerramentos", "Valor (R$)"],
         ...r.reasons.map((x) => [closeGroupLabel(x.group), reasonLabel(x.group, x.reason), String(x.count), money(x.valueCents)]),
         [],
-        ["Vendedor", "Positivo", "Perda comercial", "Sem conversão", "Oportunidade futura", "Conversão"],
+        ["Vendedor", "Venda fechada", "Venda perdida (houve contato)", "Sem contato (não respondeu)", "Retomar depois", "Conversão"],
         ...r.people.map((x) => [x.name, String(x.positivo), String(x.negativo), String(x.sem_conversao), String(x.futuro), pct(x.conversion)]),
         [],
         ["Encerrada em", "Oportunidade", "Contato", "Responsável", "Encerrada por", "Grupo", "Resultado", "Motivo", "Observação", "Retomar em", "Valor (R$)", "Origem", "Serviço"],
@@ -109,7 +109,7 @@ export async function GET(req: NextRequest) {
           {
             title: "Por vendedor",
             note: "Conversão = positivos ÷ (positivos + perdas comerciais + sem conversão). Oportunidades futuras não contam como perda.",
-            head: ["Vendedor", "Positivo", "Perda comercial", "Sem conversão", "Oportunidade futura", "Conversão"],
+            head: ["Vendedor", "Venda fechada", "Venda perdida (houve contato)", "Sem contato (não respondeu)", "Retomar depois", "Conversão"],
             rows: r.people.map((x) => [x.name, String(x.positivo), String(x.negativo), String(x.sem_conversao), String(x.futuro), pct(x.conversion)]),
             right: [1, 2, 3, 4, 5],
             empty: "Nenhum encerramento no período.",
