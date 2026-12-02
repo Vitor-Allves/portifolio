@@ -6,7 +6,7 @@
 // em campanha) and how many of my tasks are late. In-app only: it checks
 // while the CRM is open — nothing is sent by WhatsApp or e-mail.
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { CrmBellNotice, CrmReminders } from "@/lib/crm-types";
 import { CRM_LINK_BTN, CRM_POPOVER } from "./crm-styles";
 import { relativeTime, taskDueLabel } from "./crm-format";
@@ -19,6 +19,7 @@ export default function CrmReminderBell({
   onOpenContact,
   onOpenClient,
   onShowTasks,
+  settings,
 }: {
   /** Bumped after any change in the CRM: reload. */
   version: number;
@@ -27,6 +28,8 @@ export default function CrmReminderBell({
   /** A notice about a client (contract near its end) opens the client. */
   onOpenClient?: (clientId: string) => void;
   onShowTasks: () => void;
+  /** Shown at the bottom of the popover (Avisos de mensagem). */
+  settings?: ReactNode;
 }) {
   const [data, setData] = useState<CrmReminders & { notifications: CrmBellNotice[] }>({ due: [], overdue: 0, notifications: [] });
   const [open, setOpen] = useState(false);
@@ -191,6 +194,7 @@ export default function CrmReminderBell({
               </button>
             </footer>
           )}
+          {settings && <div className="border-t border-crm-line">{settings}</div>}
         </div>
       )}
     </div>
