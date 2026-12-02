@@ -15,12 +15,13 @@ await fetch(`${BASE}/api/proposta/aquecimento-aquecimento-aquecimento/decision/`
 
 // ---- a proposal sent before (made through the API) ----
 const { page: a, api: adminApi } = await login(browser, "admin", { errors });
-await adminApi.post(`${BASE}/api/crm/catalog/options/`, { data: { kind: "service", label: "Gestão de tráfego", meta: { referenceValue: "2.500", billing: "mensal" } } });
+const trafego = (await json(await adminApi.post(`${BASE}/api/crm/catalog/options/`, { data: { kind: "service", label: "Gestão de tráfego", meta: { referenceValue: "2.500", billing: "mensal" } } }))).body.option.id;
 const { page: j, api: joaoApi } = await login(browser, "joao", { errors, width: 1500 });
 const made = await json(await joaoApi.post(`${BASE}/api/crm/proposals/`, { data: { dealId: "d3" } }));
 ok(made.status === 201 && made.body?.id, `a proposal on Carla's opportunity (${made.status})`);
+await joaoApi.patch(`${BASE}/api/crm/proposals/${made.body.id}/`, { data: { title: "Crescimento digital", items: [{ serviceId: trafego, unitValue: "2.500" }] } });
 const sent = await json(await joaoApi.post(`${BASE}/api/crm/proposals/${made.body.id}/send/`, { data: { channel: "whatsapp" } }));
-ok(sent.status === 200 && sent.body.token, "…sent: the client's link exists");
+ok(sent.status === 200 && sent.body.token, `…sent: the client's link exists (${sent.status} ${JSON.stringify(sent.body?.error ?? "")})`);
 const link = `${BASE}/proposta/${sent.body.token}/`;
 
 // ---- the client, on the phone ----
