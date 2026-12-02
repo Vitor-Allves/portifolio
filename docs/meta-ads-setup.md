@@ -158,3 +158,33 @@ período de carência, pendente de acerto, etc.) é considerado.
   dá acesso de leitura a dados de investimento e desempenho reais dos
   clientes da agência. Nunca cole o token em código, commits, ou mensagens —
   apenas nas variáveis de ambiente da Vercel.
+
+## Resultados por objetivo
+
+Pedido do João e do Vitor (dez/2026): campanhas com objetivos diferentes
+nunca têm os resultados somados — um seguidor não é um lead, uma pessoa
+alcançada não é um clique.
+
+- **Qual é o objetivo de verdade:** a Meta chama de "Engajamento" campanhas
+  de mensagens, de seguidores, de engajamento com publicação e de vídeo. O
+  Intelligence lê o que os conjuntos de anúncios da campanha otimizam
+  (`optimization_goal`) e classifica cada campanha em: Mensagens, Geração de
+  leads, Vendas, Tráfego, Seguidores e perfil, Engajamento, Visualizações de
+  vídeo, Reconhecimento de marca, Aplicativo ou Outros
+  (`src/lib/objective-groups.ts`). Sem essa informação, vale o objetivo da
+  campanha.
+- **O resultado de cada objetivo:** conversas iniciadas, leads, compras,
+  cliques no link, engajamentos, visualizações, pessoas alcançadas (custo
+  por mil). Para seguidores, aplicativo e outros, onde não há uma métrica
+  própria, vale o "Resultado" da própria Meta (o mesmo número do
+  Gerenciador de Anúncios), lido numa chamada separada que, se a Meta
+  recusar, não derruba o painel — o resultado aparece "Não disponível",
+  nunca um número de outro tipo. O log do Vercel diz qual dos dois
+  aconteceu (`[meta-ads] native results read` ou `... unavailable`).
+- **Onde aparece:** os cartões "Resultados por objetivo" da Visão geral, as
+  colunas "Resultado principal" e "Custo por resultado" de Campanhas, a
+  planilha de campanhas (colunas Finalidade, Resultado e Custo por
+  resultado) e o PDF. Com mais de um objetivo, o PDF mostra no topo só o
+  que soma (investimento, impressões, cliques, CTR, CPC, CPM, alcance), em
+  seguida a tabela "Resultados por objetivo" e uma parte para cada objetivo
+  com as suas campanhas; o Simplificado lista uma frase por objetivo.
