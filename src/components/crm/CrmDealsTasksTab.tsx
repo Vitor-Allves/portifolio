@@ -370,6 +370,7 @@ export default function CrmDealsTasksTab({
   clients,
   canAuthorizeParallel = false,
   onOpenProposal,
+  tasksOnly = false,
 }: {
   detail: CrmContactDetail;
   /** Profiles that can't touch the funnel (Marketing) see opportunities and tasks without editing them. */
@@ -390,6 +391,8 @@ export default function CrmDealsTasksTab({
   canAuthorizeParallel?: boolean;
   /** Opens a proposal (Propostas). */
   onOpenProposal?: (id: string) => void;
+  /** Only the tasks (the panel opened from Conversas): no opportunities, no diagnóstico. */
+  tasksOnly?: boolean;
 }) {
   const { label, stageDot } = useCatalog();
   const [error, setError] = useState<string | null>(null);
@@ -446,6 +449,7 @@ export default function CrmDealsTasksTab({
         </div>
       )}
 
+      {!tasksOnly && (
       <section className="space-y-2">
         <div className="flex items-center justify-between">
           <h3 className={CRM_LABEL}>Oportunidades</h3>
@@ -545,15 +549,17 @@ export default function CrmDealsTasksTab({
         {selected && onOpenProposal && <CrmDealProposals key={`p-${selected.id}`} dealId={selected.id} closed={isClosedStage(selected.stage)} canCreate={!readOnly} onOpen={onOpenProposal} />}
       </section>
 
-      <CrmDiagnosisSection contactId={detail.id} deals={detail.deals} canEdit={!readOnly} onSaved={() => void onReload()} />
+      )}
+
+      {!tasksOnly && <CrmDiagnosisSection contactId={detail.id} deals={detail.deals} canEdit={!readOnly} onSaved={() => void onReload()} />}
 
       <section className="space-y-2">
         <h3 className={CRM_LABEL}>Tarefas</h3>
         {!readOnly && (
           <NewTaskForm
             contactId={detail.id}
-            deals={detail.deals.filter((d) => !isClosedStage(d.stage) || d.id === selectedDealId)}
-            defaultDealId={selectedDealId}
+            deals={tasksOnly ? [] : detail.deals.filter((d) => !isClosedStage(d.stage) || d.id === selectedDealId)}
+            defaultDealId={tasksOnly ? null : selectedDealId}
             team={team}
             defaultOwnerId={team.some((m) => m.id === currentUserId) ? currentUserId : ""}
             send={send}

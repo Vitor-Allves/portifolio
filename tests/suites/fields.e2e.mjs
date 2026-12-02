@@ -3,7 +3,7 @@
 // result, negotiated value, reason and observation),
 // the funnel card and filters, contact fields and follow-up, companies with
 // CNPJ/situação/responsável, phone and dark theme.
-import { BASE, go, launchBrowser, login, ok, shot } from "../lib/helpers.mjs";
+import { BASE, closeDb, go, launchBrowser, login, ok, shot, sql } from "../lib/helpers.mjs";
 
 const browser = await launchBrowser();
 const errors = [];
@@ -103,18 +103,22 @@ const after = await g.locator("[role='button'][aria-label^='Abrir ']").count();
 ok(after < before, `period filter (entered in the last 7 days) narrows the board (${before} → ${after})`);
 await g.getByLabel("Filtrar por período").selectOption("all");
 
-// ---- companies ----
-await go(g, "Empresas");
-await g.getByRole("button", { name: "+ Nova empresa" }).click();
-await g.getByLabel("Nome da empresa").fill("Clínica Sorriso");
-await g.getByLabel("CNPJ").fill("11.222.333/0001-80");
-await g.getByRole("button", { name: "Criar empresa" }).click();
-await g.getByText(/CNPJ inválido/).waitFor();
-ok(true, "invalid CNPJ refused on screen");
-await g.getByLabel("CNPJ").fill("11.222.333/0001-81");
-await g.getByRole("button", { name: "Criar empresa" }).click();
+// ---- companies (reached from the active client: Empresas left the menu) ----
+await go(g, "Clientes ativos");
+await g.getByRole("button", { name: "+ Novo cliente" }).click();
+const nc = g.getByRole("form", { name: "Novo cliente" });
+await nc.getByLabel("Buscar empresa").fill("Clínica Sorriso");
+await nc.getByRole("button", { name: /Cadastrar "Clínica Sorriso"/ }).click();
+await nc.getByRole("button", { name: "Cadastrar cliente" }).click();
+const cp = g.getByRole("dialog", { name: "Cliente Clínica Sorriso" });
+await cp.getByRole("button", { name: "Abrir empresa" }).click();
 const co = g.getByRole("dialog", { name: "Empresa Clínica Sorriso" });
 await co.waitFor();
+await co.getByLabel("CNPJ").fill("11.222.333/0001-80");
+await co.getByRole("button", { name: "Salvar empresa" }).click();
+await co.getByText(/CNPJ inválido/).waitFor();
+ok(true, "invalid CNPJ refused on screen");
+await co.getByLabel("CNPJ").fill("11.222.333/0001-81");
 await co.getByLabel("Razão social").fill("Sorriso Odontologia LTDA");
 await co.getByLabel("Situação comercial").selectOption("cliente_ativo");
 await co.getByLabel("Responsável pela conta").selectOption({ label: "João" });
@@ -126,15 +130,13 @@ await co.getByLabel("Adicionar etiqueta").selectOption({ label: "Em negociação
 await co.getByRole("button", { name: "Remover etiqueta Em negociação" }).waitFor();
 ok(true, "company tag added");
 await shot(g, "f1e2-empresa");
-await co.getByRole("button", { name: "Fechar painel" }).click();
-await g.getByLabel("Situação comercial").selectOption("cliente_ativo");
-await g.waitForTimeout(800);
-const crow = g.locator("table tbody tr").filter({ hasText: "Clínica Sorriso" });
-const crowText = await g.locator("table tbody tr").allTextContents();
 ok(
-  crowText.length === 1 && (await crow.locator("td").nth(1).getByText("Cliente ativo").isVisible()) && (await crow.locator("td").nth(3).getByText("João").isVisible()),
-  `list filtered by situação, with status and account owner (${JSON.stringify(crowText)})`
+  (await sql(`SELECT legal_name || '|' || cnpj || '|' || status || '|' || owner_id || '|' || state FROM crm_companies WHERE name = 'Clínica Sorriso'`)) ===
+    "Sorriso Odontologia LTDA|11222333000181|cliente_ativo|u-joao|SP",
+  "company saved: razão social, CNPJ, situação, account owner and state"
 );
+await co.getByRole("button", { name: "Fechar painel" }).click();
+await cp.getByRole("button", { name: "Fechar painel" }).click();
 
 // ---- phone + dark ----
 const { page: p } = await login(browser, "vitor", { width: 390, height: 844, dark: true, errors });
@@ -150,8 +152,9 @@ await shot(p, "f1e2-dialogo-celular-escuro");
 await pd.getByRole("button", { name: "Cancelar" }).click();
 await pp.getByRole("button", { name: "Fechar painel" }).click();
 await p.getByRole("button", { name: "Abrir menu" }).click();
-await go(p, "Empresas");
-await p.getByText("Clínica Sorriso").first().click();
+await go(p, "Clientes ativos");
+await p.getByRole("table", { name: "Clientes ativos" }).getByRole("button", { name: "Clínica Sorriso" }).click();
+await p.getByRole("dialog", { name: "Cliente Clínica Sorriso" }).getByRole("button", { name: "Abrir empresa" }).click();
 await p.getByRole("dialog", { name: "Empresa Clínica Sorriso" }).waitFor();
 await p.waitForTimeout(400);
 ok((await p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0, "company panel: no horizontal scroll on the phone");
@@ -159,4 +162,5 @@ await shot(p, "f1e2-empresa-celular-escuro");
 
 ok(errors.length === 0, `no page errors (${errors.join(" | ")})`);
 await browser.close();
+await closeDb();
 console.log("FIELDS E2E PASSED");

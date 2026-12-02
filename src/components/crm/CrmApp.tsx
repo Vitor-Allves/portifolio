@@ -79,7 +79,7 @@ type CrmAppProps = {
 };
 
 type PanelTab = "conversa" | "negocio" | "detalhes";
-type Selection = { contactId: string; dealId?: string | null; tab?: PanelTab };
+type Selection = { contactId: string; dealId?: string | null; tab?: PanelTab; fromConversation?: boolean };
 
 const BOARD_REFRESH_MS = 10_000;
 
@@ -521,12 +521,10 @@ function CrmAppInner({
         sections={[
           "dashboard",
           "board",
-          "proposals",
           "conversations",
           "tasks",
           "agenda",
           "contacts",
-          "companies",
           ...(caps.editCampaigns ? (["campaigns"] as const) : []),
           ...(caps.viewClients ? (["clients", "followup"] as const) : []),
           "goals",
@@ -720,13 +718,14 @@ function CrmAppInner({
             now={now}
             currentUserId={currentUserId}
             selectedId={conversationsBeside ? conversationId : selected?.contactId ?? null}
-            onOpen={(id) => (conversationsBeside ? setConversationId(id) : openContact(id, "conversa"))}
+            onOpen={(id) => (conversationsBeside ? setConversationId(id) : setSelected({ contactId: id, tab: "conversa", fromConversation: true }))}
             whatsappConfigured={whatsappConfigured}
             panel={
               conversationsBeside && conversationId ? (
                 <CrmContactPanel
                   key={conversationId}
                   embedded
+                  fromConversation
                   contactId={conversationId}
                   currentUserId={currentUserId}
                   caps={caps}
@@ -742,7 +741,6 @@ function CrmAppInner({
                   onNewTask={newTask}
                   tasksVersion={tasksVersion}
                   onOpenClient={openClient}
-                  onOpenProposal={setProposalId}
                 />
               ) : null
             }
@@ -799,6 +797,7 @@ function CrmAppInner({
             seeAll={caps.seeTeamProductivity}
             canExport={caps.exportReports}
             canManageRules={caps.manageGoals}
+            canRegisterPayments={caps.editClients}
             version={dataVersion}
             now={now}
           />
@@ -1017,6 +1016,7 @@ function CrmAppInner({
           contactId={selected.contactId}
           initialDealId={selected.dealId ?? null}
           initialTab={selected.tab}
+          fromConversation={selected.fromConversation}
           currentUserId={currentUserId}
           caps={caps}
           team={team}
@@ -1031,7 +1031,6 @@ function CrmAppInner({
           onNewTask={newTask}
           tasksVersion={tasksVersion}
           onOpenClient={openClient}
-          onOpenProposal={setProposalId}
         />
       )}
 

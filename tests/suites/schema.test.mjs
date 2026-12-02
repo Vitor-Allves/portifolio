@@ -54,7 +54,7 @@ async function structure(name) {
   const cons = await query(name, `SELECT conname, pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE connamespace = 'public'::regnamespace ORDER BY 1`);
   return JSON.stringify({ cols, idx, cons });
 }
-const LATEST = 29;
+const LATEST = 30;
 
 // The task types v9 seeded (the rest of DEFAULT_OPTIONS.task_kind came with v13).
 const V9_TASK_KINDS = ["ligacao", "reuniao", "whatsapp", "email", "tarefa"];
@@ -63,8 +63,14 @@ const V9_TASK_KINDS = ["ligacao", "reuniao", "whatsapp", "email", "tarefa"];
 const V21_REASONS = ["preco", "desistencia", "sem_interesse", "contato_invalido", "desqualificado", "duplicado", "retornar", "aguardando_decisao", "aguardando_orcamento", "retomar_data"];
 const V9_REASON_LABELS = { sem_orcamento: "Sem orçamento", concorrente: "Escolheu outra empresa", sem_resposta: "Parou de responder", sem_perfil: "Sem perfil para o serviço", adiou: "Adiou o projeto", outro: "Outro" };
 
-// Back to v28: undo exactly what v29 (contrato por êxito) added.
+// Back to v29: undo exactly what v30 (recebimentos) added.
+async function downgradeToV29(name) {
+  await query(name, `DROP TABLE crm_client_payments; DELETE FROM schema_migrations WHERE version = 30;`);
+}
+
+// Back to v28: undo exactly what v30 and v29 (contrato por êxito) added.
 async function downgradeToV28(name) {
+  await downgradeToV29(name);
   await query(
     name,
     `DROP TABLE crm_contract_wins;
@@ -485,6 +491,18 @@ try {
   refusedPct = true;
 }
 ok(refusedPct, "v29: a success percentage must be above zero");
+// v30: payments start empty; an existing client and its contract are untouched.
+await downgradeToV29(db25);
+ok(migrate(db25, { VERCEL_ENV: "production" }).version === LATEST, `production upgrades v29 → v${LATEST}`);
+ok((await query(db25, `SELECT count(*)::int AS n FROM crm_client_payments`))[0].n === 0, "v30: no payments invented");
+ok((await query(db25, `SELECT value_cents FROM crm_contracts WHERE id = 'k-x'`))[0].value_cents === "249700", "v30: contracts untouched");
+let refusedPay = false;
+try {
+  await query(db25, `INSERT INTO crm_client_payments (id, client_id, amount_cents, paid_on, ref_month) VALUES ('p1', 'cl-x', 0, '2026-05-02', '2026-05-01')`);
+} catch {
+  refusedPay = true;
+}
+ok(refusedPay, "v30: a payment is above zero");
 await admin(`DROP DATABASE IF EXISTS ${db25} WITH (FORCE)`);
 
 await admin(`DROP DATABASE IF EXISTS ${A} WITH (FORCE)`);

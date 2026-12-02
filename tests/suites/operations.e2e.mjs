@@ -1,57 +1,38 @@
 // Evolução v1.0 · contratos e operação in the browser, on base + campaign
-// fixtures: an approved proposal is formalized from its panel (sale, client,
-// contract, onboarding); the client opens on its Operação tab — checklist,
-// a deliverable, a satisfaction record — and the contract shows its number,
-// origin proposal and details. Phone width too.
-import { request } from "playwright";
-import { BASE, go, launchBrowser, login, ok, shot, sql } from "../lib/helpers.mjs";
+// fixtures. Since dez/2026 proposals are made outside the CRM, so the client
+// is registered straight away (in onboarding, with a monthly contract and its
+// details); the client opens on its Operação tab — checklist, a deliverable,
+// a satisfaction record — and the contract shows its number and details.
+// Phone width too.
+import { BASE, go, launchBrowser, login, ok, shot } from "../lib/helpers.mjs";
 
 const browser = await launchBrowser();
 const errors = [];
+const json = async (r) => ({ status: r.status(), body: await r.json().catch(() => null) });
 const { api: admin } = await login(browser, "admin", { open: false });
 const svc = async (label, meta) => (await (await admin.post(`${BASE}/api/crm/catalog/options/`, { data: { kind: "service", label, meta } })).json()).option.id;
 const trafego = await svc("Gestão de tráfego", { referenceValue: "2.500", billing: "mensal" });
-const site = await svc("Site institucional", { referenceValue: "4.000", billing: "unico" });
 
-// An approved proposal on Carla's opportunity (João's), at her company.
+// João's new client, Clínica Carla: in onboarding, R$ 2.500/mês from today, with the contract's details.
 const { page: j, api: joao } = await login(browser, "joao", { errors, width: 1500 });
-await joao.patch(`${BASE}/api/crm/contacts/c3/`, { data: { company: "Clínica Carla" } });
-const p1 = (await (await joao.post(`${BASE}/api/crm/proposals/`, { data: { dealId: "d3" } })).json()).id;
-await joao.patch(`${BASE}/api/crm/proposals/${p1}/`, {
-  data: {
-    title: "Crescimento digital",
-    items: [
-      { serviceId: trafego, unitValue: "2.500" },
-      { serviceId: site, unitValue: "4.000" },
-    ],
-  },
-});
-const token = (await (await joao.post(`${BASE}/api/crm/proposals/${p1}/send/`, { data: { channel: "email" } })).json()).token;
-const anon = await request.newContext();
-await anon.post(`${BASE}/api/proposta/${token}/decision/`, {
-  data: { decision: "aprovar", name: "Carla Dias", email: "carla@x.com", accept: true, version: 1 },
-});
-await anon.dispose();
-
-// ---- formalizing from the proposal ----
-await j.reload();
-await j.getByRole("region", { name: "Indicadores do período" }).waitFor();
-await go(j, "Propostas");
-await j.getByRole("row", { name: "Proposta nº 0001" }).click();
-const panel = j.getByRole("dialog", { name: "Proposta nº 0001" });
-await panel.getByRole("button", { name: "Formalizar contrato" }).click();
-const form = panel.getByRole("form", { name: "Formalizar contrato" });
-await form.getByLabel("Motivo do ganho").selectOption({ index: 1 });
-await form.getByLabel("Prazo do contrato (meses)").fill("12");
-await form.getByLabel("Dia de vencimento das cobranças").fill("10");
-await form.getByLabel("Renovação do contrato").selectOption("automatica");
-await form.getByLabel("Responsável operacional").selectOption({ label: "Vitor" });
-await form.getByLabel("Regras de cancelamento do contrato").fill("Aviso prévio de 30 dias.");
-await shot(j, "ev6-formalizar");
-await form.getByRole("button", { name: "Registrar venda e gerar contrato" }).click();
-await panel.getByText("Formalizada: contrato nº 0001.").waitFor();
-ok((await sql(`SELECT stage FROM crm_deals WHERE id = 'd3'`)) === "ganho", "formalized: the sale is registered");
-await panel.getByRole("button", { name: "Abrir cliente" }).click();
+const today = new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
+const coId = (await json(await joao.post(`${BASE}/api/crm/companies/`, { data: { name: "Clínica Carla", ownerId: "u-joao" } }))).body.id;
+const made = await json(
+  await joao.post(`${BASE}/api/crm/clients/`, {
+    data: { companyId: coId, ownerId: "u-joao", status: "onboarding", contract: { services: [trafego], startsOn: today, value: "2.500", billing: "mensal" } },
+  })
+);
+ok(made.status === 201 && made.body.id, `client registered in onboarding (${made.status})`);
+const clientId = made.body.id;
+const contract = (await json(await joao.get(`${BASE}/api/crm/clients/${clientId}/`))).body.client.contracts[0];
+const det = await json(
+  await joao.patch(`${BASE}/api/crm/clients/${clientId}/contracts/${contract.id}/details/`, {
+    data: { termMonths: 12, dueDay: 10, renewal: "automatica", cancellationRules: "Aviso prévio de 30 dias.", opsOwnerId: "u-vitor" },
+  })
+);
+ok(det.status === 200, `the contract's details saved (${det.status} ${JSON.stringify(det.body?.error ?? "")})`);
+await go(j, "Clientes ativos");
+await j.getByRole("table", { name: "Clientes ativos" }).getByRole("button", { name: "Clínica Carla" }).click();
 
 // ---- the client: Operação ----
 const cl = j.getByRole("dialog", { name: "Cliente Clínica Carla" });
@@ -81,7 +62,7 @@ await shot(j, "ev6-cliente-operacao");
 
 // ---- the contract's details ----
 await cl.getByRole("tab", { name: "Cliente" }).click();
-await cl.getByText("Contrato nº 0001 · proposta nº 0001").waitFor();
+await cl.getByText("Contrato nº 0001", { exact: true }).first().waitFor();
 await cl.getByRole("button", { name: "Detalhes do contrato nº 0001" }).click();
 const dl = cl.getByLabel("Detalhes do contrato 0001");
 await dl.getByText("Renovação automática").waitFor();

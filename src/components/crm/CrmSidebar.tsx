@@ -162,7 +162,7 @@ export const CRM_SECTIONS: { id: CrmView; group: CrmGroup; label: string; hint: 
     id: "finance",
     label: "Financeiro",
     hint: "Receita e comissões",
-    description: "Valor vendido, receita recorrente e pontual, contratado e previsto, parcelas dos próximos meses, descontos, cancelamentos, receita perdida e comissões — calculados com os contratos e propostas do CRM.",
+    description: "Recebimentos do mês (quem pagou e quem falta), valor vendido, receita recorrente e pontual, contratado e previsto, parcelas dos próximos meses, cancelamentos, receita perdida e comissões.",
     tip: "É gerencial: o CRM calcula, não fatura nem paga. As comissões seguem as regras cadastradas aqui (a mais específica vale).",
     mascot: "titanWin",
   },

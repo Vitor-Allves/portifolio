@@ -41,6 +41,7 @@ const ACTION_LABEL: Record<string, string> = {
   "crm.client_create": "Cadastrou cliente ativo",
   "crm.client_update": "Mudou cliente ativo",
   "crm.contract_change": "Mudou contrato de cliente",
+  "crm.payment": "Pagamento de cliente",
   "crm.report_export": "Exportou relatório",
   "crm.goals_change": "Mudou as metas",
   "crm.intelligence_link": "Ligou cliente ao Intelligence",
@@ -153,6 +154,10 @@ function details(r: AdminRow): string {
       return `${n(m.created, "cliente criado", "clientes criados")} · ${n(m.linked, "ligado", "ligados")} · ${n(m.skipped, "ignorado", "ignorados")}`;
     case "crm.client_update":
       return [m.status ? `situação: ${String(m.status)}${m.reason ? ` (${String(m.reason)})` : ""}` : "", m.owner ? `responsável: ${String(m.owner)}` : ""].filter(Boolean).join(" · ") || "—";
+    case "crm.payment":
+      return m.action === "pagamento retirado"
+        ? `pagamento retirado${m.reason ? `: ${String(m.reason)}` : ""}`
+        : `pagamento registrado · ${typeof m.amountCents === "number" ? (m.amountCents / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" }) : ""} · ref. ${String(m.refMonth ?? "")}`;
     case "crm.contract_change":
       return m.action === "criado" ? `novo contrato · ${String(m.period ?? "")}` : `contrato editado: ${Array.isArray(m.fields) ? (m.fields as string[]).join(", ").toLowerCase() : ""}`;
     default: {

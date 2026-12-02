@@ -566,6 +566,50 @@ WhatsApp está em [`whatsapp-crm-setup.md`](./whatsapp-crm-setup.md).
 
 ## Registro de alterações
 
+### CRM mais enxuto, Recebimentos e tempo médio de resposta (schema v30)
+
+Pedido do Vitor (dez/2026): o CRM tinha partes que a equipe não usa.
+
+- **Propostas saem do CRM:** a proposta passa a ser montada fora. Saem do
+  menu a tela Propostas e a aba Personalização → Propostas; também saem os
+  relatórios de propostas, as automações de proposta, o bloco "Descontos" do
+  Financeiro e "Propostas aprovadas" do Painel. As propostas já gravadas e as
+  rotas da API continuam no banco (nada foi apagado); a etapa "Proposta
+  enviada" do funil continua.
+- **Conversa sem negócios:** o contato aberto pela tela Conversas tem a aba
+  **Tarefas** (só tarefas), sem oportunidades, diagnóstico ou
+  "+ Oportunidade". Aberto pelo Funil ou por Contatos, o painel continua com
+  "Negócio e tarefas".
+- **Empresas sai do menu:** cadastro de empresa e cliente ativo são a mesma
+  coisa para a equipe. Em Clientes ativos, **+ Novo cliente** cadastra a
+  empresa ali mesmo ("+ Cadastrar "Nome" · empresa nova") quando ela não
+  existe. A ficha da empresa continua abrindo pelo cliente, pelo contato e
+  pela agenda.
+- **Financeiro → Recebimentos:** o valor mensal de cada cliente é o contrato
+  mensal dele; os pagamentos são lançados à mão.
+  - O mês mostra Previsto (mensalidades em vigor no mês), Recebido e Falta
+    receber; a tabela "Mensalidades do mês" diz quem está **Pendente**,
+    **Parcial** ou **Pago**, e **Avulso** para quem pagou sem mensalidade.
+  - **+ Registrar pagamento** (ou o botão na linha do cliente, que já traz o
+    valor que falta): cliente, valor, data (nunca futura), mês de
+    referência, forma (Pix, boleto, cartão, transferência, dinheiro, outro)
+    e observação.
+  - Um pagamento errado é **retirado** com motivo: fica listado (em "Mostrar
+    retirados"), sai da conta e vai para o histórico do cliente e para a
+    Auditoria ("Pagamento de cliente"). O painel do cliente lista os
+    pagamentos dele.
+  - Quem vê: quem vê valores de contratos (Marketing não vê). Quem registra:
+    quem edita clientes, só nos clientes da própria carteira (ou sem dono)
+    quando o perfil não age em todos.
+- **Painel → Tempo médio de resposta:** quanto tempo, em média, a equipe
+  leva para responder um cliente que escreveu e estava esperando, em horário
+  corrido (sem descontar noites e fins de semana). Conta a primeira resposta
+  manual depois de cada espera, no período escolhido; com o filtro de
+  vendedor, só as respostas dele. Mostra também quantas conversas foram
+  respondidas e compara com o período anterior.
+- Banco v30: só acréscimo (a tabela `crm_client_payments`). Testes:
+  `payments` (API, permissões, Auditoria, tempo de resposta e telas).
+
 ### Contrato por êxito e clientes do Intelligence (schema v29)
 
 - **Contrato por êxito:** além de Mensal e Valor único, o contrato pode ser

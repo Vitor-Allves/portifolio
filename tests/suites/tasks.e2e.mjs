@@ -127,10 +127,13 @@ await bell.getByText("Nenhum lembrete agora.").waitFor();
 ok(await g.getByRole("button", { name: "Lembretes", exact: true }).isVisible(), "dismissed: the bell is quiet");
 await g.keyboard.press("Escape");
 
-// ---- a task on a company ----
+// ---- a task on a company (reached from the active client: Empresas left the menu) ----
 await sql(`INSERT INTO crm_companies (id, name, name_key) VALUES ('co-e2e', 'Clínica Agenda Teste', 'clinica agenda teste')`);
-await go(g, "Empresas");
-await g.getByRole("button", { name: "Clínica Agenda Teste" }).click();
+await sql(`INSERT INTO crm_clients (id, company_id, status) VALUES ('cl-e2e', 'co-e2e', 'ativo')`);
+await go(g, "Clientes ativos");
+await g.getByRole("table", { name: "Clientes ativos" }).getByRole("button", { name: "Clínica Agenda Teste" }).click();
+const coClient = g.getByRole("dialog", { name: "Cliente Clínica Agenda Teste" });
+await coClient.getByRole("button", { name: "Abrir empresa" }).click();
 const co = g.getByRole("dialog", { name: "Empresa Clínica Agenda Teste" });
 await co.getByText("Nenhuma tarefa pendente.").waitFor();
 await co.getByRole("button", { name: "+ Nova tarefa" }).click();
@@ -141,6 +144,7 @@ await dlg.getByRole("button", { name: "Criar tarefa" }).click();
 await co.getByRole("region", { name: "Tarefas da empresa" }).getByText("Visita técnica").waitFor();
 ok(true, "listed on the company");
 await co.getByRole("button", { name: "Fechar painel" }).click();
+await coClient.getByRole("button", { name: "Fechar painel" }).click();
 
 // ---- Personalização (Administrador): colors and priorities ----
 const { page: a } = await login(browser, "admin", { errors });

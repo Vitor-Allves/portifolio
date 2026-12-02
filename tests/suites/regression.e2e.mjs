@@ -74,9 +74,9 @@ await go(g, "Contatos");
 await g.getByRole("button", { name: "Importar planilha" }).waitFor();
 const prev = await (await api.post(`${BASE}/api/crm/import/preview/`, { data: { rows: [{ line: 2, name: "Ana de novo", phone: "15990000001" }, { line: 3, name: "Hugo", email: "hugo@x.com" }] } })).json();
 ok(prev.counts?.duplicate === 1 || prev.results?.some((r) => r.status === "duplicado"), "import preview flags the duplicate phone");
-await go(g, "Empresas");
-await g.getByRole("heading", { level: 1, name: "Empresas" }).waitFor();
-ok(true, "Tarefas, Agenda, Contatos and Empresas open");
+await go(g, "Clientes ativos");
+await g.getByRole("heading", { level: 1, name: "Clientes ativos" }).waitFor();
+ok(true, "Tarefas, Agenda, Contatos and Clientes ativos open");
 
 // Evolução v1.0: the Comercial sees everyone's opportunities but moves only his; Equipe is admin-only
 const { api: japi } = await open("joao");

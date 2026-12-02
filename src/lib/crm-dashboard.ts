@@ -153,7 +153,7 @@ async function metrics(from: string, to: string, f: DashboardFilters): Promise<C
     const sql = make(b);
     return db.query(sql, b.values);
   };
-  const [leads, deals, stages, won, lost, tasks, meetingTasks, worked, finished, approved] = await Promise.all([
+  const [leads, deals, stages, won, lost, tasks, meetingTasks, worked, finished, approved, response] = await Promise.all([
     run((b) => `SELECT count(*) AS n ${SETS.leads(b, f, s, e)}`),
     run((b) => `SELECT count(*) AS n ${SETS.deals(b, f, s, e)}`),
     run((b) => `SELECT count(DISTINCT x.k) FILTER (WHERE x.stage = 'proposta') AS proposals FROM (${stageReached(b, f, s, e)}) x`),
@@ -171,7 +171,30 @@ async function metrics(from: string, to: string, f: DashboardFilters): Promise<C
     run((b) => `SELECT count(*) AS n ${SETS.worked(b, f, s, e)}`),
     run((b) => `SELECT count(*) AS n ${SETS.finished(b, f, s, e)}`),
     run((b) => `SELECT count(*) AS n ${SETS.approved(b, f, s, e)}`),
+    // Tempo médio de resposta (same rule as Conversas and Metas e produtividade):
+    // a contact's first message after our silence → our first reply that isn't
+    // a campaign. Clock time. With an owner filter, the replies that person sent.
+    run(
+      (b) => `WITH m AS (
+                SELECT m.contact_id, m.direction, m.created_at,
+                       lag(m.direction) OVER (PARTITION BY m.contact_id ORDER BY m.created_at, m.seq) AS prev_dir
+                FROM crm_messages m JOIN crm_contacts c ON c.id = m.contact_id
+                WHERE c.archived_at IS NULL AND m.created_at >= ${b.p(s)}::timestamptz - interval '30 days' AND m.created_at < ${b.p(e)}
+              ), waits AS (
+                SELECT contact_id, created_at AS asked FROM m
+                WHERE direction = 'in' AND (prev_dir IS NULL OR prev_dir = 'out') AND created_at >= ${b.p(s)}
+              )
+              SELECT count(*) AS n, avg(EXTRACT(EPOCH FROM (r.created_at - w.asked)) / 60) AS avg_min
+              FROM waits w
+              JOIN LATERAL (
+                SELECT o.created_at, o.sent_by FROM crm_messages o
+                WHERE o.contact_id = w.contact_id AND o.direction = 'out' AND o.campaign_id IS NULL AND o.created_at > w.asked
+                ORDER BY o.created_at LIMIT 1
+              ) r ON true
+              ${f.ownerId ? `WHERE r.sent_by = ${b.p(f.ownerId)}` : ""}`
+    ),
   ]);
+  const answered = n(response.rows[0].n);
   const w = won.rows[0];
   const wonN = n(w.n);
   const lostN = n(lost.rows[0].n);
@@ -191,6 +214,8 @@ async function metrics(from: string, to: string, f: DashboardFilters): Promise<C
     workedLeads: n(worked.rows[0].n),
     finishedContacts: n(finished.rows[0].n),
     proposalsApproved: n(approved.rows[0].n),
+    avgResponseMinutes: answered > 0 ? Math.round(Number(response.rows[0].avg_min)) : null,
+    answeredWaits: answered,
   };
 }
 

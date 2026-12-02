@@ -1,5 +1,6 @@
 "use client";
 
+import { CrmClientPaymentsList } from "./CrmPayments";
 import { useCallback, useEffect, useState } from "react";
 import {
   CRM_CLIENT_STATUSES,
@@ -403,6 +404,7 @@ export default function CrmClientPanel({
                     )}
                     {!caps.seeContractValues && <p className="text-[11.5px] text-crm-faint">Seu perfil não vê os valores dos contratos.</p>}
                   </section>
+                  {caps.seeContractValues && <CrmClientPaymentsList clientId={client.id} version={client.events.length} />}
                 </>
               )}
 

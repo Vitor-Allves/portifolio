@@ -41,6 +41,13 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 const CLIENT_RULES: string[] = ["cliente_onboarding", "renovacao_contrato", "cliente_sem_atualizacao"];
 
 /** Prazo, in words. */
+
+// Propostas left the CRM (dez/2026, made outside it now): the automations
+// about the proposal document itself (validity, approval by link) leave the
+// screen. "Proposta enviada" stays — it's a funnel stage.
+const RETIRED_AUTOMATIONS = new Set<string>(["proposta_vencendo", "proposta_aprovada"]);
+const SHOWN_AUTOMATIONS = AUTOMATION_DEFS.filter((d) => !RETIRED_AUTOMATIONS.has(d.id));
+
 function deadline(def: AutomationDef, cfg: AutomationConfig): string {
   if (def.id === "proposta_aprovada" && !cfg.createTask) return "Na hora (sem tarefa)";
   if (def.id === "proposta_vencendo") return `${plural(cfg.days ?? 0, "dia", "dias")} antes do vencimento da proposta`;
@@ -358,7 +365,7 @@ export default function CrmAutomationsView({ team, onOpenContact }: { team: CrmT
 
       {data && (
         <ul className="space-y-3" aria-label="Lista de automações">
-          {AUTOMATION_DEFS.map((def) => {
+          {SHOWN_AUTOMATIONS.map((def) => {
             const a = byId.get(def.id);
             if (!a) return null;
             return (
@@ -480,7 +487,7 @@ export default function CrmAutomationsView({ team, onOpenContact }: { team: CrmT
         <div className="flex flex-wrap items-center gap-2">
           <select value={runFilter.automation} onChange={(e) => setRunFilter({ ...runFilter, automation: e.target.value, page: 1 })} aria-label="Automação" className={`${CRM_FILTER} max-w-full`}>
             <option value="">Todas as automações</option>
-            {AUTOMATION_DEFS.filter((d) => d.available).map((d) => (
+            {SHOWN_AUTOMATIONS.filter((d) => d.available).map((d) => (
               <option key={d.id} value={d.id}>
                 {d.number}. {d.name}
               </option>

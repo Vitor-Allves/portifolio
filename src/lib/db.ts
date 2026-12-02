@@ -54,7 +54,7 @@ export function withExplicitSslMode(connectionString: string): string {
 // — on Vercel Hobby's 10s function timeout, running the whole sequence on
 // every cold start was enough by itself to time out requests (observed in
 // production as 504s on GET /analise/, no code involved past getDb()).
-const SCHEMA_VERSION = 29;
+const SCHEMA_VERSION = 30;
 
 /**
  * Whether this deployment may change the database structure. Vercel preview
@@ -1562,6 +1562,35 @@ async function ensureSchema(): Promise<void> {
     `);
     await db.query(`CREATE INDEX IF NOT EXISTS crm_contract_wins_contract_idx ON crm_contract_wins (contract_id, closed_on)`);
     await done(29);
+  }
+
+  if (current < 30) {
+    // v30 — Recebimentos: each payment a client made, typed by hand in
+    // Financeiro (the monthly fee, a one-time charge...). New table only.
+    // Never deleted: a wrong entry is taken out with a reason and stays in
+    // the history, like a closing (crm_contract_wins).
+    await db.query(`
+      CREATE TABLE IF NOT EXISTS crm_client_payments (
+        id TEXT PRIMARY KEY,
+        client_id TEXT NOT NULL REFERENCES crm_clients (id) ON DELETE CASCADE,
+        amount_cents BIGINT NOT NULL CHECK (amount_cents > 0),
+        paid_on DATE NOT NULL,
+        -- the month it pays for (its first day)
+        ref_month DATE NOT NULL,
+        -- pix | boleto | cartao | transferencia | dinheiro | outro
+        method TEXT,
+        notes TEXT,
+        created_by TEXT REFERENCES internal_users (id) ON DELETE SET NULL,
+        created_by_name TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        removed_at TIMESTAMPTZ,
+        removed_by_name TEXT,
+        remove_reason TEXT
+      )
+    `);
+    await db.query(`CREATE INDEX IF NOT EXISTS crm_client_payments_client_idx ON crm_client_payments (client_id, ref_month)`);
+    await db.query(`CREATE INDEX IF NOT EXISTS crm_client_payments_month_idx ON crm_client_payments (ref_month) WHERE removed_at IS NULL`);
+    await done(30);
   }
 }
 
