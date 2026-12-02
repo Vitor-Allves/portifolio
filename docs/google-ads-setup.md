@@ -57,10 +57,11 @@ diretamente.
 
 O Explorer basta para o Intelligence: ele só lê relatórios, e a lista de
 contas fica guardada por 5 minutos para economizar operações. Cada conta
-custa 7 leituras quando o painel carrega (campanhas, dia a dia, conversões
-por ação, parcela de impressões, dispositivos, regiões e horários; 9 com
-"Comparar período anterior"), reaproveitadas por 15 minutos; abrir uma
-campanha custa mais 4, e um relatório com Google, mais 2 por conta. Com o
+custa 9 leituras quando a Visão geral carrega (campanhas, dia a dia,
+conversões por ação, parcela de impressões, dispositivos, regiões,
+horários, palavras-chave e termos de pesquisa; 11 com "Comparar período
+anterior"), reaproveitadas por 15 minutos — o PDF e a planilha de
+palavras-chave reaproveitam as mesmas; abrir uma campanha custa mais 4. Com o
 limite de 2.880 por dia, sobra folga para dezenas de contas. O Basic exige
 verificar a marca do app no Google (logo, domínio) e só vale a pena se o
 limite diário começar a faltar.
@@ -183,6 +184,16 @@ Decidido com o Vitor (dez/2026):
 - **Só Meta:** alcance, frequência, públicos (idade, gênero, região),
   Facebook/Instagram, dispositivos, horários e as Análises estratégicas —
   marcados "(Meta)" quando há Google na tela.
+- **O que mais trouxe contatos no Google (Visão geral):** as 10 pesquisas
+  (o que as pessoas digitaram) e as 10 palavras-chave com mais conversões
+  entre as campanhas na tela; sem conversão no período, as mais clicadas.
+  Termos já negativados ficam de fora. Some quando as campanhas não são de
+  Pesquisa (Performance Max não tem pesquisas).
+- **Cliente só com Google:** sem campanha da Meta na tela, somem os blocos,
+  indicadores, abas dos gráficos, colunas, listas (Conjuntos, Melhores
+  anúncios), Análises estratégicas e relatórios que só a Meta preenche
+  ("Público e distribuição", "Criativos e qualidade") — nada fica vazio.
+  Os gráficos Evolução e Ranking ganham "Conversões (Google)".
 - **Google em detalhe (Visão geral):** conversões por tipo de ação (quais
   ações de conversão da conta aconteceram, com o valor quando a conta
   registra valor), dispositivos, regiões (onde as pessoas estavam), dias

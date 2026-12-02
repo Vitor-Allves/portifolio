@@ -289,6 +289,7 @@ const evolution = j.getByRole("group", { name: "Selecionar métrica", exact: tru
 ok(await evolution.getByRole("button", { name: "Conversões (Google)" }).isVisible(), "…and Google's conversions as a line in Evolução");
 await j.getByRole("region", { name: "O que mais trouxe contatos no Google" }).waitFor({ state: "detached" });
 ok((await j.getByRole("region", { name: "O que mais trouxe contatos no Google" }).count()) === 0, "a campaign with no searches (like Performance Max) shows no empty searches block");
+ok(await j.getByRole("region", { name: "Dispositivos (Google)" }).isVisible(), "…while Google's own blocks stay");
 await shot(j, "intelligence-so-google-visao-geral");
 await j.getByRole("navigation", { name: "Navegação principal" }).getByRole("button", { name: /Campanhas/ }).click();
 await j.getByText("Pesquisa Clínica").first().waitFor();
