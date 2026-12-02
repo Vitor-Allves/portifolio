@@ -98,6 +98,13 @@ export function clientEventText(e: CrmClientEvent): string {
       return `Satisfação: nota ${String(p.score)}${p.comment ? ` — ${str(p.comment)}` : ""}`;
     case "contract_details":
       return `Contrato nº ${String(p.contractNumber ?? "").padStart(4, "0")} formalizado a partir da proposta nº ${String(p.proposalNumber ?? "").padStart(4, "0")}`;
+    case "month_result": {
+      const parts = [
+        typeof p.salesCount === "number" ? `${p.salesCount} ${p.salesCount === 1 ? "venda" : "vendas"}` : null,
+        typeof p.value === "number" ? `faturamento de ${formatBRL(p.value)}` : null,
+      ].filter(Boolean);
+      return `Resultado de ${str(p.monthLabel)} ${p.action === "edited" ? "atualizado" : "registrado"}${parts.length ? `: ${parts.join(" · ")}` : ""}`;
+    }
     case "intelligence":
       return p.to
         ? `Ligado ao Legado Intelligence: ${str(p.to)}${p.from ? ` (antes: ${str(p.from)})` : ""}`

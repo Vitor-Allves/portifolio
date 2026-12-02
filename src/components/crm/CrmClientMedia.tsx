@@ -10,26 +10,43 @@ const int = (v: number) => new Intl.NumberFormat("pt-BR").format(Math.round(v));
 const money = (v: number | null) => (v === null ? "—" : new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(v));
 const pct = (v: number | null) => (v === null ? "—" : `${v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%`);
 
+type Tile = { key: keyof CrmMediaTotals; label: string; show: (t: CrmMediaTotals) => string; money?: boolean };
+
 /** The month's media numbers, in the Intelligence's order and wording. */
-const TILES: { key: keyof CrmMediaTotals; label: string; show: (t: CrmMediaTotals) => string; money?: boolean }[] = [
+const TILES: Tile[] = [
   { key: "spend", label: "Investimento", show: (t) => money(t.spend), money: true },
-  { key: "impressions", label: "Impressões", show: (t) => int(t.impressions) },
   { key: "reach", label: "Alcance", show: (t) => int(t.reach) },
+  { key: "impressions", label: "Impressões", show: (t) => int(t.impressions) },
   { key: "clicks", label: "Cliques", show: (t) => int(t.clicks) },
-  { key: "conversations", label: "Conversas", show: (t) => (t.conversations === null ? "Não disponível" : int(t.conversations)) },
   { key: "ctr", label: "CTR", show: (t) => pct(t.ctr) },
   { key: "cpc", label: "CPC", show: (t) => money(t.cpc), money: true },
   { key: "cpm", label: "CPM", show: (t) => money(t.cpm), money: true },
+];
+/** Readings from before the results by objective (Meta only): conversations. */
+const OLD_RESULT_TILES: Tile[] = [
+  { key: "conversations", label: "Conversas", show: (t) => (t.conversations === null ? "Não disponível" : int(t.conversations)) },
   { key: "costPerConversation", label: "Custo por conversa", show: (t) => (t.conversations === null ? "Não disponível" : money(t.costPerConversation)), money: true },
 ];
 
 /**
- * Indicadores de mídia do mês, from the Legado Intelligence (the official
- * source): the link to the Intelligence client, "Sincronizar", the numbers
- * of the latest sync with where and when they came from, the campaigns, and
- * every sync of the month.
+ * Mídia do mês, from the Legado Intelligence (the official source), already
+ * filled in: Meta and Google, the results by objective, the investment and
+ * the reach — read by itself when the panel opens (every 15 minutes at most
+ * for the current month), with "Atualizar agora" for whoever may edit the
+ * client. Also the link to the Intelligence client, the campaigns and every
+ * reading of the month.
  */
-export default function ClientMediaSection({ clientId, month, onLinkChanged }: { clientId: string; month: string; onLinkChanged: () => void }) {
+export default function ClientMediaSection({
+  clientId,
+  month,
+  onLinkChanged,
+  heading = "Mídia do mês",
+}: {
+  clientId: string;
+  month: string;
+  onLinkChanged: () => void;
+  heading?: string;
+}) {
   const key = `${clientId}#${month}`;
   const [result, setResult] = useState<{ key: string; media: CrmClientMedia | null; error: string | null } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -42,7 +59,7 @@ export default function ClientMediaSection({ clientId, month, onLinkChanged }: {
     fetch(`/api/crm/clients/${id}/media/?month=${m}`)
       .then(async (res) => {
         const body = (await res.json().catch(() => null)) as { media?: CrmClientMedia; error?: string } | null;
-        if (!cancelled) setResult({ key, media: body?.media ?? null, error: res.ok ? null : body?.error ?? "Não foi possível carregar os indicadores de mídia." });
+        if (!cancelled) setResult({ key, media: body?.media ?? null, error: res.ok ? null : body?.error ?? "Não foi possível carregar a mídia do mês." });
       })
       .catch(() => !cancelled && setResult({ key, media: null, error: "Não foi possível falar com o CRM agora." }));
     return () => {
@@ -81,19 +98,23 @@ export default function ClientMediaSection({ clientId, month, onLinkChanged }: {
 
   const latest = m?.latest ?? null;
   const moneyHidden = latest !== null && latest.totals.spend === null;
+  const objectives = latest?.totals.objectives ?? null;
+  const tiles = objectives ? TILES : [...TILES, ...OLD_RESULT_TILES];
   return (
-    <section aria-label="Indicadores de mídia" className="rounded-xl border border-crm-line bg-crm-sunken/40 p-3 space-y-3">
+    <section aria-label="Mídia do mês" className="rounded-xl border border-crm-line bg-crm-sunken/40 p-3 space-y-3">
       <div className="flex flex-wrap items-center gap-2">
-        <h3 className={`${CRM_LABEL} mr-auto`}>Indicadores de mídia · Legado Intelligence</h3>
+        <h3 className={`${CRM_LABEL} mr-auto`}>
+          {heading} · Legado Intelligence <span className="normal-case font-normal text-crm-faint">(Meta e Google)</span>
+        </h3>
         {m?.canSync && (
-          <button type="button" disabled={busy} onClick={() => call("POST", { month }, `Números de ${monthLabel(month)} sincronizados.`)} className={CRM_BTN_PRIMARY}>
-            {busy && !picking ? "Sincronizando..." : "Sincronizar"}
+          <button type="button" disabled={busy} onClick={() => call("POST", { month }, `Números de ${monthLabel(month)} atualizados.`)} className={CRM_BTN_OUTLINE}>
+            {busy && !picking ? "Atualizando..." : "Atualizar agora"}
           </button>
         )}
       </div>
 
       {result?.error && <p className={CRM_ALERT}>{result.error}</p>}
-      {!m && !result?.error && <p className="text-[12px] text-crm-dim">Carregando...</p>}
+      {!m && !result?.error && <p className="text-[12px] text-crm-dim">Lendo a Meta e o Google...</p>}
 
       {m && (
         <>
@@ -135,43 +156,76 @@ export default function ClientMediaSection({ clientId, month, onLinkChanged }: {
                 <>
                   Cliente no Intelligence: <strong className="text-crm-text">{m.link.label}</strong> · {m.link.accountCount} {m.link.accountCount === 1 ? "conta de anúncio" : "contas de anúncio"}
                 </>
-              ) : (
+              ) : m.revoked ? null : (
                 "Ainda não ligado a um cliente do Legado Intelligence."
               )}
               {m.canLink && (
-                <button type="button" onClick={startPicking} className={`${CRM_LINK_BTN} ml-2`}>
+                <button type="button" onClick={startPicking} className={`${CRM_LINK_BTN} ${m.link ? "ml-2" : ""}`}>
                   {m.link ? "Trocar" : "Ligar ao Intelligence"}
                 </button>
               )}
-              {!m.link && !m.canLink && <span className="text-crm-faint"> Um Administrador ou Gestor faz a ligação.</span>}
+              {!m.link && !m.revoked && !m.canLink && <span className="text-crm-faint"> Um Administrador ou Gestor faz a ligação.</span>}
             </p>
           )}
 
+          {m.revoked && (
+            <p className="text-[12px] text-crm-amber rounded-lg border border-crm-amber/30 bg-crm-amber/[0.06] px-3 py-2" role="note" aria-label="Desativado no Intelligence">
+              <strong>{m.revoked.label}</strong> foi desativado no Legado Intelligence em {shortDate(m.revoked.revokedAt.slice(0, 10))}: os números deixam de ser atualizados. Se o
+              contrato acabou, mude a situação do cliente para Encerrado.
+            </p>
+          )}
           {msg && (
             <p className={msg.error ? CRM_ALERT : "text-[12px] text-crm-green font-medium"} role={msg.error ? "alert" : "status"}>
               {msg.text}
+            </p>
+          )}
+          {m.refreshError && (
+            <p className="text-[12px] text-crm-amber" role="note">
+              {m.refreshError}
             </p>
           )}
           {m.blocked && <p className="text-[12px] text-crm-amber">{m.blocked}</p>}
 
           {latest ? (
             <div className="space-y-2">
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5" role="list" aria-label={`Números de ${monthLabel(month)}`}>
-                {TILES.map((tile) => (
-                  <div key={tile.key} role="listitem" className="rounded-lg border border-crm-line bg-crm-card px-2.5 py-2 min-w-0">
-                    <span className="block text-[11px] text-crm-dim truncate">{tile.label}</span>
-                    <span className="block text-[15px] font-semibold tabular-nums truncate">{tile.money && moneyHidden ? "—" : tile.show(latest.totals)}</span>
-                  </div>
-                ))}
+              {objectives && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5" role="list" aria-label={`Resultados de ${monthLabel(month)}`}>
+                  {objectives.length === 0 ? (
+                    <p className="text-[12px] text-crm-dim">Nenhum resultado no período.</p>
+                  ) : (
+                    objectives.map((o) => (
+                      <div key={o.group} role="listitem" className="rounded-lg border border-crm-accent/25 bg-crm-accent/[0.04] px-3 py-2 min-w-0">
+                        <span className="block text-[11px] text-crm-dim truncate">{o.label}</span>
+                        <span className="block text-[15px] font-semibold">{o.phrase}</span>
+                        {!moneyHidden && (
+                          <span className="block text-[11.5px] text-crm-dim tabular-nums">
+                            {o.costPerResult !== null ? `${o.costLabel} ${money(o.costPerResult)}` : "Sem custo por resultado"} · investimento {money(o.spend)}
+                          </span>
+                        )}
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5" role="list" aria-label={`Números de ${monthLabel(month)}`}>
+                {tiles
+                  .filter((tile) => !(tile.money && moneyHidden))
+                  .map((tile) => (
+                    <div key={tile.key} role="listitem" className="rounded-lg border border-crm-line bg-crm-card px-2.5 py-2 min-w-0">
+                      <span className="block text-[11px] text-crm-dim truncate">{tile.label}</span>
+                      <span className="block text-[15px] font-semibold tabular-nums truncate">{tile.show(latest.totals)}</span>
+                    </div>
+                  ))}
               </div>
               {moneyHidden && <p className="text-[11.5px] text-crm-faint">Seu perfil não vê o investimento e os custos.</p>}
               <p className="text-[11.5px] text-crm-faint">
-                Fonte: {latest.source} · {latest.intelligenceClient} · {shortDate(latest.periodFrom)} a {shortDate(latest.periodTo)} · sincronizado por {latest.syncedByName ?? "—"} em{" "}
+                Fonte: {latest.source} · {latest.intelligenceClient} · {shortDate(latest.periodFrom)} a {shortDate(latest.periodTo)} ·{" "}
+                {latest.syncedByName === "Automático" || latest.syncedByName === null ? "atualizado automaticamente" : `atualizado por ${latest.syncedByName}`} em{" "}
                 {dateTime(latest.syncedAt)}. O Intelligence é a fonte oficial destes números.
               </p>
               {latest.missingAccounts.length > 0 && (
                 <p className="text-[12px] text-crm-amber" role="note">
-                  {latest.missingAccounts.length === 1 ? "Uma conta não pôde ser lida" : `${latest.missingAccounts.length} contas não puderam ser lidas`} nesta sincronização (
+                  {latest.missingAccounts.length === 1 ? "Uma conta não pôde ser lida" : `${latest.missingAccounts.length} contas não puderam ser lidas`} nesta leitura (
                   {latest.missingAccounts.join(", ")}): os números não a incluem.
                 </p>
               )}
@@ -213,11 +267,11 @@ export default function ClientMediaSection({ clientId, month, onLinkChanged }: {
               )}
               {m.history.length > 1 && (
                 <details className="text-[12px]">
-                  <summary className="cursor-pointer text-crm-dim">Sincronizações de {monthLabel(month)} ({m.history.length})</summary>
-                  <ol className="mt-1 space-y-0.5 pl-4 list-disc text-crm-dim" aria-label="Histórico de sincronizações">
+                  <summary className="cursor-pointer text-crm-dim">Leituras de {monthLabel(month)} ({m.history.length})</summary>
+                  <ol className="mt-1 space-y-0.5 pl-4 list-disc text-crm-dim" aria-label="Histórico de leituras">
                     {m.history.map((h) => (
                       <li key={h.id}>
-                        {dateTime(h.syncedAt)} · {h.syncedByName ?? "—"} · até {shortDate(h.periodTo)}
+                        {dateTime(h.syncedAt)} · {h.syncedByName ?? "Automático"} · até {shortDate(h.periodTo)}
                         {h.partial ? " · parcial" : ""}
                       </li>
                     ))}
@@ -227,7 +281,8 @@ export default function ClientMediaSection({ clientId, month, onLinkChanged }: {
             </div>
           ) : (
             m.link &&
-            !m.blocked && <p className="text-[12px] text-crm-dim">Ainda não sincronizado em {monthLabel(month)}.{m.canSync ? " Use Sincronizar para buscar os números do mês." : ""}</p>
+            !m.blocked &&
+            !m.refreshError && <p className="text-[12px] text-crm-dim">Sem números de {monthLabel(month)} ainda.</p>
           )}
         </>
       )}

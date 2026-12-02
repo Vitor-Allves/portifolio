@@ -54,7 +54,7 @@ export function withExplicitSslMode(connectionString: string): string {
 // — on Vercel Hobby's 10s function timeout, running the whole sequence on
 // every cold start was enough by itself to time out requests (observed in
 // production as 504s on GET /analise/, no code involved past getDb()).
-const SCHEMA_VERSION = 31;
+const SCHEMA_VERSION = 32;
 
 /**
  * Whether this deployment may change the database structure. Vercel preview
@@ -1619,6 +1619,30 @@ async function ensureSchema(): Promise<void> {
     );
     await db.query(`UPDATE crm_options SET label = 'Não respondeu' WHERE kind = 'lost_reason' AND id = 'sem_resposta' AND label = 'Sem retorno'`);
     await done(31);
+  }
+
+  if (current < 32) {
+    // v32 — Resultado do cliente no mês (asked by Vitor, dez/2026): what
+    // the client sold and billed in the month, typed by the team next to the
+    // month's media (read from the Intelligence), so the panel shows the
+    // faturamento ÷ investimento. One row per client and month, edited in
+    // place (every change goes to the client's history). New table only.
+    await db.query(`
+      CREATE TABLE IF NOT EXISTS crm_client_month_results (
+        client_id TEXT NOT NULL REFERENCES crm_clients (id) ON DELETE CASCADE,
+        -- the month (its first day)
+        month DATE NOT NULL,
+        sales_count INTEGER CHECK (sales_count >= 0),
+        revenue_cents BIGINT CHECK (revenue_cents >= 0),
+        notes TEXT,
+        updated_by TEXT REFERENCES internal_users (id) ON DELETE SET NULL,
+        updated_by_name TEXT,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        PRIMARY KEY (client_id, month)
+      )
+    `);
+    await done(32);
   }
 }
 
