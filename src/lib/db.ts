@@ -54,7 +54,7 @@ export function withExplicitSslMode(connectionString: string): string {
 // — on Vercel Hobby's 10s function timeout, running the whole sequence on
 // every cold start was enough by itself to time out requests (observed in
 // production as 504s on GET /analise/, no code involved past getDb()).
-const SCHEMA_VERSION = 30;
+const SCHEMA_VERSION = 31;
 
 /**
  * Whether this deployment may change the database structure. Vercel preview
@@ -1591,6 +1591,34 @@ async function ensureSchema(): Promise<void> {
     await db.query(`CREATE INDEX IF NOT EXISTS crm_client_payments_client_idx ON crm_client_payments (client_id, ref_month)`);
     await db.query(`CREATE INDEX IF NOT EXISTS crm_client_payments_month_idx ON crm_client_payments (ref_month) WHERE removed_at IS NULL`);
     await done(30);
+  }
+
+  if (current < 31) {
+    // v31 — Encerramento (asked by Vitor, dez/2026): a contact whose
+    // conversation ended with a tabulação leaves Contatos, the funnel and
+    // Conversas for the "Encerrados" tab, until it writes again (returned_at)
+    // or someone reopens it. Columns only (nothing set on existing contacts).
+    // The tabulação gets "Parou de responder depois da proposta" (a
+    // commercial loss) and "Sem retorno" reads "Não respondeu" — only where
+    // nobody renamed it.
+    await db.query(`ALTER TABLE crm_contacts ADD COLUMN IF NOT EXISTS ended_at TIMESTAMPTZ`);
+    await db.query(`ALTER TABLE crm_contacts ADD COLUMN IF NOT EXISTS ended_by TEXT REFERENCES internal_users (id) ON DELETE SET NULL`);
+    await db.query(`ALTER TABLE crm_contacts ADD COLUMN IF NOT EXISTS ended_by_name TEXT`);
+    // positivo | negativo | sem_conversao | futuro (the closing groups)
+    await db.query(`ALTER TABLE crm_contacts ADD COLUMN IF NOT EXISTS ended_group TEXT`);
+    // a lost_reason id (or a won_reason id for positivo)
+    await db.query(`ALTER TABLE crm_contacts ADD COLUMN IF NOT EXISTS ended_reason TEXT`);
+    await db.query(`ALTER TABLE crm_contacts ADD COLUMN IF NOT EXISTS ended_note TEXT`);
+    await db.query(`ALTER TABLE crm_contacts ADD COLUMN IF NOT EXISTS returned_at TIMESTAMPTZ`);
+    await db.query(`CREATE INDEX IF NOT EXISTS crm_contacts_ended_idx ON crm_contacts (ended_at) WHERE ended_at IS NOT NULL`);
+    await db.query(
+      `INSERT INTO crm_options (kind, id, label, locked, meta, sort)
+       VALUES ('lost_reason', 'parou_apos_proposta', 'Parou de responder depois da proposta', false, '{"group": "negativo"}'::jsonb,
+               (SELECT COALESCE(max(sort), -1) + 1 FROM crm_options WHERE kind = 'lost_reason'))
+       ON CONFLICT (kind, id) DO NOTHING`
+    );
+    await db.query(`UPDATE crm_options SET label = 'Não respondeu' WHERE kind = 'lost_reason' AND id = 'sem_resposta' AND label = 'Sem retorno'`);
+    await done(31);
   }
 }
 

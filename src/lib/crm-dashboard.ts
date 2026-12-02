@@ -68,11 +68,23 @@ const SETS = {
   /** Oportunidades abertas no período. */
   deals: (b: B, f: DashboardFilters, from: Date, to: Date) =>
     `FROM ${FROM_DEAL} WHERE c.archived_at IS NULL AND d.created_at >= ${b.p(from)} AND d.created_at < ${b.p(to)}${ownerIs(b, f, "d.owner_id")}${dims(b, f, "deal")}`,
-  /** Ganhas / perdidas no período. "Perdidas" are the definitive closings without a sale (perda comercial and sem conversão); an oportunidade futura isn't lost. */
+  /**
+   * Ganhas / perdidas no período. "Perdidas" are the sales lost after a real
+   * contact (venda perdida, the "negativo" group — asked by Vitor, dez/2026):
+   * "sem contato" (didn't answer, wrong number…) has its own count and an
+   * oportunidade futura isn't lost.
+   */
   closed: (stage: "ganho" | "perdido") => (b: B, f: DashboardFilters, from: Date, to: Date) =>
     `FROM ${FROM_DEAL} WHERE c.archived_at IS NULL AND d.stage = '${stage}' AND d.closed_at >= ${b.p(from)} AND d.closed_at < ${b.p(to)}${
-      stage === "perdido" ? ` AND COALESCE(d.close_group, 'negativo') <> 'futuro'` : ""
+      stage === "perdido" ? ` AND COALESCE(d.close_group, 'negativo') = 'negativo'` : ""
     }${ownerIs(b, f, "d.owner_id")}${dims(b, f, "deal")}`,
+  /** Sem contato no período: closed without ever talking (the "sem_conversao" group). */
+  noContact: (b: B, f: DashboardFilters, from: Date, to: Date) =>
+    `FROM ${FROM_DEAL} WHERE c.archived_at IS NULL AND d.stage = 'perdido' AND d.close_group = 'sem_conversao' AND d.closed_at >= ${b.p(from)} AND d.closed_at < ${b.p(to)}${ownerIs(
+      b,
+      f,
+      "d.owner_id"
+    )}${dims(b, f, "deal")}`,
   /** Reuniões no período: tasks of the type Reunião scheduled in it (not canceled). */
   meetings: (b: B, f: DashboardFilters, from: Date, to: Date) =>
     `FROM ${FROM_TASK} WHERE (t.contact_id IS NULL OR c.archived_at IS NULL) AND t.canceled_at IS NULL AND t.kind = 'reuniao'
@@ -153,7 +165,7 @@ async function metrics(from: string, to: string, f: DashboardFilters): Promise<C
     const sql = make(b);
     return db.query(sql, b.values);
   };
-  const [leads, deals, stages, won, lost, tasks, meetingTasks, worked, finished, approved, response] = await Promise.all([
+  const [leads, deals, stages, won, lost, noContact, tasks, meetingTasks, worked, finished, approved, response] = await Promise.all([
     run((b) => `SELECT count(*) AS n ${SETS.leads(b, f, s, e)}`),
     run((b) => `SELECT count(*) AS n ${SETS.deals(b, f, s, e)}`),
     run((b) => `SELECT count(DISTINCT x.k) FILTER (WHERE x.stage = 'proposta') AS proposals FROM (${stageReached(b, f, s, e)}) x`),
@@ -166,6 +178,7 @@ async function metrics(from: string, to: string, f: DashboardFilters): Promise<C
               ${SETS.closed("ganho")(b, f, s, e)}`
     ),
     run((b) => `SELECT count(*) AS n, COALESCE(sum(d.value_cents), 0) AS value ${SETS.closed("perdido")(b, f, s, e)}`),
+    run((b) => `SELECT count(*) AS n ${SETS.noContact(b, f, s, e)}`),
     run((b) => `SELECT count(*) AS n ${SETS.tasksDone(b, f, s, e)}`),
     run((b) => `SELECT count(*) AS n ${SETS.meetings(b, f, s, e)}`),
     run((b) => `SELECT count(*) AS n ${SETS.worked(b, f, s, e)}`),
@@ -207,6 +220,7 @@ async function metrics(from: string, to: string, f: DashboardFilters): Promise<C
     wonValueCents: n(w.value),
     lostCount: lostN,
     lostValueCents: n(lost.rows[0].value),
+    noContactCount: n(noContact.rows[0].n),
     conversion: wonN + lostN > 0 ? wonN / (wonN + lostN) : null,
     avgTicketCents: n(w.valued) > 0 ? Math.round(n(w.value) / n(w.valued)) : null,
     avgCycleDays: w.cycle === null ? null : Math.round(Number(w.cycle) * 10) / 10,
@@ -319,7 +333,7 @@ export async function getDashboard(
                 (SELECT COALESCE(sum(value_cents), 0) FROM d WHERE d.owner_id IS NOT DISTINCT FROM o.owner_id AND d.stage NOT IN ('ganho', 'perdido')) AS open_value,
                 (SELECT count(*) FROM d WHERE d.owner_id IS NOT DISTINCT FROM o.owner_id AND d.stage = 'ganho' AND d.closed_at >= ${ps} AND d.closed_at < ${pe}) AS won,
                 (SELECT COALESCE(sum(COALESCE(negotiated_cents, value_cents)), 0) FROM d WHERE d.owner_id IS NOT DISTINCT FROM o.owner_id AND d.stage = 'ganho' AND d.closed_at >= ${ps} AND d.closed_at < ${pe}) AS won_value,
-                (SELECT count(*) FROM d WHERE d.owner_id IS NOT DISTINCT FROM o.owner_id AND d.stage = 'perdido' AND COALESCE(d.close_group, 'negativo') <> 'futuro' AND d.closed_at >= ${ps} AND d.closed_at < ${pe}) AS lost,
+                (SELECT count(*) FROM d WHERE d.owner_id IS NOT DISTINCT FROM o.owner_id AND d.stage = 'perdido' AND COALESCE(d.close_group, 'negativo') = 'negativo' AND d.closed_at >= ${ps} AND d.closed_at < ${pe}) AS lost,
                 (SELECT count(*) FROM t WHERE t.owner_id IS NOT DISTINCT FROM o.owner_id AND t.done_at >= ${ps} AND t.done_at < ${pe}) AS tasks_done,
                 (SELECT count(*) FROM t WHERE t.owner_id IS NOT DISTINCT FROM o.owner_id AND t.done_at IS NULL AND t.due_at IS NOT NULL
                    AND ((t.due_at AT TIME ZONE '${TZ}')::date < (now() AT TIME ZONE '${TZ}')::date
@@ -576,6 +590,7 @@ export const DASHBOARD_METRICS = [
   "finished",
   "won",
   "lost",
+  "noContact",
   "tasksDone",
   "open",
   "stalled",
@@ -645,6 +660,10 @@ export async function listDashboardRecords(
     case "won":
     case "lost":
       sql = `SELECT ${DEAL_COLS}, d.closed_at AS at ${withOwner(SETS.closed(metric === "won" ? "ganho" : "perdido")(b, f, s, e), DEAL_JOIN_OWNER)}`;
+      order = "at DESC, id";
+      break;
+    case "noContact":
+      sql = `SELECT ${DEAL_COLS}, d.closed_at AS at ${withOwner(SETS.noContact(b, f, s, e), DEAL_JOIN_OWNER)}`;
       order = "at DESC, id";
       break;
     case "open":

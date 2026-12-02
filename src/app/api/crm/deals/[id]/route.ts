@@ -17,7 +17,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     requireOwnerChange(actor, body.ownerId, ownerId);
     const result = await updateDeal(id, body, actor);
     if (!result) return NextResponse.json({ error: "Oportunidade não encontrada." }, { status: 404 });
-    return NextResponse.json({ ok: true, stage: result.stage });
+    return NextResponse.json({ ok: true, stage: result.stage, contactEnded: result.contactEnded });
   } catch (err) {
     return crmErrorResponse(err, "api/crm/deals/[id] PATCH");
   }

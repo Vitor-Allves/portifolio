@@ -4,9 +4,9 @@
 // the routes add the permission checks, the audit trail and the formats.
 //
 // Tabulação comercial: every opportunity closed in the period, by the
-// tabulação recorded when it was closed — Resultado positivo (venda
-// realizada / proposta aprovada), Perda comercial, Sem conversão and
-// Oportunidade futura — by reason and by seller, and the reopenings.
+// tabulação recorded when it was closed — Venda fechada (venda realizada /
+// proposta aprovada), Venda perdida (houve contato), Sem contato (não
+// respondeu) and Retomar depois — by reason and by seller, and the reopenings.
 
 import { getDb } from "./db";
 import { iso } from "./crm-core";
@@ -141,8 +141,9 @@ export async function getTabulationReport(from: string, to: string, f: Tabulatio
       negativo: neg,
       sem_conversao: sem,
       futuro: m.futuro ?? 0,
-      // The same conversion as the Painel: ganhos ÷ (ganhos + perdas definitivas); a future opportunity isn't decided yet.
-      conversion: pos + neg + sem > 0 ? pos / (pos + neg + sem) : null,
+      // The same conversion as the Painel: ganhos ÷ (ganhos + vendas perdidas com contato). "Sem contato" never got to a
+      // conversation and a future opportunity isn't decided yet (dez/2026).
+      conversion: pos + neg > 0 ? pos / (pos + neg) : null,
     };
   };
   return {

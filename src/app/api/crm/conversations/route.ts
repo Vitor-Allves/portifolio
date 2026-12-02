@@ -5,7 +5,7 @@ import { listConversations } from "@/lib/crm";
 
 export const runtime = "nodejs";
 
-/** WhatsApp conversations, newest first. ?q=&owner=all|mine|none|<id>&attendant=mine|none|<id>&stage=&tag=&unread=1&waiting=1&before=<cursor>&limit= */
+/** WhatsApp conversations, newest first. ?q=&owner=all|mine|none|<id>&attendant=mine|none|<id>&stage=&tag=&unread=1&waiting=1&ended=1&before=<cursor>&limit= */
 export async function GET(req: NextRequest) {
   const actor = await crmActorFromRequest(req);
   if (actor instanceof NextResponse) return actor;
@@ -22,6 +22,7 @@ export async function GET(req: NextRequest) {
         stage: get("stage"),
         unread: p.get("unread") === "1",
         waiting: p.get("waiting") === "1",
+        ended: p.get("ended") === "1",
         visibleTo: conversationsOf(actor),
       },
       { before: get("before"), limit: Number(p.get("limit")) || undefined }

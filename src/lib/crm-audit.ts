@@ -34,7 +34,7 @@ export type CrmCommercialChange = {
 };
 
 /** The kinds of contact history that count as commercial changes (not notes, messages or tags). */
-export const COMMERCIAL_KINDS: CrmEventKind[] = ["stage", "deal", "owner", "edited", "archived", "restored", "opt_out", "consent"];
+export const COMMERCIAL_KINDS: CrmEventKind[] = ["stage", "deal", "owner", "edited", "archived", "restored", "ending", "opt_out", "consent"];
 
 export type AuditFilters = { actor?: string; from?: string; to?: string; action?: string; page: number; pageSize: number };
 

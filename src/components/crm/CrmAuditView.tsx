@@ -82,6 +82,7 @@ const KIND_LABEL: Partial<Record<CrmEventKind, string>> = {
   edited: "Edição de dados",
   archived: "Arquivamentos",
   restored: "Restaurações",
+  ending: "Encerramentos",
   opt_out: "Descadastros",
   consent: "Consentimento",
 };

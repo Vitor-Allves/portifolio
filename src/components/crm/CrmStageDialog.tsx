@@ -26,6 +26,8 @@ export type CrmStageFields = {
   wonNote?: string;
   wonResult?: WonResult;
   reopenReason?: string;
+  /** Venda fechada with "Encerrar o contato" (dez/2026): the contact leaves the lists. */
+  closeContact?: boolean;
 };
 
 type DealLike = Pick<CrmDeal, "title" | "stage" | "service" | "valueCents" | "negotiatedCents" | "wonReason">;
@@ -61,6 +63,7 @@ export default function CrmStageDialog({
   onConfirm,
   onCancel,
   canCustomize = false,
+  endContact = "ask",
 }: {
   deal: DealLike;
   stage: string;
@@ -68,6 +71,8 @@ export default function CrmStageDialog({
   onCancel: () => void;
   /** Administrador: the empty-services hint points to Personalização. */
   canCustomize?: boolean;
+  /** Venda fechada: "ask" = the "Encerrar o contato" box, checked; "force" = always (Encerrar atendimento). */
+  endContact?: "ask" | "force";
 }) {
   const { options } = useCatalog();
   const won = stage === "ganho";
@@ -80,6 +85,7 @@ export default function CrmStageDialog({
   const [negotiated, setNegotiated] = useState(centsToInput(deal.negotiatedCents ?? deal.valueCents));
   const [reason, setReason] = useState("");
   const [note, setNote] = useState("");
+  const [closeContact, setCloseContact] = useState(true);
   const noServices = options("service", deal.service).length === 0;
 
   useEffect(() => {
@@ -113,6 +119,7 @@ export default function CrmStageDialog({
           wonReason: reason,
           wonNote: note,
           ...(result ? { wonResult: result } : {}),
+          closeContact: endContact === "force" || closeContact,
         }
       : {
           ...(asks.includes("service") ? { service } : {}),
@@ -274,6 +281,19 @@ export default function CrmStageDialog({
             </label>
           )
         )}
+
+        {won &&
+          (endContact === "ask" ? (
+            <label className="flex items-start gap-2 text-[12.5px] cursor-pointer">
+              <input type="checkbox" checked={closeContact} onChange={(e) => setCloseContact(e.target.checked)} className="mt-0.5 accent-[var(--crm-accent)]" />
+              <span>
+                <span className="font-medium">Encerrar o contato</span>
+                <span className="block text-[11.5px] text-crm-dim">Sai de Contatos, do funil e de Conversas (vai para Encerrados) até escrever de novo.</span>
+              </span>
+            </label>
+          ) : (
+            <p className="text-[11.5px] text-crm-dim">O contato sai de Contatos, do funil e de Conversas (vai para Encerrados) até escrever de novo.</p>
+          ))}
 
         <div className="flex items-center justify-end gap-2">
           {missing.length > 0 && <span className="mr-auto text-[11.5px] text-crm-faint">Falta: {joinPt(missing)}</span>}

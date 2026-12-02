@@ -74,6 +74,14 @@ export function describeEvent(e: Pick<CrmEvent, "kind" | "payload">, label: (kin
     case "opt_out":
       if (p.value && p.auto) return `Descadastrado automaticamente (respondeu "${typeof p.text === "string" ? p.text : "SAIR"}" no WhatsApp)`;
       return p.value ? "Marcado como descadastrado (não quer mais contato)" : "Descadastro removido";
+    case "ending": {
+      if (p.action === "reopened") return "Contato reaberto: volta para Contatos, o funil e Conversas";
+      if (p.action === "returned")
+        return `Voltou: mandou mensagem depois do encerramento${p.newDeal ? " · nova oportunidade em Novo lead" : ""}`;
+      const group = String(p.group ?? "");
+      const reason = p.reason ? label(group === "positivo" ? "won_reason" : "lost_reason", String(p.reason)) : null;
+      return `Atendimento encerrado: ${closeGroupLabel(group)}${reason ? ` · ${reason}` : ""}${p.note ? ` (${String(p.note)})` : ""} · saiu das listas`;
+    }
     case "archived":
       return "Contato arquivado";
     case "restored":

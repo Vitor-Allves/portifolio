@@ -6,14 +6,17 @@ import { CRM_BTN_PRIMARY, CRM_INPUT, CRM_LABEL } from "./crm-styles";
 import { Mascot } from "./crm-brand";
 import { useCatalog } from "./crm-catalog-context";
 
-/** What the tabulação sends along with the move to "Venda perdida". */
-export type CrmCloseFields = { lostReason: string; lostNote: string; returnOn?: string; reopenReason?: string };
+/** What the tabulação sends along with the move to "Venda perdida". closeContact: the contact leaves the lists (Encerrados). */
+export type CrmCloseFields = { lostReason: string; lostNote: string; returnOn?: string; reopenReason?: string; closeContact: boolean };
 
 const GROUP_HINT: Record<LostCloseGroup, string> = {
-  negativo: "Negociou e não fechou (preço, concorrente, orçamento…).",
-  sem_conversao: "Não chegou a negociar (sem retorno, contato inválido…).",
+  negativo: "Houve contato com o cliente (conversou, mandou proposta) e não fechou: preço, concorrente, parou de responder depois da proposta…",
+  sem_conversao: "Não houve conversa de verdade: não respondeu, número inválido, sem interesse logo de cara, fora do perfil…",
   futuro: "Não é agora: volta para a agenda na data marcada.",
 };
+
+/** "Encerrar o contato" (dez/2026): "ask" = a box, checked; "force" = always (Encerrar atendimento). */
+export type EndContactMode = "ask" | "force";
 
 const todayBr = () => new Date(Date.now() - 3 * 3_600_000).toISOString().slice(0, 10);
 
@@ -28,17 +31,23 @@ const todayBr = () => new Date(Date.now() - 3 * 3_600_000).toISOString().slice(0
 export default function CrmLostDialog({
   dealTitle,
   reopening = false,
+  initialGroup,
+  endContact = "ask",
   onConfirm,
   onCancel,
 }: {
   dealTitle: string;
   /** The opportunity is closed (Venda fechada): changing the result needs a justification. */
   reopening?: boolean;
+  /** Already chosen (Encerrar atendimento → "como terminou"). */
+  initialGroup?: LostCloseGroup;
+  endContact?: EndContactMode;
   onConfirm: (fields: CrmCloseFields) => void;
   onCancel: () => void;
 }) {
   const { options } = useCatalog();
-  const [group, setGroup] = useState<LostCloseGroup | "">("");
+  const [group, setGroup] = useState<LostCloseGroup | "">(initialGroup ?? "");
+  const [closeContact, setCloseContact] = useState(true);
   const [reason, setReason] = useState("");
   const [note, setNote] = useState("");
   const [returnOn, setReturnOn] = useState("");
@@ -69,6 +78,7 @@ export default function CrmLostDialog({
       lostNote: note,
       ...(group === "futuro" ? { returnOn } : {}),
       ...(reopening ? { reopenReason: justification } : {}),
+      closeContact: endContact === "force" || closeContact,
     });
   }
 
@@ -86,7 +96,7 @@ export default function CrmLostDialog({
           <Mascot name="legacyDoubt" decorative className="h-16 w-auto -my-1 shrink-0" />
           <div className="min-w-0">
             <h2 id="crm-lost-title" className="crm-display text-[17px]">
-              Encerrar sem venda
+              {endContact === "force" ? "Encerrar atendimento" : "Encerrar sem venda"}
             </h2>
             <p className="text-[12px] text-crm-dim truncate">{dealTitle}</p>
           </div>
@@ -166,6 +176,18 @@ export default function CrmLostDialog({
             className={`${CRM_INPUT} mt-1 resize-y`}
           />
         </label>
+
+        {endContact === "ask" ? (
+          <label className="flex items-start gap-2 text-[12.5px] cursor-pointer">
+            <input type="checkbox" checked={closeContact} onChange={(e) => setCloseContact(e.target.checked)} className="mt-0.5 accent-[var(--crm-accent)]" />
+            <span>
+              <span className="font-medium">Encerrar o contato</span>
+              <span className="block text-[11.5px] text-crm-dim">Sai de Contatos, do funil e de Conversas (vai para Encerrados) até escrever de novo.</span>
+            </span>
+          </label>
+        ) : (
+          <p className="text-[11.5px] text-crm-dim">O contato sai de Contatos, do funil e de Conversas (vai para Encerrados) até escrever de novo.</p>
+        )}
 
         <div className="flex items-center justify-end gap-2">
           {missing.length > 0 && <span className="mr-auto text-[11.5px] text-crm-faint">Falta {missing[0]}</span>}

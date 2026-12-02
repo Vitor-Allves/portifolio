@@ -51,6 +51,7 @@ import {
 } from "./crm-core";
 import { createDealTx, listContactDeals, setContactStageTx, updateDealTx } from "./crm-deals";
 import { createTaskTx, listContactTasks } from "./crm-tasks";
+import { contactReturnedTx } from "./crm-ending";
 import { afterContactCreated, afterInbound, afterOwnersAssigned } from "./crm-automation-hooks";
 import type { InboundMessage, StatusUpdate } from "./whatsapp";
 import { effectiveCrmAccess } from "./crm-permissions";
@@ -105,6 +106,12 @@ type CardRow = {
   attendant_id: string | null;
   attendant_name: string | null;
   attendant_since: Date | null;
+  ended_at: Date | null;
+  ended_by_name: string | null;
+  ended_group: string | null;
+  ended_reason: string | null;
+  ended_note: string | null;
+  returned_at: Date | null;
 };
 
 // Company name, segment and city come from the linked company when there is
@@ -128,7 +135,8 @@ const CARD_SELECT = `
            (SELECT max(t.done_at) FROM crm_tasks t WHERE t.contact_id = c.id AND t.done_at IS NOT NULL)
          ) AS last_interaction_at,
          nt.id AS task_id, nt.kind AS task_kind, nt.title AS task_title, nt.due_at AS task_due_at, nt.all_day AS task_all_day,
-         c.attendant_id, au.name AS attendant_name, c.attendant_since
+         c.attendant_id, au.name AS attendant_name, c.attendant_since,
+         c.ended_at, c.ended_by_name, c.ended_group, c.ended_reason, c.ended_note, c.returned_at
   FROM crm_contacts c
   LEFT JOIN crm_companies co ON co.id = c.company_id
   LEFT JOIN internal_users u ON u.id = c.owner_id
@@ -186,6 +194,12 @@ function mapCard(r: CardRow): CrmContactCard {
     attendantId: r.attendant_id,
     attendantName: r.attendant_name,
     attendantSince: iso(r.attendant_since),
+    endedAt: iso(r.ended_at),
+    endedByName: r.ended_by_name,
+    endedGroup: r.ended_group,
+    endedReason: r.ended_reason,
+    endedNote: r.ended_note,
+    returnedAt: iso(r.returned_at),
   };
 }
 
@@ -211,6 +225,8 @@ export type ContactFilters = {
   companyId?: string;
   /** true = only archived; default = only active. */
   archived?: boolean;
+  /** Encerrados (v31): default = left out; "only" = the Encerrados tab; "include" = both (campaign audiences). */
+  ended?: "only" | "include";
   /** Only contacts with this tag (crm_tags.id). */
   tag?: string;
   /** frio | morno | quente */
@@ -227,6 +243,8 @@ export type ContactSort = "recent" | "name" | "created";
 
 export function contactWhere(f: ContactFilters): { sql: string; values: unknown[] } {
   const where: string[] = [f.archived ? "c.archived_at IS NOT NULL" : "c.archived_at IS NULL"];
+  if (f.ended === "only") where.push("c.ended_at IS NOT NULL");
+  else if (f.ended !== "include") where.push("c.ended_at IS NULL");
   const values: unknown[] = [];
   const add = (sql: (n: number) => string, value: unknown) => {
     values.push(value);
@@ -284,6 +302,7 @@ export function contactFiltersFromSearch(params: URLSearchParams, currentUserId:
     service: get("service"),
     returnDue: get("returnDue"),
     archived: params.get("archived") === "1",
+    ended: params.get("ended") === "1" ? "only" : undefined,
   };
 }
 
@@ -431,6 +450,8 @@ export async function listUnreadContacts(visibleTo: string | null = null): Promi
 
 
 export type ConversationFilters = Pick<ContactFilters, "q" | "owner" | "currentUserId" | "visibleTo" | "tag"> & {
+  /** Encerradas (v31): only the ended conversations; default = only the open ones. */
+  ended?: boolean;
   /** Only conversations with an opportunity in this funnel stage. */
   stage?: string;
   unread?: boolean;
@@ -454,7 +475,7 @@ export async function listConversations(
   f: ConversationFilters,
   opts: { before?: string | null; limit?: number } = {}
 ): Promise<{ rows: CrmConversation[]; next: string | null; unreadTotal: number }> {
-  const { sql, values } = contactWhere({ q: f.q, owner: f.owner, currentUserId: f.currentUserId, visibleTo: f.visibleTo, tag: f.tag });
+  const { sql, values } = contactWhere({ q: f.q, owner: f.owner, currentUserId: f.currentUserId, visibleTo: f.visibleTo, tag: f.tag, ended: f.ended ? "only" : undefined });
   const unreadScope = contactWhere({ visibleTo: f.visibleTo });
   const extra = ["c.last_message_at IS NOT NULL"];
   if (f.unread) extra.push("c.unread_count > 0");
@@ -1057,6 +1078,11 @@ export async function recordInbound(msg: InboundMessage): Promise<{ optedOut: { 
         }
       }
     }
+
+    // Encerrado and writing again: back to the lists ("Voltou"), with a new
+    // opportunity in Novo lead unless it was a sale. After the move above, so
+    // the new one starts in Novo lead.
+    if (!isNew) await contactReturnedTx(client, contactId, (cl, id) => createDealTx(cl, { contactId: id }, null));
 
     // "SAIR" (and similar, as the whole message) unsubscribes from campaigns.
     // The webhook route sends the confirmation after this commits.

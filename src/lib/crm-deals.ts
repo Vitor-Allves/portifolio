@@ -25,7 +25,8 @@ import {
 import { CrmDuplicateError, CrmInputError, addEvent, cleanText, duplicateText, iso, parseTemperature, type CrmActor, type CrmDuplicateInfo } from "./crm-core";
 import { loadStageLabels, optionLabel, requireOptionId } from "./crm-options";
 import { createTaskTx } from "./crm-tasks";
-import { isLostCloseGroup, isWonResult, type LostCloseGroup } from "./crm-catalog";
+import { isLostCloseGroup, isWonResult, type CloseGroup, type LostCloseGroup } from "./crm-catalog";
+import { endContactAfterClosingTx } from "./crm-ending";
 
 type Db = Pick<PoolClient, "query">;
 
@@ -145,7 +146,7 @@ export async function listBoardDeals(visibleTo: string | null = null): Promise<C
        ORDER BY t.due_at ASC NULLS LAST, t.created_at
        LIMIT 1
      ) nt ON true
-     WHERE c.archived_at IS NULL
+     WHERE c.archived_at IS NULL AND c.ended_at IS NULL
        AND (d.stage NOT IN ('ganho', 'perdido') OR d.closed_at >= now() - make_interval(days => $1))
        AND ($2::text IS NULL OR c.owner_id = $2 OR c.owner_id IS NULL)
      ORDER BY COALESCE(c.last_message_at, d.updated_at) DESC, d.id`,
@@ -404,6 +405,8 @@ export type DealPatch = {
   /** Reabrir (or change the result of) a closed opportunity needs a justification. */
   reopenReason?: unknown;
   probability?: unknown;
+  /** Encerramento: with the closing, take the contact out of the lists (when it has no other open opportunity). */
+  closeContact?: unknown;
 };
 
 /**
@@ -422,7 +425,7 @@ export async function updateDealTx(
   actor: CrmActor,
   /** auto = a move the system makes itself; legacy = the old contact-level stage call (no tabulação form). */
   opts: { auto?: boolean; legacy?: boolean } = {}
-): Promise<{ contactId: string; stage: CrmStage; title: string } | null> {
+): Promise<{ contactId: string; stage: CrmStage; title: string; contactEnded: boolean } | null> {
   const { rows } = await client.query<DealRow>(`SELECT ${DEAL_COLS} FROM ${DEAL_FROM} WHERE d.id = $1 FOR UPDATE OF d`, [id]);
   const current = rows[0];
   if (!current) return null;
@@ -647,14 +650,21 @@ export async function updateDealTx(
         dealId: id,
         kind: kind.rows.length ? "follow_up" : "tarefa",
         title: `Retomar: ${title}`,
-        description: `Oportunidade futura${reason ? ` (${reason})` : ""}. Para retomar, reabra a oportunidade.`,
+        description: `Retomar depois${reason ? ` (${reason})` : ""}. Para retomar, reabra a oportunidade.`,
         dueDate: tab.returnOn,
         ownerId: deal.rows[0]?.owner_id ?? actor?.userId ?? "",
       },
       actor
     );
   }
-  return { contactId: current.contact_id, stage, title };
+  // Encerramento: the contact leaves the lists with this tabulação (if nothing else is open).
+  let contactEnded = false;
+  if (closing && patch.closeContact === true && tab.group && (tab.group === "positivo" || isLostCloseGroup(tab.group))) {
+    const reason = stage === "ganho" ? next.wonReason : ((await client.query<{ lost_reason: string | null }>(`SELECT lost_reason FROM crm_deals WHERE id = $1`, [id])).rows[0]?.lost_reason ?? null);
+    const note = cleanText(stage === "ganho" ? patch.wonNote : patch.lostNote, 500);
+    contactEnded = await endContactAfterClosingTx(client, current.contact_id, { group: tab.group as CloseGroup, reason, note }, actor);
+  }
+  return { contactId: current.contact_id, stage, title, contactEnded };
 }
 
 export async function updateDeal(id: string, patch: DealPatch, actor: CrmActor) {

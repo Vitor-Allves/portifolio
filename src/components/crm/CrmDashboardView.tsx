@@ -81,7 +81,8 @@ const METRIC_TITLE: Record<string, string> = {
   worked: "Leads trabalhados no período",
   finished: "Contatos finalizados no período",
   won: "Negócios ganhos no período",
-  lost: "Negócios perdidos no período",
+  lost: "Vendas perdidas (houve contato) no período",
+  noContact: "Encerrados sem contato (não responderam) no período",
   tasksDone: "Tarefas concluídas no período",
   open: "Oportunidades abertas agora",
   stalled: "Oportunidades paradas",
@@ -536,8 +537,17 @@ export default function CrmDashboardView({
                 now={c.lostCount}
                 before={p.lostCount}
                 goodWhenUp={false}
-                note={c.lostValueCents > 0 ? brl(c.lostValueCents) : null}
+                note={c.lostValueCents > 0 ? `${brl(c.lostValueCents)} · houve contato` : "houve contato"}
                 onOpen={() => setRecords("lost")}
+              />
+              <Tile
+                label="Sem contato"
+                value={String(c.noContactCount)}
+                now={c.noContactCount}
+                before={p.noContactCount}
+                goodWhenUp={false}
+                note="não respondeu, número inválido…"
+                onOpen={() => setRecords("noContact")}
               />
               <Tile
                 label="Contatos finalizados"
@@ -547,7 +557,7 @@ export default function CrmDashboardView({
                 note="com oportunidade encerrada"
                 onOpen={() => setRecords("finished")}
               />
-              <Tile label="Conversão" value={pct(c.conversion)} now={c.conversion} before={p.conversion} note="ganhos ÷ fechados" />
+              <Tile label="Conversão" value={pct(c.conversion)} now={c.conversion} before={p.conversion} note="ganhos ÷ (ganhos + perdidos com contato)" />
               <Tile label="Ticket médio" value={brl(c.avgTicketCents)} now={c.avgTicketCents} before={p.avgTicketCents} />
               <Tile label="Tempo para fechar" value={c.avgCycleDays === null ? "—" : `${c.avgCycleDays} d`} now={c.avgCycleDays} before={p.avgCycleDays} goodWhenUp={false} note="média, até ganhar" />
               <Tile label="Tarefas concluídas" value={String(c.tasksDone)} now={c.tasksDone} before={p.tasksDone} onOpen={() => setRecords("tasksDone")} />

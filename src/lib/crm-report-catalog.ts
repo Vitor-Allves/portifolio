@@ -398,7 +398,7 @@ export async function runReport(s: CrmSession, id: CrmReportId, q: ReportQuery):
           ],
         })),
         totals: ["Total", null, total, value, total ? 1 : null],
-        note: "Oportunidades encerradas no período como perda comercial ou sem conversão, pelo motivo registrado na tabulação. Oportunidade futura não é perda. O detalhe por oportunidade está na Tabulação comercial.",
+        note: "Oportunidades encerradas no período como venda perdida (houve contato) ou sem contato (não respondeu), pelo motivo registrado na tabulação. Retomar depois não é perda. O detalhe por oportunidade está na Tabulação comercial.",
       };
     }
 

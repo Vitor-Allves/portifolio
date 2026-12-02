@@ -17,6 +17,7 @@ import CrmAssignDialog from "./CrmAssignDialog";
 import { Mascot } from "./crm-brand";
 import { OwnerAvatar } from "./CrmOwnerAvatar";
 import { StageDot, TagChips, useCatalog } from "./crm-catalog-context";
+import { closeGroupLabel } from "@/lib/crm-catalog";
 
 const PAGE_SIZE = 25;
 
@@ -27,6 +28,19 @@ function ConsentBadge({ c }: { c: CrmContactCard }) {
 }
 
 /** Última interação, próxima atividade e retorno previsto — the follow-up at a glance. */
+/** Encerrados: when, how it ended and by whom. */
+function EndedLine({ c }: { c: CrmContactCard }) {
+  const { label } = useCatalog();
+  const reason = c.endedReason ? label(c.endedGroup === "positivo" ? "won_reason" : "lost_reason", c.endedReason) : null;
+  return (
+    <span className="block text-[11.5px] text-crm-dim">
+      Encerrado em {new Date(c.endedAt!).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })} · {closeGroupLabel(c.endedGroup)}
+      {reason ? ` · ${reason}` : ""}
+      {c.endedByName ? ` · por ${c.endedByName}` : ""}
+    </span>
+  );
+}
+
 function FollowUp({ c, now }: { c: CrmContactCard; now: number }) {
   const t = c.nextTask;
   const overdueReturn = c.returnAt !== null && c.returnAt < todaySp();
@@ -88,6 +102,8 @@ export default function CrmContactsView({
   const [service, setService] = useState("");
   const [returnDue, setReturnDue] = useState("");
   const [archived, setArchived] = useState(false);
+  /** Encerrados (dez/2026): contacts whose conversation ended with a tabulação. */
+  const [ended, setEnded] = useState(false);
   const [now] = useState(() => Date.now());
   const [sort, setSort] = useState("recent");
   const [page, setPage] = useState(1);
@@ -123,8 +139,9 @@ export default function CrmContactsView({
     if (service) p.set("service", service);
     if (returnDue) p.set("returnDue", returnDue);
     if (archived) p.set("archived", "1");
+    if (ended) p.set("ended", "1");
     return p;
-  }, [q, stage, owner, source, segment, city, consent, tag, temperature, service, returnDue, archived]);
+  }, [q, stage, owner, source, segment, city, consent, tag, temperature, service, returnDue, archived, ended]);
 
   const key = `${params.toString()}|${sort}|${page}|${version}|${reload}`;
 
@@ -157,7 +174,7 @@ export default function CrmContactsView({
     };
   }, [version]);
 
-  const activeFilters = [stage, owner !== "all" ? owner : "", source, segment, city, consent, tag, temperature, service, returnDue, archived ? "1" : ""].filter(Boolean).length;
+  const activeFilters = [stage, owner !== "all" ? owner : "", source, segment, city, consent, tag, temperature, service, returnDue, archived ? "1" : "", ended ? "1" : ""].filter(Boolean).length;
   const services = options("service");
   const loading = result?.key !== key;
   const data = result?.data ?? null;
@@ -291,12 +308,29 @@ export default function CrmContactsView({
         <button
           type="button"
           aria-pressed={archived}
-          onClick={() => resetPage(setArchived)(!archived)}
+          onClick={() => {
+            setEnded(false);
+            resetPage(setArchived)(!archived);
+          }}
           className={`text-[12.5px] px-3.5 py-1.5 rounded-full border transition-colors duration-200 ${
             archived ? "bg-crm-ink text-crm-on-ink border-transparent" : "bg-crm-card border-crm-line text-crm-dim hover:text-crm-text"
           }`}
         >
           Arquivados
+        </button>
+        <button
+          type="button"
+          aria-pressed={ended}
+          onClick={() => {
+            setArchived(false);
+            resetPage(setEnded)(!ended);
+          }}
+          title="Atendimentos encerrados com tabulação: voltam sozinhos quando escrevem de novo"
+          className={`text-[12.5px] px-3.5 py-1.5 rounded-full border transition-colors duration-200 ${
+            ended ? "bg-crm-ink text-crm-on-ink border-transparent" : "bg-crm-card border-crm-line text-crm-dim hover:text-crm-text"
+          }`}
+        >
+          Encerrados
         </button>
         </div>
         <div className="ml-auto flex flex-wrap items-center gap-2">
@@ -323,7 +357,7 @@ export default function CrmContactsView({
 
       <div className="flex items-center justify-between gap-3 text-[12px] text-crm-dim">
         <span aria-live="polite">
-          {loading && !data ? "Carregando..." : `${total.toLocaleString("pt-BR")} contato${total === 1 ? "" : "s"}${archived ? " arquivado" + (total === 1 ? "" : "s") : ""}`}
+          {loading && !data ? "Carregando..." : `${total.toLocaleString("pt-BR")} contato${total === 1 ? "" : "s"}${archived ? " arquivado" + (total === 1 ? "" : "s") : ended ? " encerrado" + (total === 1 ? "" : "s") : ""}`}
         </span>
         <label className="flex items-center gap-2">
           Ordenar
@@ -375,12 +409,12 @@ export default function CrmContactsView({
       {data && data.rows.length === 0 ? (
         <div className="flex items-end justify-between gap-4 rounded-2xl border border-crm-line bg-crm-card shadow-[var(--crm-shadow)] px-6 pt-5 overflow-hidden">
           <div className="pb-6">
-            <p className="crm-display text-[17px] mb-1">{filtered || archived ? "Nenhum contato encontrado" : "Sua base está vazia"}</p>
+            <p className="crm-display text-[17px] mb-1">{filtered || archived || ended ? "Nenhum contato encontrado" : "Sua base está vazia"}</p>
             <p className="text-[12.5px] text-crm-dim">
-              {filtered || archived ? "Tente outra busca ou limpe os filtros." : "Importe uma planilha ou cadastre o primeiro contato."}
+              {ended && !filtered ? "Nenhum atendimento encerrado." : filtered || archived || ended ? "Tente outra busca ou limpe os filtros." : "Importe uma planilha ou cadastre o primeiro contato."}
             </p>
           </div>
-          <Mascot name={filtered || archived ? "legacyDoubt" : "legacyHello"} decorative className="h-28 w-auto shrink-0" />
+          <Mascot name={filtered || archived || ended ? "legacyDoubt" : "legacyHello"} decorative className="h-28 w-auto shrink-0" />
         </div>
       ) : (
         <div className={`rounded-2xl border border-crm-line bg-crm-card shadow-[var(--crm-shadow)] overflow-hidden transition-opacity ${loading ? "opacity-60" : ""}`}>
@@ -445,6 +479,7 @@ export default function CrmContactsView({
                     <span className="block text-[11.5px] text-crm-faint">
                       {[c.jobTitle, c.isDecisionMaker ? "decisor" : null].filter(Boolean).join(" · ")}
                     </span>
+                    {c.endedAt && <EndedLine c={c} />}
                     {(c.tagIds.length > 0 || c.temperature) && (
                       <span className="mt-1 flex flex-wrap items-center gap-1">
                         <TemperatureChip value={c.temperature} />
@@ -500,6 +535,7 @@ export default function CrmContactsView({
                     <TemperatureChip value={c.temperature} />
                     <TagChips ids={c.tagIds} max={2} />
                   </span>
+                  {c.endedAt && <EndedLine c={c} />}
                   <FollowUp c={c} now={now} />
                 </button>
               </li>
