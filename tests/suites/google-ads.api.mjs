@@ -20,7 +20,10 @@
 // (/api/google-ads/top-terms/: searches and keywords with the most
 // conversions). A client with Google and no Meta campaign sees no empty Meta
 // block, tab, column or report. Campanhas sorts every column, empty values
-// last either way.
+// last either way. Results by objective (objective-groups.ts): every Meta
+// campaign read by what its ad sets optimize for, Meta's own result where
+// there's no metric of ours (followers), each objective with its own result
+// on the screen, the planilha and the PDF — never one mixed number.
 import fs from "node:fs";
 import path from "node:path";
 import { BASE, FAKE_GRAPH_DIR, closeDb, launchBrowser, login, ok, shot, sql } from "../lib/helpers.mjs";
@@ -226,6 +229,12 @@ await topBlock.getByText("energia solar sorocaba").waitFor();
 ok((await topBlock.getByText("99 conversões").isVisible()) && (await topBlock.getByText("curso energia solar").count()) === 0, "Visão geral: the searches that brought the most contacts");
 ok(await topBlock.getByRole("region", { name: "Palavras-chave" }).getByText("energia solar", { exact: true }).isVisible(), "…and the keywords");
 ok((await g.getByText("Público por idade (Meta)").count()) === 1, "with Meta campaigns too, Meta's blocks stay");
+ok(
+  (await g.getByRole("group", { name: "Objetivo: Mensagens" }).getByText("12 conversas iniciadas").isVisible()) &&
+    (await g.getByRole("group", { name: "Objetivo: Tráfego" }).getByText("80 cliques no link").isVisible()) &&
+    (await g.getByRole("group", { name: "Objetivo: Google Ads" }).getByText("313,5 conversões").isVisible()),
+  "Resultados por objetivo: each objective with its own result, in its own words"
+);
 await shot(g, "intelligence-meta-google-visao-geral");
 await action.scrollIntoViewIfNeeded();
 await shot(g, "intelligence-google-detalhado-visao-geral");
@@ -368,6 +377,38 @@ ok(lines.some((l) => l.startsWith("Termo de pesquisa;curso energia solar;Negativ
 ok(lines.filter((l) => l.startsWith("Palavra-chave;")).length === 3 && lines.filter((l) => l.startsWith("Termo de pesquisa;")).length === 3, "…every one, keywords first");
 c = await csv("google-terms", "meta");
 ok(c.status === 400 && /não tem campanhas do Google Ads/.test(c.text), "Só Meta: the Google sheet says there's nothing to read");
+
+// ---- results by objective ----
+// August: the fake's followers and brand awareness campaigns deliver then
+// (fake-graph.mjs). August = 8×.
+r = await json(await admin.get(`${BASE}/api/meta-ads/campaigns/?since=2026-08-01&until=2026-08-31`));
+const aug = Object.fromEntries(r.body.campaigns.map((c) => [c.campaignId, c]));
+ok(
+  aug["cmp-11"]?.optimizationGoal === "CONVERSATIONS" && aug["cmp-13"]?.optimizationGoal === "PROFILE_AND_PAGE_ENGAGEMENT" && aug["cmp-22"]?.optimizationGoal === "REACH",
+  "each Meta campaign carries what its ad sets optimize for"
+);
+ok(aug["cmp-13"].nativeResult?.value === 320 && /follow/.test(aug["cmp-13"].nativeResult.indicator) && aug["cmp-11"].nativeResult == null, "…and Meta's own result where Meta sends one (320 followers)");
+const augFilters = { ...filters("meta"), accountIds: ["act_111", "act_222"], period: { kind: "custom", range: { since: "2026-08-01", until: "2026-08-31" } } };
+const augCsv = await admin.post(`${BASE}/api/analise/reports/csv/`, { data: { kind: "campaigns", filters: augFilters } });
+lines = (await augCsv.text()).replace(/^\uFEFF/, "").split("\n");
+h = cells(lines[0]);
+const byName = (name) => cells(lines.find((l) => l.startsWith(`${name};`)));
+const resultOf = (name) => [byName(name)[h.indexOf("Finalidade")], byName(name)[h.indexOf("Resultado")], byName(name)[h.indexOf("Custo por resultado")]];
+ok(augCsv.status() === 200 && h.includes("Finalidade") && h.includes("Resultado") && h.includes("Custo por resultado"), "planilha: what each campaign was for, its result and cost per result");
+ok(resultOf("Mensagens Odonto")[0] === "Mensagens" && resultOf("Mensagens Odonto")[1] === "96 conversas iniciadas", "…messages: conversations");
+ok(resultOf("Seguidores Instagram")[0] === "Seguidores e perfil" && resultOf("Seguidores Instagram")[1] === "320 seguidores", "…an Engajamento campaign optimized for the profile: followers, never conversations");
+ok(resultOf("Reconhecimento Sol")[0] === "Reconhecimento de marca" && resultOf("Reconhecimento Sol")[1] === "64.000 pessoas alcançadas" && /por mil pessoas/.test(resultOf("Reconhecimento Sol")[2]), "…brand awareness: people reached, cost per thousand");
+ok(resultOf("Tráfego site")[1] === "640 cliques no link" && resultOf("Cadastros Sol")[1] === "Não disponível", "…traffic: link clicks; leads Meta didn't report: not available, never another number");
+const augPdf = async (reportVersion, campaignIds = null) => {
+  const res = await admin.post(`${BASE}/api/analise/reports/pdf/`, { data: { title: "Relatório", filters: { ...augFilters, campaignIds }, reportType: "detailed", reportVersion } });
+  const buf = res.ok() ? await res.body() : null;
+  if (buf && process.env.CRM_TEST_SHOTS) fs.writeFileSync(path.join(process.env.CRM_TEST_SHOTS, `relatorio-objetivos-${reportVersion}${campaignIds ? "-um" : ""}.pdf`), buf);
+  return { status: res.status(), pages: buf ? (buf.toString("latin1").match(/\/Type \/Page\b/g) ?? []).length : 0 };
+};
+const mixedPdf = await augPdf("tecnico");
+const singlePdf = await augPdf("tecnico", ["cmp-11"]);
+ok(mixedPdf.status === 200 && singlePdf.status === 200 && mixedPdf.pages > singlePdf.pages, `PDF with several objectives: results by objective and one part per objective (${mixedPdf.pages} vs ${singlePdf.pages} pages)`);
+ok((await augPdf("simplificado")).status === 200, "…the Simplificado version too");
 
 // ---- the CRM's media sync stays Meta-only ----
 await sql(

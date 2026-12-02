@@ -62,12 +62,12 @@ import {
   primaryResultKind,
   primaryResultFor,
   primaryResultPhrase,
-  PRIMARY_RESULT_LABEL,
   type Totals,
 } from "./metrics";
 import { computeStrategicInsights } from "./strategic-insights";
 import { GOOGLE_CONVERSION_CATEGORY_LABEL, GOOGLE_MATCH_TYPE_LABEL, type GoogleKeywordRow, type GoogleSearchTermRow } from "./google-ads-types";
 import type { GoogleConversionActionSummary, GoogleSegmentSummary } from "./google-breakdowns";
+import { OBJECTIVE_GROUP_INFO, objectiveGroupOf, resultPhrase, resultsByObjectiveGroup, groupResult, type GroupResult } from "./objective-groups";
 import { primaryKpiIds, type KpiId } from "./kpi-hierarchy";
 
 // ---------------------------------------------------------------------------
@@ -1474,7 +1474,9 @@ function drawAnchorBreakdownSections(
   dailyAgg: { date: string; spend: number; impressions: number; clicks: number; linkClicks: number; conversations: number | null; reach: number }[],
   comparisonDailyAgg: typeof dailyAgg | null,
   showComparison: boolean,
-  permitted: AllowedColumns
+  permitted: AllowedColumns,
+  /** Campaigns of different objectives: conversations aren't everyone's result, so only the spend anchor stays. */
+  mixedObjectives = false
 ): number {
   const baseMetrics = allowedMetricDefs(permitted, [...METRIC_GROUP_A, ...METRIC_GROUP_B]);
   const xLabels = dailyAgg.map((d) => formatShortDate(d.date));
@@ -1483,6 +1485,7 @@ function drawAnchorBreakdownSections(
 
   for (const anchor of ANCHOR_METRICS) {
     if (!isAllowed(permitted, anchor.kpi)) continue;
+    if (mixedObjectives && anchor.kpi !== "spend") continue;
     // The anchor's own metric always leads its own table — slice(0, 5) on
     // the shared METRIC_GROUP order would otherwise cut "Custo por conversa
     // iniciada" (9th/10th in that list) out of its own ranking entirely.
@@ -1554,49 +1557,123 @@ function drawAnchorBreakdownSections(
   return y;
 }
 
-/** One row per objective's own "resultado principal" — the same primaryResultKind/primaryResultFor logic the live dashboard's "Resultados por objetivo" card uses, grouped across every campaign in scope. */
-function drawResultsByObjective(doc: jsPDF, ctx: Ctx, y: number, campaigns: CampaignInsight[]): number {
-  const byKind = new Map<string, CampaignInsight[]>();
-  for (const c of campaigns) {
-    const kind = primaryResultKind(c.objective);
-    if (kind === "undefined") continue;
-    const list = byKind.get(kind) ?? [];
-    list.push(c);
-    byKind.set(kind, list);
-  }
-  if (byKind.size === 0) return y;
+// ---------------------------------------------------------------------------
+// Por objetivo (objective-groups.ts): every objective with its own result, in
+// its own unit — a follower, a lead and a person reached are never added up.
+// ---------------------------------------------------------------------------
 
+/** KPIs that are some objective's result: with more than one objective in the report they'd mix campaigns that weren't after them (cost per conversation over a traffic campaign's spend...), so they move to "Resultados por objetivo". */
+const OBJECTIVE_RESULT_KPIS = new Set<CampaignColumnId>([
+  "conversations",
+  "costPerConversation",
+  "purchases",
+  "purchaseValue",
+  "roas",
+  "leads",
+  "addToCart",
+  "completeRegistrations",
+  "postEngagement",
+  "videoViews",
+  "videoCompletions",
+]);
+
+function objectiveCostText(r: Pick<GroupResult, "costPerResult" | "group">): string {
+  if (r.costPerResult === null) return "—";
+  return r.group === "awareness" ? `${formatCurrencyBRL(r.costPerResult)} por mil pessoas` : `${formatCurrencyBRL(r.costPerResult)} cada`;
+}
+
+/** "Resultados por objetivo": one line per objective — its campaigns, investment, result (named) and cost per result. */
+function drawObjectiveSummary(doc: jsPDF, ctx: Ctx, y: number, groups: GroupResult[], permitted: AllowedColumns): number {
+  if (groups.length === 0) return y;
+  y = ensureSpace(doc, ctx, y, 34);
   y = sectionTitle(doc, ctx, y, "Resultados por objetivo");
-  y += 1;
-
-  const rows = [...byKind.entries()].map(([kind, group]) => {
-    const totals = sumTotals(group);
-    const { value, costPerResult } = primaryResultFor(kind as Parameters<typeof primaryResultFor>[0], totals);
-    return { label: PRIMARY_RESULT_LABEL[kind as keyof typeof PRIMARY_RESULT_LABEL], value, costPerResult };
+  const showSpend = isAllowed(permitted, "spend");
+  const total = groups.reduce((sum, g) => sum + g.spend, 0);
+  autoTable(doc, {
+    startY: y,
+    margin: { left: MARGIN_X, right: MARGIN_X, top: HEADER_BOTTOM + 9, bottom: 16 },
+    styles: { font: ctx.fonts.body, ...BODY_STYLES, fontSize: 8.4, cellPadding: 2.6 },
+    headStyles: { font: ctx.fonts.body, ...HEAD_STYLES },
+    alternateRowStyles: { fillColor: SILVER_TINT },
+    columnStyles: { 0: { cellWidth: 52, fontStyle: "bold" } },
+    head: [["Objetivo", "Campanhas", ...(showSpend ? ["Investimento", "% do investimento"] : []), "Resultado", ...(showSpend ? ["Custo por resultado"] : [])]],
+    body: groups.map((g) => [
+      OBJECTIVE_GROUP_INFO[g.group].label,
+      String(g.campaigns),
+      ...(showSpend ? [formatCurrencyBRL(g.spend), total > 0 ? formatPercent((g.spend / total) * 100, 0) : "—"] : []),
+      resultPhrase(g),
+      ...(showSpend ? [objectiveCostText(g)] : []),
+    ]),
+    didDrawPage: () => drawHeader(doc, ctx),
   });
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  y = (doc as any).lastAutoTable.finalY + 5;
+  if (groups.length > 1) {
+    y = drawSectionNote(
+      doc,
+      ctx,
+      y,
+      "Cada objetivo tem o seu próprio resultado: seguidores, leads, conversas, cliques e pessoas alcançadas medem coisas diferentes e por isso aparecem separados, nunca somados. O custo de cada um divide só o investimento das campanhas daquele objetivo."
+    );
+  }
+  return y;
+}
 
-  const cols = Math.min(4, rows.length);
-  const colW = (CONTENT_W - 10) / cols;
-  rows.forEach((r, i) => {
-    const col = i % cols;
-    const row = Math.floor(i / cols);
-    const x = MARGIN_X + col * colW;
-    const my = y + row * 18;
-    doc.setFont(ctx.fonts.body, "normal");
-    doc.setFontSize(7);
-    setColor(doc, "setTextColor", TEXT_MUTED);
-    doc.text(r.label.toUpperCase(), x, my);
+/** One block per objective: what one result means there, and its campaigns with their own result. */
+function drawObjectiveSections(doc: jsPDF, ctx: Ctx, y: number, campaigns: CampaignInsight[], groups: GroupResult[], permitted: AllowedColumns): number {
+  const showSpend = isAllowed(permitted, "spend");
+  const showStatus = isAllowed(permitted, "status");
+  const extra = allowedMetricDefs(permitted, ["impressions", "clicks", "ctr"]);
+  for (const g of groups) {
+    const info = OBJECTIVE_GROUP_INFO[g.group];
+    const list = campaigns.filter((c) => objectiveGroupOf(c) === g.group).sort((a, b) => b.spend - a.spend);
+    y = ensureSpace(doc, ctx, y, 42);
     doc.setFont(ctx.fonts.body, "bold");
     doc.setFontSize(10.5);
     setColor(doc, "setTextColor", NAVY_DEEP);
-    doc.text(r.value === null ? "Não disponível" : formatInteger(r.value), x, my + 6);
+    const headline = `${info.label} — ${resultPhrase(g)}${showSpend && g.costPerResult !== null ? ` · ${objectiveCostText(g)}` : ""}`;
+    doc.text(headline, MARGIN_X, y);
+    y += 4.8;
     doc.setFont(ctx.fonts.body, "normal");
     doc.setFontSize(7.6);
     setColor(doc, "setTextColor", TEXT_MUTED);
-    doc.text(r.costPerResult === null ? "—" : `${formatCurrencyBRL(r.costPerResult)} cada`, x, my + 11);
-  });
-  const rowCount = Math.ceil(rows.length / cols);
-  return y + rowCount * 18 + 4;
+    const lines = wrapText(doc, info.explanation, CONTENT_W);
+    doc.text(lines, MARGIN_X, y);
+    y += lines.length * 3.8 + 2;
+    autoTable(doc, {
+      startY: y,
+      margin: { left: MARGIN_X, right: MARGIN_X, top: HEADER_BOTTOM + 9, bottom: 16 },
+      styles: { font: ctx.fonts.body, ...BODY_STYLES },
+      headStyles: { font: ctx.fonts.body, ...HEAD_STYLES },
+      alternateRowStyles: { fillColor: SILVER_TINT },
+      columnStyles: { 0: { cellWidth: NAME_COL_W } },
+      head: [
+        [
+          "Campanha",
+          ...(showStatus ? ["Status"] : []),
+          ...(showSpend ? ["Investimento"] : []),
+          "Resultado",
+          ...(showSpend ? ["Custo por resultado"] : []),
+          ...extra.map((m) => m.label),
+        ],
+      ],
+      body: list.map((c) => {
+        const r = groupResult(g.group, [c]);
+        return [
+          c.campaignName,
+          ...(showStatus ? [statusLabel(c.status)] : []),
+          ...(showSpend ? [formatCurrencyBRL(c.spend)] : []),
+          resultPhrase(r),
+          ...(showSpend ? [objectiveCostText(r)] : []),
+          ...extra.map((m) => formatMetricCell(m, c)),
+        ];
+      }),
+      didDrawPage: () => drawHeader(doc, ctx),
+    });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    y = (doc as any).lastAutoTable.finalY + 8;
+  }
+  return y;
 }
 
 /** Always about the CURRENT calendar month, independent of the report's own period — see ReportPdfInput.budgetPacing and BudgetCard.tsx on the live dashboard, whose exact wording/math this mirrors. */
@@ -1973,7 +2050,11 @@ function buildSimplifiedBody(
   const { fonts, assets } = ctx;
   let y = HEADER_BOTTOM + 8;
 
-  const nonSpendPrimary = primaryKpiIds(input.campaigns).find((id) => id !== "spend" && isAllowed(allowed, id));
+  // More than one objective: no single "result" — each objective's own is
+  // told apart below (objective-groups.ts), never one mixed number.
+  const objectiveGroups = resultsByObjectiveGroup(input.campaigns);
+  const mixedObjectives = objectiveGroups.length > 1;
+  const nonSpendPrimary = mixedObjectives ? undefined : primaryKpiIds(input.campaigns).find((id) => id !== "spend" && isAllowed(allowed, id));
   const simpleIdFor = (id: KpiId | null): SimpleMetricId | null => (id && id in SIMPLE_LABEL ? (id as SimpleMetricId) : null);
   const resultId = simpleIdFor(nonSpendPrimary ?? null);
   const costId: SimpleMetricId | null = resultId === "conversations" ? "costPerConversation" : resultId === "clicks" || resultId === "linkClicks" ? "cpc" : null;
@@ -2004,6 +2085,13 @@ function buildSimplifiedBody(
       sentences.push(
         `Esse investimento gerou ${formatInteger(resultCount)} ${resultLabel}${resultCost !== null ? ` — cerca de ${formatSimpleCurrency(resultCost)} cada` : ""}.`
       );
+    }
+  }
+  if (mixedObjectives) {
+    sentences.push("Os anúncios tinham objetivos diferentes, e cada um trouxe o seu tipo de resultado:");
+    for (const g of objectiveGroups) {
+      const cost = isAllowed(allowed, "spend") && g.costPerResult !== null ? ` — ${g.group === "awareness" ? `cerca de ${formatSimpleCurrency(g.costPerResult)} por mil pessoas` : `cerca de ${formatSimpleCurrency(g.costPerResult)} cada`}` : "";
+      sentences.push(`• ${OBJECTIVE_GROUP_INFO[g.group].label}: ${resultPhrase(g)}${cost}.`);
     }
   }
   if (showComparison && comparisonTotals && resultId && resultCount !== null) {
@@ -2058,8 +2146,13 @@ function buildSimplifiedBody(
     y += 32;
   }
 
+  if (mixedObjectives) {
+    y = drawObjectiveSummary(doc, ctx, y, objectiveGroups, permitted);
+    y += 4;
+  }
+
   // ---- g) Gráfico único de evolução ----
-  if (isBlockSelected("trendChart") && dailyAgg.length > 1 && resultId) {
+  if (isBlockSelected("trendChart") && dailyAgg.length > 1 && (resultId || mixedObjectives)) {
     y = ensureSpace(doc, ctx, y, 80);
     y = sectionTitle(doc, ctx, y, "Como os resultados evoluíram no período");
     const best = [...dailyAgg].sort((a, b) => b.spend - a.spend)[0];
@@ -2704,6 +2797,10 @@ export function buildReportPdf(input: ReportPdfInput, assets: ReportAssets): jsP
   const ctx: Ctx = { fonts, assets, scopeLine, periodLine, footerLeft };
 
   const totals = sumTotals(input.campaigns);
+  // What the Meta campaigns were for (objective-groups.ts): more than one
+  // objective → results by objective, never one mixed number.
+  const objectiveGroups = resultsByObjectiveGroup(input.campaigns);
+  const mixedObjectives = objectiveGroups.length > 1;
   const totalReach = isAllowed(allowed, "reach") ? input.reach : null;
   const comparisonTotals = showComparison && input.comparisonCampaigns ? sumTotals(input.comparisonCampaigns) : null;
   const comparisonReach = showComparison && isAllowed(allowed, "reach") ? input.comparisonReach : null;
@@ -2835,11 +2932,19 @@ export function buildReportPdf(input: ReportPdfInput, assets: ReportAssets): jsP
     y += lines.length * 4 + 3;
   }
 
-  const visibleKpiDefs = KPI_DEFS.filter((d) => isAllowed(allowed, d.id) && isKpiPopulated(d, totals, totalReach));
+  const visibleKpiDefs = KPI_DEFS.filter(
+    (d) => isAllowed(allowed, d.id) && isKpiPopulated(d, totals, totalReach) && !(mixedObjectives && OBJECTIVE_RESULT_KPIS.has(d.id))
+  );
   y += 2;
   if (visibleKpiDefs.length > 0) {
     y = ensureSpace(doc, ctx, y, kpiGridHeight(visibleKpiDefs, Boolean(ctx.periodLine && comparisonTotals)));
     y = drawKpiGrid(doc, ctx, y, visibleKpiDefs, totals, totalReach, comparisonTotals, comparisonReach);
+  }
+  // More than one objective: the results right away, each in its own unit,
+  // then each objective with its campaigns.
+  if (mixedObjectives) {
+    y = drawObjectiveSummary(doc, ctx, y + 2, objectiveGroups, permitted);
+    y = drawObjectiveSections(doc, ctx, y, input.campaigns, objectiveGroups, permitted);
   }
 
   const showExecutiveSummary = isBlockSelected("strategicInsights");
@@ -2878,12 +2983,16 @@ export function buildReportPdf(input: ReportPdfInput, assets: ReportAssets): jsP
 
   if (isBlockSelected("kpiBreakdownByAnchor")) {
     y = ensureSpace(doc, ctx, y, 90);
-    y = drawAnchorBreakdownSections(doc, ctx, y, input.campaigns, dailyAgg, comparisonDailyAgg, showComparison, permitted);
+    y = drawAnchorBreakdownSections(doc, ctx, y, input.campaigns, dailyAgg, comparisonDailyAgg, showComparison, permitted, mixedObjectives);
   }
 
   // ---- Evolução e distribuição ----
   const showEvolution = isBlockSelected("trendChart");
-  const nonSpendPrimary = primaryKpiIds(input.campaigns).find((id) => id !== "spend" && isAllowed(permitted, id)) ?? [...METRIC_GROUP_B, ...METRIC_GROUP_A].find((id) => isAllowed(permitted, id));
+  // With several objectives no single result is everyone's: the second chart shows clicks.
+  const nonSpendPrimary = mixedObjectives
+    ? (["clicks", "impressions"] as KpiId[]).find((id) => isAllowed(permitted, id))
+    : (primaryKpiIds(input.campaigns).find((id) => id !== "spend" && isAllowed(permitted, id)) ??
+      [...METRIC_GROUP_B, ...METRIC_GROUP_A].find((id) => isAllowed(permitted, id)));
   const hasEvolutionSection = showEvolution && (isAllowed(permitted, "spend") || nonSpendPrimary !== undefined);
 
   if (hasEvolutionSection) {
@@ -2979,9 +3088,9 @@ export function buildReportPdf(input: ReportPdfInput, assets: ReportAssets): jsP
     y = drawAdHighlightsSection(doc, ctx, y, input.ads, permitted);
   }
 
-  if (isBlockSelected("resultsByObjective")) {
+  if (isBlockSelected("resultsByObjective") && !mixedObjectives) {
     y = ensureSpace(doc, ctx, y, 20);
-    y = drawResultsByObjective(doc, ctx, y, input.campaigns);
+    y = drawObjectiveSummary(doc, ctx, y, objectiveGroups, permitted);
   }
 
   if (input.budgetPacing && isBlockSelected("budgetPacing")) {
