@@ -79,7 +79,7 @@ export default function CrmSettingsView() {
     [app]
   );
 
-  const tabs: { id: Tab; label: string }[] = [...OPTION_KINDS.map((k) => ({ id: k.id as Tab, label: k.label })), { id: "tags", label: "Etiquetas" }, { id: "proposals", label: "Propostas" }];
+  const tabs: { id: Tab; label: string }[] = [...OPTION_KINDS.map((k) => ({ id: k.id as Tab, label: k.label })), { id: "tags", label: "Etiquetas" }];
 
   return (
     <section aria-label="Personalização do CRM" className="space-y-4 max-w-4xl">

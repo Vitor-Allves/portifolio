@@ -241,7 +241,7 @@ export default function CrmClientsView({
           <div className="pb-6">
             <p className="crm-display text-[17px] mb-1">{params.toString() ? "Nenhum cliente encontrado" : "Nenhum cliente ativo ainda"}</p>
             <p className="text-[12.5px] text-crm-dim leading-relaxed">
-              Um cliente nasce de uma oportunidade ganha (botão Tornar cliente na oportunidade) ou de uma empresa. Nada vira cliente sozinho.
+              Cadastre pelo + Novo cliente (com o nome da empresa) ou pelo botão Tornar cliente de uma oportunidade ganha. Nada vira cliente sozinho.
             </p>
           </div>
           <Mascot name="legacyWin" decorative className="h-28 w-auto shrink-0" />
@@ -329,7 +329,7 @@ export default function CrmClientsView({
   );
 }
 
-/** "+ Novo cliente": pick the company (one not yet a client), the responsible and the situation. Contracts come next, in the client's panel. */
+/** "+ Novo cliente": the company (an existing one not yet a client, or a new one typed right here — there's no separate Empresas screen), the responsible and the situation. Contracts come next, in the client's panel. */
 function NewClientForm({
   team,
   currentUserId,
@@ -366,10 +366,25 @@ function NewClientForm({
     };
   }, [search, company]);
 
+  // A company typed here that doesn't exist yet: it's created with the client.
+  const typedName = search.trim();
+  const canCreateCompany = !company && typedName.length >= 2 && !found.some((co) => co.name.trim().toLowerCase() === typedName.toLowerCase());
+  const [newCompany, setNewCompany] = useState(false);
+
   async function submit() {
-    if (!company) return;
+    if (!company && !newCompany) return;
     setBusy(true);
-    const r = await post("/api/crm/clients/", { companyId: company.id, ownerId: ownerId || null, status, startedOn: startedOn || null });
+    let companyId = company?.id ?? null;
+    if (!companyId) {
+      const created = await post("/api/crm/companies/", { name: typedName, ownerId: ownerId || null });
+      if (created.error || !created.id) {
+        setBusy(false);
+        setError(created.error ?? "Não foi possível cadastrar a empresa.");
+        return;
+      }
+      companyId = created.id;
+    }
+    const r = await post("/api/crm/clients/", { companyId, ownerId: ownerId || null, status, startedOn: startedOn || null });
     setBusy(false);
     if (r.error) setError(r.error);
     else onCreated(r.id!);
@@ -385,10 +400,11 @@ function NewClientForm({
       className="rounded-2xl border border-crm-line bg-crm-card shadow-[var(--crm-shadow)] p-4 space-y-3 max-w-2xl"
     >
       <h2 className="text-[14px] font-semibold">Novo cliente</h2>
-      {company ? (
+      {company || newCompany ? (
         <p className="flex flex-wrap items-center gap-2 text-[13px]">
-          Empresa: <strong>{company.name}</strong>
-          <button type="button" onClick={() => (setCompany(null), setFound([]))} className={CRM_LINK_BTN}>
+          Empresa: <strong>{company ? company.name : typedName}</strong>
+          {newCompany && <span className="text-crm-faint">(nova)</span>}
+          <button type="button" onClick={() => (setCompany(null), setNewCompany(false), setFound([]))} className={CRM_LINK_BTN}>
             Trocar
           </button>
         </p>
@@ -398,7 +414,14 @@ function NewClientForm({
           <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Digite o nome da empresa" aria-label="Buscar empresa" autoFocus className={`${CRM_INPUT} mt-1`} />
           {search.trim().length >= 2 && (
             <ul className="mt-1 rounded-xl border border-crm-line divide-y divide-crm-line max-h-56 overflow-y-auto" aria-label="Empresas encontradas">
-              {found.length === 0 && <li className="px-3 py-2 text-[12px] text-crm-faint">Nenhuma empresa com esse nome. Cadastre em Empresas primeiro.</li>}
+              {canCreateCompany && (
+                <li>
+                  <button type="button" onClick={() => setNewCompany(true)} className="w-full text-left px-3 py-2 text-[12.5px] hover:bg-crm-hover">
+                    <span className="font-semibold">+ Cadastrar &quot;{typedName}&quot;</span>
+                    <span className="text-crm-faint"> · empresa nova</span>
+                  </button>
+                </li>
+              )}
               {found.map((co) => (
                 <li key={co.id}>
                   {co.clientId ? (
@@ -448,7 +471,7 @@ function NewClientForm({
         </p>
       )}
       <div className="flex flex-wrap items-center gap-2">
-        <button type="submit" disabled={!company || busy} className={CRM_BTN_PRIMARY}>
+        <button type="submit" disabled={(!company && !newCompany) || busy} className={CRM_BTN_PRIMARY}>
           {busy ? "Cadastrando..." : "Cadastrar cliente"}
         </button>
         <button type="button" onClick={onCancel} className={CRM_BTN_OUTLINE}>

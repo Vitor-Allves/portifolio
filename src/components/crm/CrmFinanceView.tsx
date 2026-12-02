@@ -184,11 +184,6 @@ export default function CrmFinanceView({
               hint={`${f.success.wins} ${f.success.wins === 1 ? "fechamento" : "fechamentos"} de clientes (${brl(f.success.dealsCents)}) · ${brl(f.success.next12Cents)} a receber em 12 meses`}
             />
             <Tile label="Previsto no funil" value={brl(f.pipeline.weightedCents)} hint={`ponderado pela probabilidade · bruto ${brl(f.pipeline.cents)}`} />
-            <Tile
-              label="Descontos"
-              value={brl(f.discounts.cents)}
-              hint={`${f.discounts.proposals} propostas aprovadas · média ${f.discounts.avgPct.toLocaleString("pt-BR")}%`}
-            />
             <Tile label="Comissões" value={brl(f.commissions.totalCents)} hint="pelas regras abaixo" />
             <Tile label="Cancelamentos" value={String(f.cancellations.count)} hint={`${brl(f.cancellations.monthlyCents)}/mês que deixam de entrar`} />
             <Tile label="Perdido no funil" value={brl(f.lost.dealsCents)} hint={`${f.lost.deals} oportunidades perdidas (valor estimado)`} />

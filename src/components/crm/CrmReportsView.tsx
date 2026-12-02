@@ -10,6 +10,8 @@ import { useCatalog } from "./crm-catalog-context";
 import CrmReportTable from "./CrmReportTable";
 import { CRM_REPORTS, type CrmReportId } from "@/lib/crm-report-catalog-types";
 
+const RETIRED_REPORTS = new Set<string>(["propostas", "propostas_expiradas"]);
+
 const brl = (cents: number) => formatBRL(cents, { compact: true }) || "R$ 0";
 const pct = (v: number | null) => (v === null ? "—" : `${Math.round(v * 100)}%`);
 
@@ -382,7 +384,9 @@ export default function CrmReportsView({
       (r) =>
         !(["clientes", "contratos_vencimento", "receita"].includes(r.id) && !viewClients) &&
         !(["receita", "comissoes"].includes(r.id) && !seeContractValues) &&
-        !(r.id === "campanhas" && !seeCampaigns)
+        !(r.id === "campanhas" && !seeCampaigns) &&
+        // Propostas left the CRM (dez/2026): they're made outside it now.
+        !RETIRED_REPORTS.has(r.id)
     ),
   ];
   const [report, setReport] = useState<ReportChoice>("tabulacao");

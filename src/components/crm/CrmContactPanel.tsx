@@ -53,6 +53,8 @@ type CrmContactPanelProps = {
   currentUserId: string;
   /** Rendered inside a page column (Conversas, desktop) instead of as a slide-over dialog. */
   embedded?: boolean;
+  /** Opened from Conversas: no opportunities here (dez/2026) — the second tab is only Tarefas; the funnel keeps them. */
+  fromConversation?: boolean;
   /** What the viewer's CRM profile allows (the server enforces it too). */
   caps: CrmCapabilities;
   /** Opens a proposal (Propostas). */
@@ -327,6 +329,7 @@ export default function CrmContactPanel({
   initialTab = "conversa",
   currentUserId,
   embedded = false,
+  fromConversation = false,
   caps: baseCaps,
   onOpenTask,
   onNewTask,
@@ -809,7 +812,7 @@ export default function CrmContactPanel({
                       }}
                       className={crmSegment(tab === t)}
                     >
-                      {t === "conversa" ? "Conversa" : t === "negocio" ? "Negócio e tarefas" : "Detalhes e histórico"}
+                      {t === "conversa" ? "Conversa" : t === "negocio" ? (fromConversation ? "Tarefas" : "Negócio e tarefas") : "Detalhes e histórico"}
                     </button>
                   ))}
                 </div>
@@ -849,6 +852,7 @@ export default function CrmContactPanel({
                 now={now}
                 onOpenTask={onOpenTask}
                 startNewDeal={newDealFromChat}
+                tasksOnly={fromConversation}
                 canAuthorizeParallel={caps.assignAnyOwner}
                 onOpenProposal={onOpenProposal}
                 clients={onOpenClient && caps.viewClients ? { canCreate: caps.editClients, onOpen: onOpenClient } : undefined}
@@ -937,7 +941,7 @@ export default function CrmContactPanel({
                           + Tarefa
                         </button>
                       )}
-                      {caps.editPipeline && (
+                      {caps.editPipeline && !fromConversation && (
                         <button
                           type="button"
                           onClick={() => {

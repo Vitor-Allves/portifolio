@@ -514,7 +514,6 @@ export default function CrmDashboardView({
               <Tile label="Novas oportunidades" value={String(c.newDeals)} now={c.newDeals} before={p.newDeals} onOpen={() => setRecords("deals")} />
               <Tile label="Reuniões agendadas" value={String(c.meetings)} now={c.meetings} before={p.meetings} note="tarefas do tipo Reunião" onOpen={() => setRecords("meetings")} />
               <Tile label="Propostas enviadas" value={String(c.proposals)} now={c.proposals} before={p.proposals} onOpen={() => setRecords("proposals")} />
-              <Tile label="Propostas aprovadas" value={String(c.proposalsApproved)} now={c.proposalsApproved} before={p.proposalsApproved} onOpen={() => setRecords("approved")} />
               <Tile
                 label="Ganhos"
                 value={String(c.wonCount)}
