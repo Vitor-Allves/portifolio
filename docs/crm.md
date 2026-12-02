@@ -566,6 +566,34 @@ WhatsApp está em [`whatsapp-crm-setup.md`](./whatsapp-crm-setup.md).
 
 ## Registro de alterações
 
+### Aviso de mensagem nova
+
+Pedido do Vitor (dez/2026): saber na hora que chegou mensagem, em qualquer
+tela do CRM.
+
+- **De quem é o aviso:** do responsável pelo lead e de quem está atendendo a
+  conversa. Lead sem responsável e sem ninguém atendendo avisa todo mundo que
+  responde no WhatsApp, para alguém puxar (o Marketing não responde, então
+  não recebe esse aviso). Mensagens que a equipe envia não geram aviso.
+- **Com o CRM aberto:** um pop-up no canto (nome, começo da mensagem e
+  "Abrir conversa", que leva direto à conversa), um som curto e o número de
+  conversas não lidas no título da aba, por exemplo "(3) CRM". Não aparece
+  pop-up da conversa que já está aberta na tela.
+- **Com a aba em segundo plano:** a notificação do computador (Windows/Mac).
+  O CRM pede a permissão uma vez ("Ativar notificações"); clicar na
+  notificação abre a conversa.
+- **Ajustes:** no sino (Lembretes) → "Avisos de mensagem nova": ativar a
+  notificação e ligar/desligar o som. A escolha fica guardada naquele
+  navegador. Uma notificação bloqueada só é liberada nas configurações do
+  site, no próprio navegador.
+- **Limites:** só funciona com o CRM aberto (em alguma aba). O CRM confere a
+  cada 10 segundos; numa aba em segundo plano há muito tempo, o navegador
+  pode espaçar isso para cerca de 1 minuto. Mensagens com mais de 15 minutos
+  (uma entrega atrasada do WhatsApp, ou o computador que estava dormindo)
+  não viram aviso: estão em Conversas. Nenhuma mudança no banco.
+- Rota `GET /api/crm/alerts/messages/?after=<seq>` (`src/lib/crm-alerts.ts`);
+  tela `CrmMessageAlerts.tsx`. Teste: `alerts`.
+
 ### CRM mais enxuto, Recebimentos e tempo médio de resposta (schema v30)
 
 Pedido do Vitor (dez/2026): o CRM tinha partes que a equipe não usa.
