@@ -26,6 +26,7 @@ import type { DeltaPolarity } from "./KpiCard";
 import IntelligenceSidebar, { SECTIONS, type SectionId } from "./IntelligenceSidebar";
 import IntelligenceTopBar from "./IntelligenceTopBar";
 import FilterBar from "./FilterBar";
+import type { FilterOption } from "./MultiSelectFilter";
 import KpiCard from "./KpiCard";
 import TrendChart, { availableTrendMetric, type TrendMetric } from "./TrendChart";
 import SpendDistributionChart from "./SpendDistributionChart";
@@ -447,6 +448,32 @@ export default function Dashboard({
   );
   const statusIds = useMemo(() => resolveIdFilter(statusFilter, statusOptions.map((o) => o.id)), [statusFilter, statusOptions]);
 
+  // What the Campanha / Conjunto / Objetivo / Status lists OFFER (asked by
+  // Vitor, dez/2026): only what exists in the selected clients — and, for
+  // Conjunto, in the selected campaigns — instead of every client's. The
+  // stored selections keep their meaning (resolved against everything
+  // available, above): a change made in a narrowed list only touches the ids
+  // that list shows, and "everything selected" still collapses to "all".
+  const scopedCampaigns = useMemo(() => platformCampaigns.filter((c) => accountIds.has(c.accountId)), [platformCampaigns, accountIds]);
+  const shownCampaignOptions = useMemo(() => uniqueOptions(scopedCampaigns, (c) => c.campaignId, (c) => c.campaignName), [scopedCampaigns]);
+  const shownAdSetOptions = useMemo(
+    () => uniqueAdSetOptions(viewAdSets.filter((a) => accountIds.has(a.accountId) && campaignIds.has(a.campaignId))),
+    [viewAdSets, accountIds, campaignIds]
+  );
+  const shownObjectiveOptions = useMemo(
+    () => uniqueOptions(scopedCampaigns, (c) => c.objective ?? NONE_KEY, (c) => objectiveLabel(c.objective)),
+    [scopedCampaigns]
+  );
+  const shownStatusOptions = useMemo(() => uniqueOptions(scopedCampaigns, (c) => c.status, (c) => statusLabel(c.status)), [scopedCampaigns]);
+  const shownSelection = (selected: Set<string>, shown: FilterOption[]) => new Set(shown.map((o) => o.id).filter((id) => selected.has(id)));
+  /** A change in a narrowed list: the ids it shows become `next`; every other id keeps its current state. */
+  const mergeShown = (current: Set<string>, shown: FilterOption[], next: Set<string>) => {
+    const shownIds = new Set(shown.map((o) => o.id));
+    const merged = new Set([...current].filter((id) => !shownIds.has(id)));
+    for (const id of next) merged.add(id);
+    return merged;
+  };
+
   const campaignAccountById = useMemo(() => new Map(viewCampaigns.map((c) => [c.campaignId, c.accountId])), [viewCampaigns]);
   const adSetAccountById = useMemo(() => new Map(viewAdSets.map((a) => [a.adSetId, a.accountId])), [viewAdSets]);
 
@@ -461,6 +488,17 @@ export default function Dashboard({
   }
   function setStatusIds(next: Set<string>) {
     setStatusFilter(toSavedIdFilter(next, statusOptions));
+  }
+  /** "Limpar filtros": every filter back to "all", the default period, no comparison. */
+  function clearAllFilters() {
+    setPlatformFilter("all");
+    setAccountFilter(null);
+    setCampaignFilter(null);
+    setAdSetFilter(null);
+    setObjectiveFilter(null);
+    setStatusFilter(null);
+    setFilterWarning(null);
+    refetch(defaultPeriod, false);
   }
 
   // The one allowed exception to "a filter never touches another filter":
@@ -1240,18 +1278,19 @@ export default function Dashboard({
                 compare={compare}
                 onCompareChange={(c) => refetch(period, c)}
                 comparisonRange={data.comparison?.period ?? null}
-                campaignOptions={campaignOptions}
-                campaignIds={campaignIds}
-                onCampaignIdsChange={setCampaignIds}
-                adSetOptions={adSetOptions}
-                adSetIds={adSetIds}
-                onAdSetIdsChange={setAdSetIds}
-                objectiveOptions={objectiveOptions}
-                objectiveIds={objectiveIds}
-                onObjectiveIdsChange={setObjectiveIds}
-                statusOptions={statusOptions}
-                statusIds={statusIds}
-                onStatusIdsChange={setStatusIds}
+                campaignOptions={shownCampaignOptions}
+                campaignIds={shownSelection(campaignIds, shownCampaignOptions)}
+                onCampaignIdsChange={(next) => setCampaignIds(mergeShown(campaignIds, shownCampaignOptions, next))}
+                adSetOptions={shownAdSetOptions}
+                adSetIds={shownSelection(adSetIds, shownAdSetOptions)}
+                onAdSetIdsChange={(next) => setAdSetIds(mergeShown(adSetIds, shownAdSetOptions, next))}
+                objectiveOptions={shownObjectiveOptions}
+                objectiveIds={shownSelection(objectiveIds, shownObjectiveOptions)}
+                onObjectiveIdsChange={(next) => setObjectiveIds(mergeShown(objectiveIds, shownObjectiveOptions, next))}
+                statusOptions={shownStatusOptions}
+                statusIds={shownSelection(statusIds, shownStatusOptions)}
+                onStatusIdsChange={(next) => setStatusIds(mergeShown(statusIds, shownStatusOptions, next))}
+                onClearAll={clearAllFilters}
                 hiddenFilterIds={hiddenFilterIds}
                 disabled={isPending}
                 showPlatform={showPlatformFilter}
