@@ -39,6 +39,7 @@ const ACTION_LABEL: Record<string, string> = {
   "crm.automation_change": "Mudou uma automação",
   "crm.automation_run": "Rodou a verificação diária",
   "crm.automation_whatsapp_test": "Testou o aviso de lead no WhatsApp",
+  "crm.automation_lead_summary_now": "Mandou o resumo de leads de hoje até agora",
   "crm.client_create": "Cadastrou cliente ativo",
   "crm.client_update": "Mudou cliente ativo",
   "crm.contract_change": "Mudou contrato de cliente",
@@ -134,6 +135,7 @@ function details(r: AdminRow): string {
           .join(" · ") || "nada ativo para rodar"
       );
     case "crm.automation_whatsapp_test":
+    case "crm.automation_lead_summary_now":
       return (
         { enviada: "mensagem enviada", modelo: "conversa fechada: foi o modelo", aguardando: "esperando a resposta ao modelo", sem_modelo: "conversa fechada, sem modelo" }[String(m.outcome)] ?? "—"
       );

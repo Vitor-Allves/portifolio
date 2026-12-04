@@ -191,6 +191,21 @@ sent = toPhone();
 ok(sent.length === 9 && sent[8].text === `${TEST_TEXT}\n${TEST_TEXT}`, "…and both go with the answer");
 ok((await sql(`SELECT count(*) FROM audit_log WHERE action = 'crm.automation_whatsapp_test'`)) === "4", "each test in the audit log");
 await sql(`DELETE FROM crm_contacts WHERE id = 'ct-wa-test'`);
+
+// ---- "Enviar resumo de hoje agora" (asked by Vitor: "como está o resumo de hoje até o momento") ----
+const sumNow = (api) => api.post(`${BASE}/api/crm/automations/lead-summary-now/`, { data: {} }).then(json);
+const resumos = () => sql(`SELECT count(*) FROM crm_notifications WHERE kind = 'lead_resumo'`);
+const resumosBefore = await resumos();
+ok((await sumNow(vitor)).status === 403, "the summary now is for who manages the automations");
+const sn = await sumNow(admin);
+sent = toPhone();
+const SUM_NOW = /^Resumo de leads de hoje até \d{2}h\d{2}: 19 leads\nRibeiro Odonto: 18\nClínica Sol - Google: 1$/;
+ok(sn.status === 200 && sn.body.outcome === "enviada" && SUM_NOW.test(sn.body.text) && sent.length === 10 && sent[9].text === sn.body.text, `today so far, per client, to the WhatsApp (${JSON.stringify(sn.body?.text)})`);
+ok((await resumos()) === resumosBefore && (await sql(`SELECT count(*) FROM audit_log WHERE action = 'crm.automation_lead_summary_now'`)) === "1", "…the 23:55 summary stays as it is; in the audit log");
+fs.writeFileSync(GADS_ERROR, "");
+const sn2 = await sumNow(admin);
+fs.rmSync(GADS_ERROR, { force: true });
+ok(sn2.body.text.endsWith("(sem Google: não respondeu agora)") || sn2.body.text.includes("Clínica Sol - Google"), `Google out: said so (or still from its 15-minute cache) (${JSON.stringify(sn2.body?.text)})`);
 {
   const ap = await adminCtx.newPage();
   await ap.goto(`${BASE}/crm/`);
@@ -198,7 +213,10 @@ await sql(`DELETE FROM crm_contacts WHERE id = 'ct-wa-test'`);
   const card = ap.getByRole("region", { name: "Lead novo de cliente (Meta e Google): aviso" });
   await card.getByRole("button", { name: "Enviar teste agora" }).click();
   await ap.getByRole("status").filter({ hasText: "Teste enviado para o WhatsApp." }).waitFor();
-  ok(toPhone().length === 10 && toPhone()[9].text === TEST_TEXT, "on the screen: \"Enviar teste agora\" in the rule");
+  ok(toPhone().at(-1).text === TEST_TEXT, "on the screen: \"Enviar teste agora\" in the rule");
+  await card.getByRole("button", { name: "Enviar resumo de hoje agora" }).click();
+  await ap.getByRole("status").filter({ hasText: "Resumo enviado para o WhatsApp. Resumo de leads de hoje até" }).waitFor();
+  ok(SUM_NOW.test(toPhone().at(-1).text), "…and \"Enviar resumo de hoje agora\", with the summary on the screen too");
   await shot(ap, "aviso-lead-teste-whatsapp");
   await ap.close();
 }

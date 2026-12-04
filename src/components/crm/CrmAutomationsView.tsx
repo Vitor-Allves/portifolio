@@ -36,13 +36,22 @@ async function send(url: string, method: string, body: unknown): Promise<{ ok: b
 }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
-/** "Enviar teste agora" of the lead notice: what happened to the test message. */
-const LEAD_TEST_NOTICE: Record<string, string> = {
-  enviada: "Teste enviado para o WhatsApp.",
-  modelo: "A conversa com esse número estava fechada (mais de 24h sem mensagem dele): foi o modelo para reabrir. Responda no WhatsApp e o teste chega em seguida.",
-  aguardando: "O modelo para reabrir a conversa já foi e espera a resposta: o teste chega assim que você responder no WhatsApp.",
-  sem_modelo: "A conversa com esse número está fechada e não há modelo escolhido: o teste chega quando esse número mandar uma mensagem para o WhatsApp do CRM.",
-};
+/** "Enviar teste agora" / "Enviar resumo de hoje agora" of the lead notice: what happened to the message. */
+function leadWhatsAppNotice(outcome: unknown, what: "teste" | "resumo"): string {
+  const What = what === "teste" ? "Teste" : "Resumo";
+  switch (outcome) {
+    case "enviada":
+      return `${What} enviado para o WhatsApp.`;
+    case "modelo":
+      return `A conversa com esse número estava fechada (mais de 24h sem mensagem dele): foi o modelo para reabrir. Responda no WhatsApp e o ${what} chega em seguida.`;
+    case "aguardando":
+      return `O modelo para reabrir a conversa já foi e espera a resposta: o ${what} chega assim que você responder no WhatsApp.`;
+    case "sem_modelo":
+      return `A conversa com esse número está fechada e não há modelo escolhido: o ${what} chega quando esse número mandar uma mensagem para o WhatsApp do CRM.`;
+    default:
+      return `${What} enviado.`;
+  }
+}
 
 /** Rules about Clientes ativos: the responsible is the client's, not the lead's. */
 const CLIENT_RULES: string[] = ["cliente_onboarding", "renovacao_contrato", "cliente_sem_atualizacao"];
@@ -518,23 +527,34 @@ export default function CrmAutomationsView({ team, onOpenContact }: { team: CrmT
                         </>
                       )}
                       {def.id === "lead_cliente" && a.config.whatsappTo && editing !== def.id && (
-                        <button
-                          type="button"
-                          className={CRM_BTN_OUTLINE}
-                          disabled={busy === def.id}
-                          onClick={async () => {
-                            setBusy(def.id);
-                            setNotice(null);
-                            const r = await send("/api/crm/automations/whatsapp-test/", "POST", {});
-                            setBusy(null);
-                            if (!r.ok) return setError(typeof r.data?.error === "string" ? r.data.error : "Não foi possível enviar o teste.");
-                            setError(null);
-                            setNotice(LEAD_TEST_NOTICE[String(r.data?.outcome)] ?? "Teste enviado.");
-                            setVersion((v) => v + 1);
-                          }}
-                        >
-                          {busy === def.id ? "Enviando..." : "Enviar teste agora"}
-                        </button>
+                        <>
+                          {(
+                            [
+                              { what: "teste", url: "/api/crm/automations/whatsapp-test/", label: "Enviar teste agora", busyLabel: "Enviando..." },
+                              { what: "resumo", url: "/api/crm/automations/lead-summary-now/", label: "Enviar resumo de hoje agora", busyLabel: "Lendo os leads..." },
+                            ] as const
+                          ).map((b) => (
+                            <button
+                              key={b.what}
+                              type="button"
+                              className={CRM_BTN_OUTLINE}
+                              disabled={busy !== null}
+                              onClick={async () => {
+                                setBusy(`${def.id}:${b.what}`);
+                                setNotice(null);
+                                const r = await send(b.url, "POST", {});
+                                setBusy(null);
+                                if (!r.ok) return setError(typeof r.data?.error === "string" ? r.data.error : "Não foi possível enviar.");
+                                setError(null);
+                                const text = typeof r.data?.text === "string" ? ` ${r.data.text.split("\n").join(" · ")}` : "";
+                                setNotice(`${leadWhatsAppNotice(r.data?.outcome, b.what)}${text}`);
+                                setVersion((v) => v + 1);
+                              }}
+                            >
+                              {busy === `${def.id}:${b.what}` ? b.busyLabel : b.label}
+                            </button>
+                          ))}
+                        </>
                       )}
                       {a.updatedByName && <span className="text-crm-faint">Alterada por {a.updatedByName} em {dateTime(a.updatedAt)}</span>}
                     </div>

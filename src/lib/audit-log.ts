@@ -41,6 +41,7 @@ export type AuditAction =
   | "crm.automation_change"
   | "crm.automation_run"
   | "crm.automation_whatsapp_test"
+  | "crm.automation_lead_summary_now"
   | "crm.client_create"
   | "crm.client_update"
   | "crm.contract_change"
