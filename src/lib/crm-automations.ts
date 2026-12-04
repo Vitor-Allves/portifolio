@@ -35,6 +35,8 @@ import {
   type CrmNotification,
 } from "./crm-automation-defs";
 import type { StaffRole } from "./session-scope";
+import { getTodayLeadCounts } from "./meta-ads";
+import { getTodayConversionCounts } from "./google-ads";
 
 type Q = Pick<PoolClient, "query">;
 
@@ -942,4 +944,109 @@ export async function runScheduled(only?: AutomationId): Promise<Partial<Record<
 /** Whether the daily check can be called by the scheduler (the secret exists; its value is never read here otherwise). */
 export function scheduleConfigured(): boolean {
   return Boolean(process.env.CRON_SECRET);
+}
+
+// ---------- 17. Lead novo de cliente (Meta e Google) ----------
+
+/** Meta is read every 5 minutes at most (Google answers are reused for 15 inside google-ads.ts). */
+const CLIENT_LEADS_EVERY_MINUTES = 5;
+let clientLeadsTriedAt = 0;
+type LeadWatch = { day: string; counts: Record<string, number> };
+
+/**
+ * 17. Lead novo de cliente (asked by Vitor, dez/2026): "Chegou lead —
+ * Personalize", nothing about the person. Every few minutes while someone
+ * has the CRM open (the message alerts' polling calls this after
+ * answering), today's contacts of every ad account — conversations started
+ * and leads on Meta, conversions on Google — are compared with the last
+ * count kept in crm_settings; what went up is a notice per client (its
+ * Intelligence name, or the account's own) to the Gestores and the client's
+ * responsável, only those who see that account in the Intelligence. The
+ * very first check only takes the starting point. Never breaks the caller.
+ */
+export async function checkClientLeadsIfDue(): Promise<void> {
+  // Each open CRM tab asks every 10 seconds: at most one look at the database per instance every few seconds.
+  if (Date.now() - clientLeadsTriedAt < 5_000) return;
+  clientLeadsTriedAt = Date.now();
+  try {
+    const cfg = await activeConfig("lead_cliente");
+    if (!cfg) return;
+    const db = await getDb();
+    const due = await db.query(
+      `INSERT INTO crm_settings (key, value, updated_by_name) VALUES ('client_leads_check', jsonb_build_object('at', now()), 'Automático')
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()
+         WHERE (crm_settings.value->>'at')::timestamptz < now() - make_interval(mins => ${CLIENT_LEADS_EVERY_MINUTES})
+       RETURNING key`
+    );
+    if (due.rows.length === 0) return;
+    await checkClientLeads(cfg);
+  } catch (err) {
+    console.error("[automations] client leads check failed", err);
+  }
+}
+
+async function checkClientLeads(cfg: AutomationConfig): Promise<void> {
+  const [meta, google] = await Promise.all([
+    getTodayLeadCounts().catch((err) => (console.error("[automations] client leads: Meta", err instanceof Error ? err.message : err), [])),
+    getTodayConversionCounts().catch((err) => (console.error("[automations] client leads: Google", err instanceof Error ? err.message : err), [])),
+  ]);
+  const db = await getDb();
+  const today = todayBr();
+  const stored = (await db.query<{ value: LeadWatch }>(`SELECT value FROM crm_settings WHERE key = 'client_leads_watch'`)).rows[0]?.value ?? null;
+  const previous = stored && stored.day === today ? stored.counts : {};
+  const counts: Record<string, number> = { ...previous };
+  const arrived: { accountId: string; accountName: string; n: number; total: number }[] = [];
+  for (const a of [...meta, ...google]) {
+    const before = previous[a.accountId] ?? 0;
+    if (a.leads <= before) continue;
+    counts[a.accountId] = a.leads;
+    // The first check ever only takes the starting point.
+    if (stored) arrived.push({ accountId: a.accountId, accountName: a.accountName, n: a.leads - before, total: a.leads });
+  }
+  await db.query(
+    `INSERT INTO crm_settings (key, value, updated_by_name) VALUES ('client_leads_watch', $1, 'Automático')
+     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`,
+    [JSON.stringify({ day: today, counts })]
+  );
+  if (arrived.length === 0) return;
+
+  // Each account under its Intelligence client (when it has one).
+  const { rows: clients } = await db.query<{ id: string; label: string; account_ids: string[]; client_id: string | null; owner_id: string | null }>(
+    `SELECT ca.id, ca.label, ca.account_ids, cl.id AS client_id, cl.owner_id
+     FROM client_access ca LEFT JOIN crm_clients cl ON cl.client_access_id = ca.id
+     WHERE ca.revoked_at IS NULL ORDER BY ca.created_at`
+  );
+  const groups = new Map<string, { label: string; clientId: string | null; ownerId: string | null; accounts: string[]; n: number; key: string[] }>();
+  for (const a of arrived) {
+    const ca = clients.find((c) => c.account_ids.includes(a.accountId));
+    const id = ca ? `ca:${ca.id}` : `acct:${a.accountId}`;
+    const g = groups.get(id) ?? { label: ca?.label ?? a.accountName.replace(/^Google Ads · /, ""), clientId: ca?.client_id ?? null, ownerId: ca?.owner_id ?? null, accounts: [], n: 0, key: [] };
+    g.accounts.push(a.accountId);
+    g.n += a.n;
+    g.key.push(`${a.accountId}=${a.total}`);
+    groups.set(id, g);
+  }
+
+  const { rows: people } = await db.query<{ id: string; role: StaffRole; account_ids: string[] | null }>(
+    `SELECT id, role, account_ids FROM internal_users WHERE revoked_at IS NULL`
+  );
+  const seesAll = (userId: string, accounts: string[]) => {
+    const p = people.find((x) => x.id === userId);
+    if (!p) return false;
+    if (p.role === "administrador_geral") return true;
+    const mine = new Set(p.account_ids ?? []);
+    return accounts.every((a) => mine.has(a));
+  };
+  const managerIds = cfg.notifyManagers ? (await managers(db)).map((m) => m.id) : [];
+
+  for (const [id, g] of groups) {
+    const owner = cfg.notifyOwner && g.ownerId ? await activeUser(db, g.ownerId) : null;
+    const to = [...new Set([...managerIds, ...(owner ? [owner.id] : [])])].filter((u) => seesAll(u, g.accounts));
+    const title = g.n === 1 ? `Chegou lead — ${g.label}` : `Chegaram ${g.n} leads — ${g.label}`;
+    await runOnce("lead_cliente", `${today}:${id}:${g.key.sort().join(",")}`, {}, async (client) => {
+      if (to.length === 0) return { status: "ignorada", detail: `${title}: ninguém com acesso a essas contas no Intelligence` };
+      for (const userId of to) await notify(client, userId, "lead_cliente", { kind: "lead_cliente", title, clientId: g.clientId });
+      return { detail: `${title} (aviso para ${to.length} ${to.length === 1 ? "pessoa" : "pessoas"})` };
+    });
+  }
 }

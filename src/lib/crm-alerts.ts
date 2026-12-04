@@ -11,7 +11,7 @@
 import { getDb } from "./db";
 import { messagePreview } from "./crm";
 import type { CrmSession } from "./crm-access";
-import type { CrmMessageAlert } from "./crm-types";
+import type { CrmLeadAlert, CrmMessageAlert } from "./crm-types";
 
 const WINDOW = "15 minutes";
 const MAX = 20;
@@ -52,5 +52,30 @@ export async function newMessageAlerts(s: CrmSession, afterRaw: unknown): Promis
       preview: messagePreview(r.type, r.body, null),
       at: r.created_at.toISOString(),
     })),
+  };
+}
+
+/**
+ * Lead novo de cliente (automação 17): the notices "Chegou lead — cliente"
+ * that came for me after `afterRaw` (an instant), for the same pop-up.
+ * Without it: where to start (now). Only the last 15 minutes count.
+ */
+export async function newLeadAlerts(s: CrmSession, afterRaw: unknown): Promise<{ leadCursor: string; leads: CrmLeadAlert[] }> {
+  const db = await getDb();
+  const after = typeof afterRaw === "string" && !Number.isNaN(Date.parse(afterRaw)) ? new Date(afterRaw) : null;
+  if (!after) {
+    const { rows } = await db.query<{ now: Date }>(`SELECT now() AS now`);
+    return { leadCursor: rows[0].now.toISOString(), leads: [] };
+  }
+  const { rows } = await db.query<{ id: string; title: string; client_id: string | null; created_at: Date }>(
+    `SELECT id, title, client_id, created_at FROM crm_notifications
+     WHERE user_id = $1 AND kind = 'lead_cliente' AND created_at > $2 AND created_at > now() - interval '${WINDOW}'
+     ORDER BY created_at LIMIT ${MAX}`,
+    [s.userId, after]
+  );
+  const last = rows.length ? rows[rows.length - 1].created_at : after;
+  return {
+    leadCursor: last.toISOString(),
+    leads: rows.map((r) => ({ id: r.id, title: r.title, clientId: r.client_id, at: r.created_at.toISOString() })),
   };
 }

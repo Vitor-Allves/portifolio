@@ -272,6 +272,12 @@ await g.getByRole("button", { name: "Todos os clientes", exact: true }).waitFor(
 campaignsOffered = await optionTexts("Campanha");
 ok(campaignsOffered.includes("Pesquisa Energia Solar") && (await g.getByText("Campanha: Mensagens Odonto").count()) === 0, "Limpar filtros: every client and every campaign again");
 
+// Números mais frescos (dez/2026): "Atualizar" asks again quietly and says when.
+const freshness = g.getByRole("status", { name: "Atualização dos números" });
+await freshness.getByRole("button", { name: "Atualizar" }).click();
+await freshness.getByText(/Números atualizados às \d{2}:\d{2}/).waitFor();
+ok(await g.getByRole("button", { name: "Todos os clientes", exact: true }).isEnabled(), "Atualizar: the numbers come again, with the time, and the filters stay usable");
+
 await nav.getByRole("button", { name: /Campanhas/ }).click();
 await g.getByText("Pesquisa Energia Solar").first().waitFor();
 ok(await g.getByRole("columnheader", { name: /Plataforma/ }).first().isVisible(), "Campanhas: one list with a Plataforma column");

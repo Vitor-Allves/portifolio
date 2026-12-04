@@ -12,10 +12,32 @@ const GRAPH_API_ORIGIN = (!process.env.VERCEL && process.env.META_GRAPH_BASE_URL
 const GRAPH_API_BASE = `${GRAPH_API_ORIGIN}/${GRAPH_API_VERSION}`;
 
 // How long a fetched page of data is reused before the Marketing API is hit
-// again. Ad accounts change rarely; insights are typically updated by Meta
-// itself with a delay, so polling every request both wastes the account's
-// rate-limit budget and won't show fresher numbers anyway.
-const REVALIDATE_SECONDS = 15 * 60;
+// again (Next's data cache: a stale answer is served at once and refreshed
+// in the background). A period that includes today keeps changing — its
+// numbers are reused for 5 minutes (it was 15 until dez/2026: "o Intelligence
+// demora para atualizar"); a period that's over barely changes, so an hour.
+// Account lists and campaign names/status go with the 5 minutes too. Each
+// refresh costs ~14 calls per ad account against Meta's hourly rate limit,
+// which is why it isn't shorter still — and Meta itself takes a few minutes
+// to count a new result.
+const REVALIDATE_CURRENT_SECONDS = 5 * 60;
+const REVALIDATE_PAST_SECONDS = 60 * 60;
+const PAST_PRESETS = new Set(["yesterday", "last_7d", "last_14d", "last_28d", "last_30d", "last_90d", "last_week_mon_sun", "last_week_sun_sat", "last_month", "last_quarter", "last_year"]);
+
+/** 5 minutes for anything that includes today (or isn't a period at all); an hour for a period already over. */
+function revalidateFor(params: Record<string, string>): number {
+  if (params.date_preset) return PAST_PRESETS.has(params.date_preset) ? REVALIDATE_PAST_SECONDS : REVALIDATE_CURRENT_SECONDS;
+  if (params.time_range) {
+    try {
+      const { until } = JSON.parse(params.time_range) as { until?: string };
+      const today = new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
+      if (typeof until === "string" && until < today) return REVALIDATE_PAST_SECONDS;
+    } catch {
+      // not a range we know: treat it as current
+    }
+  }
+  return REVALIDATE_CURRENT_SECONDS;
+}
 
 import type {
   DatePreset,
@@ -343,7 +365,7 @@ function getBusinessCredentials(): BusinessCredential[] {
   return credentials;
 }
 
-async function graphGet<T>(path: string, params: Record<string, string>, accessToken: string): Promise<T> {
+async function graphGet<T>(path: string, params: Record<string, string>, accessToken: string, opts: { fresh?: boolean } = {}): Promise<T> {
   const url = new URL(`${GRAPH_API_BASE}${path}`);
   for (const [key, value] of Object.entries(params)) {
     url.searchParams.set(key, value);
@@ -352,7 +374,7 @@ async function graphGet<T>(path: string, params: Record<string, string>, accessT
 
   let res: Response;
   try {
-    res = await fetch(url, { next: { revalidate: REVALIDATE_SECONDS } });
+    res = await fetch(url, opts.fresh ? { cache: "no-store" } : { next: { revalidate: revalidateFor(params) } });
   } catch (err) {
     throw new MetaApiError("Network error calling the Meta Graph API", err);
   }
@@ -443,6 +465,29 @@ async function fetchAllBusinessAccounts(): Promise<{
   }
 
   return { accounts: [...byId.values()], tokenByAccountId };
+}
+
+/**
+ * Aviso de lead de cliente (dez/2026): how many results that are a contact —
+ * conversations started and leads (forms) — each ad account had today, in one
+ * light call per account, never from the cache. An account that fails is
+ * left out (the next check tries again).
+ */
+export async function getTodayLeadCounts(): Promise<{ accountId: string; accountName: string; leads: number }[]> {
+  const { accounts, tokenByAccountId } = await fetchAllBusinessAccounts();
+  const settled = await Promise.allSettled(
+    accounts.map(async (a) => {
+      const data = await graphGet<{ data?: { actions?: ActionNode[] }[] }>(
+        `/${a.id}/insights`,
+        { level: "account", date_preset: "today", fields: "actions" },
+        tokenByAccountId.get(a.id)!,
+        { fresh: true }
+      );
+      const actions = data.data?.[0]?.actions;
+      return { accountId: a.id, accountName: a.name, leads: (parseConversations(actions) ?? 0) + (parseAction(actions, LEAD_ACTION_TYPE) ?? 0) };
+    })
+  );
+  return settled.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
 }
 
 /** Lists every ad account across every configured Business Manager, for admin UI use (e.g. picking which accounts a new client credential should see). */

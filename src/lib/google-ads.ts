@@ -167,8 +167,9 @@ function apiHeaders(config: GoogleAdsConfig, accessToken: string): Record<string
   };
 }
 
-// Every GAQL answer is reused for 15 minutes within a warm instance — the
-// same window as the Meta side (meta-ads.ts's REVALIDATE_SECONDS): the
+// Every GAQL answer is reused for 15 minutes within a warm instance (the
+// Meta side refreshes a current period every 5 minutes, but Google can't
+// afford it — see below): the
 // Visão geral reads Google on every load now, and each query counts against
 // the Cloud project's daily operations (2,880/day on real accounts at the
 // Explorer level). Google's own numbers lag by hours anyway. Only successful
@@ -245,6 +246,27 @@ export async function listGoogleAdsAccounts(): Promise<GoogleAdsAccount[]> {
   const accounts = await fetchGoogleAdsAccounts();
   cachedAccounts = { value: accounts, expiresAt: Date.now() + ACCOUNTS_TTL_MS };
   return accounts;
+}
+
+/**
+ * Aviso de lead de cliente (dez/2026): each account's conversions today. One
+ * small query per account, reused for 15 minutes like every Google answer
+ * (the project's daily operations are few) — Google counts a conversion
+ * hours late anyway. Whole conversions only (attribution can split one).
+ * Not configured: none. An account that fails is left out.
+ */
+export async function getTodayConversionCounts(): Promise<{ accountId: string; accountName: string; leads: number }[]> {
+  if (!isGoogleAdsConfigured()) return [];
+  const config = getConfig();
+  const accounts = await listGoogleAdsAccounts();
+  const settled = await Promise.allSettled(
+    accounts.map(async (a) => {
+      const rows = await searchAll<{ metrics?: { conversions?: number | string } }>(config, a.customerId, "SELECT metrics.conversions FROM customer WHERE segments.date DURING TODAY");
+      const total = rows.reduce((sum, r) => sum + Number(r.metrics?.conversions ?? 0), 0);
+      return { accountId: a.id, accountName: a.name, leads: Math.floor(total + 1e-9) };
+    })
+  );
+  return settled.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
 }
 
 // The account list changes only when a client account is linked to or

@@ -29,7 +29,7 @@ const addDays = (d, n) => {
 let r = await json(await admin.get(`${BASE}/api/crm/automations/`));
 const byId = Object.fromEntries(r.body.automations.map((a) => [a.id, a]));
 const NEW = ["proposta_vencendo", "retorno_agendado", "diagnostico_realizado", "oportunidade_sem_responsavel", "transferencia_solicitada", "proposta_aprovada"];
-ok(r.body.automations.length === 16 && NEW.every((id) => byId[id]), "the six rules of the evolução join the ten");
+ok(r.body.automations.length === 17 && NEW.every((id) => byId[id]) && byId.lead_cliente, "the six rules of the evolução join the ten (and the 17th, lead de cliente)");
 ok(
   byId.transferencia_solicitada.status === "ativa" &&
     byId.proposta_aprovada.status === "ativa" &&

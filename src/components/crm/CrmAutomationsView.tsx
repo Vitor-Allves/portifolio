@@ -68,6 +68,7 @@ function responsible(def: AutomationDef, cfg: AutomationConfig, team: CrmTeamMem
   if (def.id === "resposta_campanha") return cfg.notifyOwner ? "Aviso para o responsável do lead" : "Sem aviso";
   if (def.id === "reuniao_agendada") return "O responsável da reunião";
   if (def.id === "transferencia_solicitada") return `Gestores e Administradores${cfg.notifyOwner ? " e o responsável atual do lead" : ""}`;
+  if (def.id === "lead_cliente") return [cfg.notifyManagers ? "Gestores e Administradores" : "", cfg.notifyOwner ? "o responsável pelo cliente" : ""].filter(Boolean).join(" e ") || "Ninguém";
   if (def.id === "proposta_aprovada") return `Responsável da proposta${cfg.notifyManagers ? " (aviso também aos Gestores)" : ""}`;
   if (def.id === "proposta_vencendo") return `Responsável da proposta (sem responsável: ${cfg.fallbackOwnerId ? name(cfg.fallbackOwnerId) : "não avisa ninguém"})`;
   if (def.id === "oportunidade_sem_responsavel") return cfg.fallbackOwnerId ? name(cfg.fallbackOwnerId) : "Gestores e Administradores";

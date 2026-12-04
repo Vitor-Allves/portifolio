@@ -54,7 +54,7 @@ export function withExplicitSslMode(connectionString: string): string {
 // — on Vercel Hobby's 10s function timeout, running the whole sequence on
 // every cold start was enough by itself to time out requests (observed in
 // production as 504s on GET /analise/, no code involved past getDb()).
-const SCHEMA_VERSION = 32;
+const SCHEMA_VERSION = 33;
 
 /**
  * Whether this deployment may change the database structure. Vercel preview
@@ -1643,6 +1643,19 @@ async function ensureSchema(): Promise<void> {
       )
     `);
     await done(32);
+  }
+
+  if (current < 33) {
+    // v33 — Lead novo de cliente (automação 17, asked by Vitor, dez/2026):
+    // "chegou lead — Personalize" when a client's campaigns bring a lead. It
+    // starts on (he asked for it); the counts it compares live in
+    // crm_settings (client_leads_watch). The rule's row only.
+    // (A database created from scratch already has the row, off, from v27's loop: turned on unless someone changed it.)
+    await db.query(
+      `INSERT INTO crm_automations (id, status) VALUES ('lead_cliente', 'ativa')
+       ON CONFLICT (id) DO UPDATE SET status = 'ativa' WHERE crm_automations.updated_by IS NULL AND crm_automations.status = 'desativada'`
+    );
+    await done(33);
   }
 }
 

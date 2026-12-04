@@ -30,7 +30,8 @@ export type AutomationId =
   | "diagnostico_realizado"
   | "oportunidade_sem_responsavel"
   | "transferencia_solicitada"
-  | "proposta_aprovada";
+  | "proposta_aprovada"
+  | "lead_cliente";
 
 /** Every adjustable parameter; each automation uses some of them (`fields`). */
 export type AutomationConfig = {
@@ -282,6 +283,18 @@ export const AUTOMATION_DEFS: AutomationDef[] = [
       priority: "alta",
       fallbackOwnerId: null,
     },
+  },
+  {
+    id: "lead_cliente",
+    number: 17,
+    name: "Lead novo de cliente (Meta e Google): aviso",
+    trigger: "Chega um lead nas campanhas de um cliente: conversa iniciada ou cadastro na Meta, conversão no Google.",
+    condition: "Conferido a cada 5 minutos (o Google, a cada 15) enquanto alguém está com o CRM aberto. Não diz quem é o lead, só de qual cliente.",
+    action: "Aviso “Chegou lead — cliente” no sino, em pop-up e no navegador, para quem vê aquele cliente no Intelligence.",
+    scheduled: false,
+    available: true,
+    fields: ["notifyManagers", "notifyOwner"],
+    defaults: { notifyManagers: true, notifyOwner: true },
   },
 ];
 
