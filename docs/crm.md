@@ -601,6 +601,34 @@ WhatsApp está em [`whatsapp-crm-setup.md`](./whatsapp-crm-setup.md).
 
 ## Registro de alterações
 
+### Aviso "Chegou lead — cliente" e Intelligence mais fresco (schema v33)
+
+Pedido do Vitor (dez/2026): ser avisado quando chega lead para um cliente,
+sem esperar o Intelligence atualizar, e o Intelligence mais rápido para
+atualizar os números.
+
+- **Automação 17 — Lead novo de cliente (Meta e Google):** uma consulta
+  própria e leve, separada do Intelligence: os contatos de hoje de cada conta
+  de anúncio — conversas iniciadas e cadastros (formulário) na Meta, lidos
+  sempre direto (sem cache); conversões no Google (a cada 15 minutos, pelo
+  limite diário de consultas do Google, que de todo jeito conta uma conversão
+  com horas de atraso). Conferido a cada 5 minutos enquanto alguém está com o
+  CRM aberto (junto com o aviso de mensagem). O que subiu vira "Chegou lead —
+  Personalize" (ou "Chegaram 3 leads — …"), sem nada da pessoa, no sino, em
+  pop-up e na notificação do navegador, com "Abrir cliente" quando a conta é
+  de um cliente do Intelligence (senão, vale o nome da conta). Vai para os
+  Gestores/Administradores e o responsável pelo cliente (configurável na tela
+  Automações), só quem vê aquela conta no Intelligence. Começa ligada (v33);
+  a primeira conferência só marca o ponto de partida; a contagem do dia fica
+  em `crm_settings` (`client_leads_watch`); cada aviso fica em Execuções.
+- **Intelligence mais fresco:** a Meta relê um período que inclui hoje a cada
+  5 minutos (era 15) e um período que já terminou a cada hora. A tela se
+  atualiza sozinha (logo depois de abrir e a cada 5 minutos, sem travar os
+  filtros), mostra "Números atualizados às HH:MM" e tem "Atualizar". O Google
+  continua com 15 minutos (limite diário de consultas).
+- Testes: nova suíte `client-leads`; `google-ads-api` (Atualizar),
+  automações (17 regras) e `schema` (v33) atualizados.
+
 ### Intelligence no CRM: espelhamento, mídia já preenchida e resultado do mês (schema v32)
 
 Pedido do Vitor (dez/2026): os clientes do Intelligence espelhados no CRM, as
