@@ -1091,6 +1091,26 @@ function clientOf(clients: IntelligenceClientRow[], accountId: string, accountNa
   return { id: ca ? `ca:${ca.id}` : `acct:${accountId}`, label: ca?.label ?? accountName.replace(/^Google Ads · /, ""), ca };
 }
 
+/** Today's leads per client, Meta and Google together, read right now; the biggest first. */
+async function todayLeadsByClient(): Promise<{ rows: { label: string; n: number }[]; total: number; failed: string[] }> {
+  const failed: string[] = [];
+  const [meta, google] = await Promise.all([
+    getTodayLeadCounts().catch((err) => (console.error("[automations] lead summary: Meta", err instanceof Error ? err.message : err), failed.push("Meta"), [])),
+    getTodayConversionCounts().catch((err) => (console.error("[automations] lead summary: Google", err instanceof Error ? err.message : err), failed.push("Google"), [])),
+  ]);
+  const clients = await intelligenceClients(await getDb());
+  const byClient = new Map<string, { label: string; n: number }>();
+  for (const a of [...meta, ...google]) {
+    if (a.leads <= 0) continue;
+    const { id, label } = clientOf(clients, a.accountId, a.accountName);
+    const g = byClient.get(id) ?? { label, n: 0 };
+    g.n += a.leads;
+    byClient.set(id, g);
+  }
+  const rows = [...byClient.values()].sort((x, y) => y.n - x.n || x.label.localeCompare(y.label));
+  return { rows, total: rows.reduce((t, r) => t + r.n, 0), failed };
+}
+
 /**
  * Resumo do dia (asked by Vitor, dez/2026): at 23:55 (Brasília), by the
  * server's scheduler, today's leads of every client — Meta and Google
@@ -1103,22 +1123,8 @@ export async function sendDailyLeadSummary(): Promise<"sent" | "off" | "duplicad
   const cfg = await activeConfig("lead_cliente");
   if (!cfg || cfg.dailySummary === false) return "off";
   try {
-    const [meta, google] = await Promise.all([
-      getTodayLeadCounts().catch((err) => (console.error("[automations] lead summary: Meta", err instanceof Error ? err.message : err), [])),
-      getTodayConversionCounts().catch((err) => (console.error("[automations] lead summary: Google", err instanceof Error ? err.message : err), [])),
-    ]);
+    const { rows, total } = await todayLeadsByClient();
     const db = await getDb();
-    const clients = await intelligenceClients(db);
-    const byClient = new Map<string, { label: string; n: number }>();
-    for (const a of [...meta, ...google]) {
-      if (a.leads <= 0) continue;
-      const { id, label } = clientOf(clients, a.accountId, a.accountName);
-      const g = byClient.get(id) ?? { label, n: 0 };
-      g.n += a.leads;
-      byClient.set(id, g);
-    }
-    const rows = [...byClient.values()].sort((x, y) => y.n - x.n || x.label.localeCompare(y.label));
-    const total = rows.reduce((t, r) => t + r.n, 0);
     const day = todayBr();
     const dayLabel = `${day.slice(8, 10)}/${day.slice(5, 7)}`;
     const title = total === 0 ? `Resumo de leads de ${dayLabel}: nenhum lead hoje` : `Resumo de leads de ${dayLabel}: ${total} ${total === 1 ? "lead" : "leads"}`;
@@ -1231,14 +1237,36 @@ export const LEAD_WHATSAPP_TEST_TEXT = "Teste do CRM: os avisos de lead dos clie
  * template, the line that waits for the answer).
  */
 export async function sendLeadWhatsAppTest(): Promise<LeadWhatsAppOutcome> {
-  const def = automationDef("lead_cliente")!;
+  return toLeadWhatsAppNow(await savedLeadWhatsApp(), LEAD_WHATSAPP_TEST_TEXT);
+}
+
+/**
+ * "Enviar resumo de hoje agora" (asked by Vitor, dez/2026: "como está o
+ * resumo de hoje até o momento"): today's leads per client so far, to the
+ * WhatsApp of the rule. Leaves the 23:55 summary alone (it still goes).
+ */
+export async function sendLeadSummaryNow(): Promise<{ outcome: LeadWhatsAppOutcome; text: string }> {
+  const cfg = await savedLeadWhatsApp();
+  const { rows, total, failed } = await todayLeadsByClient();
+  const hour = new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date()).replace(":", "h");
+  const title = `Resumo de leads de hoje até ${hour}: ${total === 0 ? "nenhum lead ainda" : `${total} ${total === 1 ? "lead" : "leads"}`}`;
+  const text = [title, ...rows.map((r) => `${r.label}: ${r.n}`), ...(failed.length ? [`(sem ${failed.join(" e ")}: não respondeu agora)`] : [])].join("\n");
+  return { outcome: await toLeadWhatsAppNow(cfg, text), text };
+}
+
+/** The rule's WhatsApp settings as saved (on or paused), for the buttons that send now. */
+async function savedLeadWhatsApp(): Promise<AutomationConfig & { whatsappTo: string }> {
   const db = await getDb();
   const { rows } = await db.query<{ config: unknown }>(`SELECT config FROM crm_automations WHERE id = 'lead_cliente'`);
-  const cfg = mergedConfig(def, rows[0]?.config ?? {});
+  const cfg = mergedConfig(automationDef("lead_cliente")!, rows[0]?.config ?? {});
   if (!cfg.whatsappTo) throw new CrmInputError("Salve primeiro o WhatsApp que recebe os avisos (em Ajustar).");
   if (!isWhatsAppConfigured()) throw new CrmInputError("O WhatsApp do CRM não está configurado no servidor.");
+  return { ...cfg, whatsappTo: cfg.whatsappTo };
+}
+
+async function toLeadWhatsAppNow(cfg: AutomationConfig & { whatsappTo: string }, text: string): Promise<LeadWhatsAppOutcome> {
   try {
-    return await deliverLeadWhatsApp(cfg.whatsappTo, cfg.whatsappTemplate, [LEAD_WHATSAPP_TEST_TEXT]);
+    return await deliverLeadWhatsApp(cfg.whatsappTo, cfg.whatsappTemplate, [text]);
   } catch (err) {
     if (err instanceof WhatsAppApiError) throw new CrmInputError(`O WhatsApp não aceitou o envio: ${err.message}`);
     throw err;

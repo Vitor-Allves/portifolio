@@ -638,6 +638,10 @@ atualizar os números.
   agora** (no cartão da automação, para quem gerencia as automações, com
   auditoria `crm.automation_whatsapp_test`) manda na hora "Teste do CRM: os
   avisos de lead dos clientes chegam aqui." pelo mesmo caminho dos avisos.
+  **Enviar resumo de hoje agora** (mesmo lugar e permissão, auditoria
+  `crm.automation_lead_summary_now`): os leads de hoje até a hora, por
+  cliente ("Resumo de leads de hoje até 19h45: 70 leads"), no WhatsApp da
+  regra; não conta como o resumo das 23h55, que continua saindo.
 - **Resumo do fim do dia** (23h55 de Brasília, agendador da Vercel →
   `/api/cron/lead-summary`): os leads de hoje por cliente, Meta e Google
   juntos ("Grupo Facility: 50 · Stephanie: 10 · …"), no sino dos Gestores e no
