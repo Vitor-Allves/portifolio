@@ -612,8 +612,12 @@ atualizar os números.
   de anúncio — conversas iniciadas e cadastros (formulário) na Meta, lidos
   sempre direto (sem cache); conversões no Google (a cada 15 minutos, pelo
   limite diário de consultas do Google, que de todo jeito conta uma conversão
-  com horas de atraso). Conferido a cada 5 minutos enquanto alguém está com o
-  CRM aberto (junto com o aviso de mensagem). O que subiu vira "Chegou lead —
+  com horas de atraso). Conferido a cada 5 minutos pelo agendador da Vercel
+  (`vercel.json` → `/api/cron/client-leads`, plano Pro; precisa da variável
+  `CRON_SECRET`), com o CRM aberto ou não — e também enquanto alguém está com
+  o CRM aberto (junto com o aviso de mensagem), o que vier primeiro. A
+  verificação diária das outras automações **não** foi agendada: ela também
+  envia as mensagens agendadas e fica para quando for autorizada. O que subiu vira "Chegou lead —
   Personalize" (ou "Chegaram 3 leads — …"), sem nada da pessoa, no sino, em
   pop-up e na notificação do navegador, com "Abrir cliente" quando a conta é
   de um cliente do Intelligence (senão, vale o nome da conta). Vai para os
