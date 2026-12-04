@@ -117,7 +117,7 @@ ok(cr.status === 200 && (await cr.json()).result === "checked", "the scheduler c
 ok((await notices("u-vitor")) === beforeCron + 1 && (await sql(`SELECT title FROM crm_notifications WHERE kind = 'lead_cliente' AND user_id = 'u-vitor' ORDER BY created_at DESC LIMIT 1`)) === "Chegaram 4 leads — Ribeiro Odonto", "…and the notice is there (4 more since the last count)");
 cr = await cron("Bearer test-only-cron-secret");
 ok((await cr.json()).result === "not_due", "called again within 4 minutes: it waits");
-await sql(`UPDATE crm_settings SET value = jsonb_set(value, '{counts,act_111}', '13') WHERE key = 'client_leads_watch'`);
+setLeads({ act_111: { conversations: 13, leads: 2 }, gads_2222222222: 1.4 }); // one more for the screen
 
 // ---- on the screen ----
 const errors = [];
