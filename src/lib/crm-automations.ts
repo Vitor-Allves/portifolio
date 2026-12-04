@@ -20,7 +20,7 @@ import { loadStageLabels, requireOptionId } from "./crm-options";
 import { crmCapabilities, effectiveCrmAccess } from "./crm-permissions";
 import { auditClientCreated, createClientTx, currentMonthBr, todayBr, type ClientActor } from "./crm-clients";
 import { CAMPAIGN_REPLY_WINDOW } from "./crm-campaign-rules";
-import { TASK_REMINDERS_TIMED, isCrmTemperature, monthLabel, reminderLabel, stageLabel, temperatureLabel, type CrmPage } from "./crm-types";
+import { TASK_REMINDERS_TIMED, isCrmTemperature, monthLabel, normalizePhone, phoneVariants, reminderLabel, stageLabel, temperatureLabel, type CrmPage } from "./crm-types";
 import {
   AUTOMATION_DEFS,
   automationDef,
@@ -37,6 +37,7 @@ import {
 import type { StaffRole } from "./session-scope";
 import { getTodayLeadCounts } from "./meta-ads";
 import { getTodayConversionCounts } from "./google-ads";
+import { isWhatsAppConfigured, sendTemplate, sendText } from "./whatsapp";
 
 type Q = Pick<PoolClient, "query">;
 
@@ -179,6 +180,25 @@ async function cleanConfig(q: Q, def: AutomationDef, input: unknown, current: Au
       case "createTask":
         if (typeof v !== "boolean") throw new CrmInputError("Configuração inválida.");
         out.createTask = v;
+        break;
+      case "whatsappTo": {
+        if (v === null || v === "") {
+          out.whatsappTo = "";
+          break;
+        }
+        const phone = typeof v === "string" ? normalizePhone(v) : "";
+        if (!/^\d{12,13}$/.test(phone)) throw new CrmInputError("WhatsApp inválido: use o número com DDD (ex.: 15 99999-8888).");
+        out.whatsappTo = phone;
+        break;
+      }
+      case "dailySummary":
+        if (typeof v !== "boolean") throw new CrmInputError("Configuração inválida.");
+        out.dailySummary = v;
+        break;
+      case "whatsappTemplate":
+        if (v === null || v === "") out.whatsappTemplate = "";
+        else if (typeof v === "string" && /^[a-z0-9_]{1,512}\|[A-Za-z_]{2,10}\|\d{1,2}$/.test(v)) out.whatsappTemplate = v;
+        else throw new CrmInputError("Modelo de mensagem inválido.");
         break;
       case "sources": {
         if (!Array.isArray(v)) throw new CrmInputError("Origens inválidas.");
@@ -1017,17 +1037,11 @@ async function checkClientLeads(cfg: AutomationConfig): Promise<void> {
   );
   if (arrived.length === 0) return;
 
-  // Each account under its Intelligence client (when it has one).
-  const { rows: clients } = await db.query<{ id: string; label: string; account_ids: string[]; client_id: string | null; owner_id: string | null }>(
-    `SELECT ca.id, ca.label, ca.account_ids, cl.id AS client_id, cl.owner_id
-     FROM client_access ca LEFT JOIN crm_clients cl ON cl.client_access_id = ca.id
-     WHERE ca.revoked_at IS NULL ORDER BY ca.created_at`
-  );
+  const owners = await intelligenceClients(db);
   const groups = new Map<string, { label: string; clientId: string | null; ownerId: string | null; accounts: string[]; n: number; key: string[] }>();
   for (const a of arrived) {
-    const ca = clients.find((c) => c.account_ids.includes(a.accountId));
-    const id = ca ? `ca:${ca.id}` : `acct:${a.accountId}`;
-    const g = groups.get(id) ?? { label: ca?.label ?? a.accountName.replace(/^Google Ads · /, ""), clientId: ca?.client_id ?? null, ownerId: ca?.owner_id ?? null, accounts: [], n: 0, key: [] };
+    const { id, label, ca } = clientOf(owners, a.accountId, a.accountName);
+    const g = groups.get(id) ?? { label, clientId: ca?.client_id ?? null, ownerId: ca?.owner_id ?? null, accounts: [], n: 0, key: [] };
     g.accounts.push(a.accountId);
     g.n += a.n;
     g.key.push(`${a.accountId}=${a.total}`);
@@ -1046,14 +1060,160 @@ async function checkClientLeads(cfg: AutomationConfig): Promise<void> {
   };
   const managerIds = cfg.notifyManagers ? (await managers(db)).map((m) => m.id) : [];
 
+  const titles: string[] = [];
   for (const [id, g] of groups) {
     const owner = cfg.notifyOwner && g.ownerId ? await activeUser(db, g.ownerId) : null;
     const to = [...new Set([...managerIds, ...(owner ? [owner.id] : [])])].filter((u) => seesAll(u, g.accounts));
     const title = g.n === 1 ? `Chegou lead — ${g.label}` : `Chegaram ${g.n} leads — ${g.label}`;
-    await runOnce("lead_cliente", `${today}:${id}:${g.key.sort().join(",")}`, {}, async (client) => {
-      if (to.length === 0) return { status: "ignorada", detail: `${title}: ninguém com acesso a essas contas no Intelligence` };
+    const r = await runOnce("lead_cliente", `${today}:${id}:${g.key.sort().join(",")}`, {}, async (client) => {
       for (const userId of to) await notify(client, userId, "lead_cliente", { kind: "lead_cliente", title, clientId: g.clientId });
-      return { detail: `${title} (aviso para ${to.length} ${to.length === 1 ? "pessoa" : "pessoas"})` };
+      if (to.length === 0 && !cfg.whatsappTo) return { status: "ignorada", detail: `${title}: ninguém com acesso a essas contas no Intelligence` };
+      return { detail: `${title} (aviso para ${to.length} ${to.length === 1 ? "pessoa" : "pessoas"}${cfg.whatsappTo ? " e no WhatsApp" : ""})` };
     });
+    if (r === "ok" || r === "ignorada") titles.push(title);
   }
+  if (cfg.whatsappTo && titles.length > 0) await leadAlertsToWhatsApp(cfg, titles);
+}
+
+type IntelligenceClientRow = { id: string; label: string; account_ids: string[]; client_id: string | null; owner_id: string | null };
+/** Every Intelligence client (not revoked), with its CRM client when mirrored. */
+async function intelligenceClients(q: Pick<PoolClient, "query">): Promise<IntelligenceClientRow[]> {
+  const { rows } = await q.query<IntelligenceClientRow>(
+    `SELECT ca.id, ca.label, ca.account_ids, cl.id AS client_id, cl.owner_id
+     FROM client_access ca LEFT JOIN crm_clients cl ON cl.client_access_id = ca.id
+     WHERE ca.revoked_at IS NULL ORDER BY ca.created_at`
+  );
+  return rows;
+}
+/** An ad account under its Intelligence client (when it has one); otherwise the account's own name. */
+function clientOf(clients: IntelligenceClientRow[], accountId: string, accountName: string): { id: string; label: string; ca: IntelligenceClientRow | null } {
+  const ca = clients.find((c) => c.account_ids.includes(accountId)) ?? null;
+  return { id: ca ? `ca:${ca.id}` : `acct:${accountId}`, label: ca?.label ?? accountName.replace(/^Google Ads · /, ""), ca };
+}
+
+/**
+ * Resumo do dia (asked by Vitor, dez/2026): at 23:55 (Brasília), by the
+ * server's scheduler, today's leads of every client — Meta and Google
+ * together, read right then — "Grupo Facility: 50 · Stephanie: 10 · …", in
+ * the bell of the Gestores and, when the rule has a WhatsApp, there too (same
+ * 24h-window rule as the notices). Once a day; part of automação 17
+ * ("Resumo do fim do dia" in its settings).
+ */
+export async function sendDailyLeadSummary(): Promise<"sent" | "off" | "duplicada" | "failed"> {
+  const cfg = await activeConfig("lead_cliente");
+  if (!cfg || cfg.dailySummary === false) return "off";
+  try {
+    const [meta, google] = await Promise.all([
+      getTodayLeadCounts().catch((err) => (console.error("[automations] lead summary: Meta", err instanceof Error ? err.message : err), [])),
+      getTodayConversionCounts().catch((err) => (console.error("[automations] lead summary: Google", err instanceof Error ? err.message : err), [])),
+    ]);
+    const db = await getDb();
+    const clients = await intelligenceClients(db);
+    const byClient = new Map<string, { label: string; n: number }>();
+    for (const a of [...meta, ...google]) {
+      if (a.leads <= 0) continue;
+      const { id, label } = clientOf(clients, a.accountId, a.accountName);
+      const g = byClient.get(id) ?? { label, n: 0 };
+      g.n += a.leads;
+      byClient.set(id, g);
+    }
+    const rows = [...byClient.values()].sort((x, y) => y.n - x.n || x.label.localeCompare(y.label));
+    const total = rows.reduce((t, r) => t + r.n, 0);
+    const day = todayBr();
+    const dayLabel = `${day.slice(8, 10)}/${day.slice(5, 7)}`;
+    const title = total === 0 ? `Resumo de leads de ${dayLabel}: nenhum lead hoje` : `Resumo de leads de ${dayLabel}: ${total} ${total === 1 ? "lead" : "leads"}`;
+    const body = rows.map((r) => `${r.label}: ${r.n}`).join("\n");
+    const to = cfg.notifyManagers === false ? [] : (await managers(db)).map((m) => m.id);
+    const r = await runOnce("lead_cliente", `resumo:${day}`, {}, async (client) => {
+      for (const userId of to) await notify(client, userId, "lead_cliente", { kind: "lead_resumo", title, body: body || null });
+      return { detail: `${title} (resumo do dia)` };
+    });
+    if (r === "duplicada") return "duplicada";
+    if (r === "falha") return "failed";
+    if (cfg.whatsappTo) await leadAlertsToWhatsApp(cfg, [body ? `${title}\n${body}` : title]);
+    return "sent";
+  } catch (err) {
+    console.error("[automations] lead summary failed", err);
+    return "failed";
+  }
+}
+
+// ---------- 17. …in the WhatsApp (dez/2026) ----------
+
+/** A little before Meta's 24 hours, to never send free text into a window that just closed. */
+const WINDOW_MS = 24 * 60 * 60_000 - 10 * 60_000;
+/** While waiting for the reply, the template goes again at most every this many hours. */
+const TEMPLATE_AGAIN_MS = 12 * 60 * 60_000;
+type LeadWhatsApp = { lastInboundAt: string | null; templateSentAt: string | null; pending: string[] };
+
+async function readLeadWhatsApp(q: Pick<PoolClient, "query">, lock = false): Promise<LeadWhatsApp> {
+  const { rows } = await q.query<{ value: Partial<LeadWhatsApp> }>(`SELECT value FROM crm_settings WHERE key = 'lead_whatsapp' ${lock ? "FOR UPDATE" : ""}`);
+  const v = rows[0]?.value ?? {};
+  return { lastInboundAt: v.lastInboundAt ?? null, templateSentAt: v.templateSentAt ?? null, pending: v.pending ?? [] };
+}
+async function saveLeadWhatsApp(q: Pick<PoolClient, "query">, v: LeadWhatsApp): Promise<void> {
+  await q.query(
+    `INSERT INTO crm_settings (key, value, updated_by_name) VALUES ('lead_whatsapp', $1, 'Automático')
+     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`,
+    [JSON.stringify(v)]
+  );
+}
+const windowOpen = (v: LeadWhatsApp) => v.lastInboundAt !== null && Date.now() - Date.parse(v.lastInboundAt) < WINDOW_MS;
+
+/**
+ * The notices in the WhatsApp chosen in the rule (asked by Vitor, dez/2026):
+ * inside the 24h window, a plain message; with it closed, the approved
+ * template ("podemos continuar nossa conversa por aqui?") once, and the
+ * notices wait — they go as soon as the person answers (onLeadWhatsAppReply).
+ * Never breaks the check: a failure is logged and the notices stay in the bell.
+ */
+async function leadAlertsToWhatsApp(cfg: AutomationConfig, titles: string[]): Promise<void> {
+  if (!cfg.whatsappTo || !isWhatsAppConfigured()) return;
+  try {
+    await withTransaction(async (q) => {
+      const v = await readLeadWhatsApp(q, true);
+      if (windowOpen(v)) {
+        await sendText(cfg.whatsappTo!, [...v.pending, ...titles].join("\n"));
+        v.pending = [];
+      } else {
+        v.pending = [...v.pending, ...titles].slice(-50);
+        const [name, language, count] = (cfg.whatsappTemplate ?? "").split("|");
+        // Sent after the last answer (or never answered) and not long ago: still waiting for the answer.
+        const sentAt = v.templateSentAt ? Date.parse(v.templateSentAt) : null;
+        const waiting = sentAt !== null && (v.lastInboundAt === null || sentAt > Date.parse(v.lastInboundAt)) && Date.now() - sentAt < TEMPLATE_AGAIN_MS;
+        if (name && language && !waiting) {
+          await sendTemplate(cfg.whatsappTo!, name, language, Array.from({ length: Number(count) || 0 }, () => "Legado"));
+          v.templateSentAt = new Date().toISOString();
+        }
+      }
+      await saveLeadWhatsApp(q, v);
+    });
+  } catch (err) {
+    console.error("[automations] lead notices to WhatsApp failed", err instanceof Error ? err.message : err);
+  }
+}
+
+/**
+ * A message from the WhatsApp that gets the lead notices (from the webhook):
+ * the window is open again — the notices waiting go now. That number is a
+ * channel for notices, never a lead: returns true so the webhook doesn't
+ * record it as a contact.
+ */
+export async function onLeadWhatsAppReply(from: string): Promise<boolean> {
+  const cfg = await activeConfig("lead_cliente");
+  if (!cfg?.whatsappTo || !phoneVariants(cfg.whatsappTo).some((p) => phoneVariants(from).includes(p))) return false;
+  try {
+    await withTransaction(async (q) => {
+      const v = await readLeadWhatsApp(q, true);
+      v.lastInboundAt = new Date().toISOString();
+      if (v.pending.length > 0 && isWhatsAppConfigured()) {
+        await sendText(cfg.whatsappTo!, v.pending.join("\n"));
+        v.pending = [];
+      }
+      await saveLeadWhatsApp(q, v);
+    });
+  } catch (err) {
+    console.error("[automations] lead notices after the reply failed", err instanceof Error ? err.message : err);
+  }
+  return true;
 }

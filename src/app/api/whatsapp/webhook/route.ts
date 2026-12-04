@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { parseWebhook, sendText, verifyWebhookSignature } from "@/lib/whatsapp";
 import { applyStatus, recordInbound, recordOutbound } from "@/lib/crm";
+import { onLeadWhatsAppReply } from "@/lib/crm-automations";
 import { OPT_OUT_CONFIRMATION } from "@/lib/crm-campaign-rules";
 
 export const runtime = "nodejs";
@@ -45,6 +46,8 @@ export async function POST(req: NextRequest) {
   try {
     // In order: a status for a message we just stored must find it.
     for (const message of messages) {
+      // The number that gets the "Chegou lead" notices (automação 17): a reply opens its 24h window, it's not a lead.
+      if (await onLeadWhatsAppReply(message.from)) continue;
       const result = await recordInbound(message);
       if (result.optedOut) optedOut.push(result.optedOut);
     }

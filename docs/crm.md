@@ -625,6 +625,20 @@ atualizar os números.
   Automações), só quem vê aquela conta no Intelligence. Começa ligada (v33);
   a primeira conferência só marca o ponto de partida; a contagem do dia fica
   em `crm_settings` (`client_leads_watch`); cada aviso fica em Execuções.
+- **No WhatsApp** (autorizado pelo Vitor, dez/2026): na automação 17, "WhatsApp
+  que também recebe os avisos" (o número profissional dele) e "Modelo para
+  reabrir a conversa" (um modelo aprovado da lista). Com a janela de 24h
+  aberta, o aviso sai como mensagem comum; fechada, sai uma vez o modelo
+  ("podemos continuar nossa conversa por aqui?") e os avisos ficam na fila
+  (`crm_settings.lead_whatsapp`); quando a pessoa responde, a janela abre e a
+  fila sai na hora. Sem resposta, o modelo só volta depois de 12 horas. Esse
+  número é um canal de avisos: as respostas dele não viram contato nem lead.
+- **Resumo do fim do dia** (23h55 de Brasília, agendador da Vercel →
+  `/api/cron/lead-summary`): os leads de hoje por cliente, Meta e Google
+  juntos ("Grupo Facility: 50 · Stephanie: 10 · …"), no sino dos Gestores e no
+  mesmo WhatsApp (mesma regra da janela). Uma vez por dia; dá para desligar
+  em "Resumo do fim do dia". O Google ainda pode contar conversões do dia
+  depois desse horário.
 - **Intelligence mais fresco:** a Meta relê um período que inclui hoje a cada
   5 minutos (era 15) e um período que já terminou a cada hora. A tela se
   atualiza sozinha (logo depois de abrir e a cada 5 minutos, sem travar os

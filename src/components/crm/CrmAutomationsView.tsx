@@ -6,7 +6,7 @@
 // in the history below. Automations never send messages.
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { CRM_TEMPERATURES, TASK_REMINDERS_TIMED, type CrmPage, type CrmTeamMember } from "@/lib/crm-types";
+import { CRM_TEMPERATURES, TASK_REMINDERS_TIMED, type CrmPage, type CrmTeamMember, type CrmTemplate } from "@/lib/crm-types";
 import {
   AUTOMATION_DEFS,
   AUTOMATION_STATUSES,
@@ -68,7 +68,8 @@ function responsible(def: AutomationDef, cfg: AutomationConfig, team: CrmTeamMem
   if (def.id === "resposta_campanha") return cfg.notifyOwner ? "Aviso para o responsável do lead" : "Sem aviso";
   if (def.id === "reuniao_agendada") return "O responsável da reunião";
   if (def.id === "transferencia_solicitada") return `Gestores e Administradores${cfg.notifyOwner ? " e o responsável atual do lead" : ""}`;
-  if (def.id === "lead_cliente") return [cfg.notifyManagers ? "Gestores e Administradores" : "", cfg.notifyOwner ? "o responsável pelo cliente" : ""].filter(Boolean).join(" e ") || "Ninguém";
+  if (def.id === "lead_cliente")
+    return [cfg.notifyManagers ? "Gestores e Administradores" : "", cfg.notifyOwner ? "o responsável pelo cliente" : "", cfg.whatsappTo ? "WhatsApp configurado" : ""].filter(Boolean).join(", ") || "Ninguém";
   if (def.id === "proposta_aprovada") return `Responsável da proposta${cfg.notifyManagers ? " (aviso também aos Gestores)" : ""}`;
   if (def.id === "proposta_vencendo") return `Responsável da proposta (sem responsável: ${cfg.fallbackOwnerId ? name(cfg.fallbackOwnerId) : "não avisa ninguém"})`;
   if (def.id === "oportunidade_sem_responsavel") return cfg.fallbackOwnerId ? name(cfg.fallbackOwnerId) : "Gestores e Administradores";
@@ -96,6 +97,20 @@ function ConfigForm({
   const [draft, setDraft] = useState<AutomationConfig>(config);
   const has = (f: keyof AutomationConfig) => def.fields.includes(f);
   const set = (patch: Partial<AutomationConfig>) => setDraft((d) => ({ ...d, ...patch }));
+  // Lead novo de cliente: the approved WhatsApp templates (to reopen the 24h window).
+  const [templates, setTemplates] = useState<CrmTemplate[] | null>(null);
+  const wantsTemplates = def.fields.includes("whatsappTemplate");
+  useEffect(() => {
+    if (!wantsTemplates) return;
+    let cancelled = false;
+    fetch("/api/crm/templates/")
+      .then((r) => (r.ok ? r.json() : { templates: [] }))
+      .then((b: { templates?: CrmTemplate[] }) => !cancelled && setTemplates(b.templates ?? []))
+      .catch(() => !cancelled && setTemplates([]));
+    return () => {
+      cancelled = true;
+    };
+  }, [wantsTemplates]);
   const people = (
     <>
       {team.map((m) => (
@@ -236,6 +251,41 @@ function ConfigForm({
         <label className="flex items-center gap-2 text-[13px] self-end pb-2">
           <input type="checkbox" checked={draft.notifyManagers === true} onChange={(e) => set({ notifyManagers: e.target.checked })} className="accent-[var(--crm-accent)]" />
           Avisar também os Gestores
+        </label>
+      )}
+      {has("dailySummary") && (
+        <label className="flex items-center gap-2 text-[13px] self-end pb-2">
+          <input type="checkbox" checked={draft.dailySummary !== false} onChange={(e) => set({ dailySummary: e.target.checked })} className="accent-[var(--crm-accent)]" />
+          Resumo do fim do dia (23h55), por cliente
+        </label>
+      )}
+      {has("whatsappTo") && (
+        <label className="block">
+          <span className={CRM_LABEL}>WhatsApp que também recebe os avisos</span>
+          <input
+            value={draft.whatsappTo ?? ""}
+            onChange={(e) => set({ whatsappTo: e.target.value })}
+            inputMode="tel"
+            placeholder="Com DDD — vazio = só no CRM"
+            aria-label="WhatsApp que recebe os avisos"
+            className={`${CRM_INPUT} mt-1`}
+          />
+        </label>
+      )}
+      {has("whatsappTemplate") && (
+        <label className="block">
+          <span className={CRM_LABEL}>Modelo para reabrir a conversa (janela de 24h)</span>
+          <select value={draft.whatsappTemplate ?? ""} onChange={(e) => set({ whatsappTemplate: e.target.value })} aria-label="Modelo para reabrir a conversa" className={`${CRM_INPUT} mt-1`}>
+            <option value="">{templates === null ? "Carregando os modelos…" : "Nenhum (fora da janela, os avisos esperam)"}</option>
+            {(templates ?? []).map((t) => (
+              <option key={`${t.name}|${t.language}`} value={`${t.name}|${t.language}|${t.bodyParamCount}`}>
+                {t.name} ({t.language}){t.bodyText ? ` — ${t.bodyText.slice(0, 60)}` : ""}
+              </option>
+            ))}
+            {draft.whatsappTemplate && templates !== null && !templates.some((t) => draft.whatsappTemplate === `${t.name}|${t.language}|${t.bodyParamCount}`) && (
+              <option value={draft.whatsappTemplate}>{draft.whatsappTemplate.split("|")[0]} (não aprovado agora)</option>
+            )}
+          </select>
         </label>
       )}
       {has("createTask") && (

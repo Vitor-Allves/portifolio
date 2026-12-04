@@ -9,7 +9,7 @@
 // says nothing; Google failing doesn't stop Meta; paused, nothing.
 import fs from "node:fs";
 import path from "node:path";
-import { BASE, FAKE_GRAPH_DIR, closeDb, launchBrowser, login, ok, shot, sql } from "../lib/helpers.mjs";
+import { BASE, FAKE_GRAPH_DIR, closeDb, fakeGraphSent, inbound, launchBrowser, login, ok, shot, sql } from "../lib/helpers.mjs";
 
 const LEADS = path.join(FAKE_GRAPH_DIR, "today-leads.json");
 const GADS_ERROR = path.join(FAKE_GRAPH_DIR, "gads-error");
@@ -27,6 +27,7 @@ const json = async (r) => ({ status: r.status(), body: await r.json().catch(() =
 const { api: vitor, ctx: vitorCtx } = await login(browser, "vitor", { open: false }); // Gestor
 const { api: joao } = await login(browser, "joao", { open: false }); // Comercial, responsável pelo cliente
 const { api: maria } = await login(browser, "maria", { open: false }); // Marketing
+const { api: admin } = await login(browser, "admin", { open: false }); // configures the rule
 
 const rib = (await json(await joao.post(`${BASE}/api/crm/clients/`, { data: { companyId: "co-rib", status: "ativo" } }))).body.id;
 await sql(`UPDATE crm_clients SET client_access_id = 'ca-rib' WHERE id = $1`, [rib]);
@@ -117,7 +118,56 @@ ok(cr.status === 200 && (await cr.json()).result === "checked", "the scheduler c
 ok((await notices("u-vitor")) === beforeCron + 1 && (await sql(`SELECT title FROM crm_notifications WHERE kind = 'lead_cliente' AND user_id = 'u-vitor' ORDER BY created_at DESC LIMIT 1`)) === "Chegaram 4 leads — Ribeiro Odonto", "…and the notice is there (4 more since the last count)");
 cr = await cron("Bearer test-only-cron-secret");
 ok((await cr.json()).result === "not_due", "called again within 4 minutes: it waits");
-setLeads({ act_111: { conversations: 13, leads: 2 }, gads_2222222222: 1.4 }); // one more for the screen
+
+// ---- the WhatsApp (asked by Vitor, dez/2026): his professional number, the 24h window ----
+const PHONE = "5515988776655";
+const toPhone = () => fakeGraphSent().filter((m) => m.to === PHONE);
+const cfgPatch = (config) => admin.patch(`${BASE}/api/crm/automations/lead_cliente/`, { data: { config } }).then(json);
+ok((await cfgPatch({ whatsappTo: "15 9887" })).status === 400, "a WhatsApp number needs the area code");
+ok((await cfgPatch({ whatsappTemplate: "nao existe" })).status === 400, "…and a template from the list");
+r = await cfgPatch({ whatsappTo: "(15) 98877-6655", whatsappTemplate: "boas_vindas|pt_BR|0" });
+ok(r.status === 200 && r.body.automation.config.whatsappTo === PHONE, `the number and the template are saved (${r.status} ${JSON.stringify(r.body?.error ?? "")})`);
+setLeads({ act_111: { conversations: 13, leads: 2 }, gads_2222222222: 1.4 });
+await poll();
+let sent = toPhone();
+ok(sent.length === 1 && sent[0].type === "template" && sent[0].template === "boas_vindas", "window closed: the approved template goes first (nothing about the lead)");
+setLeads({ act_111: { conversations: 14, leads: 2 }, gads_2222222222: 1.4 });
+await poll();
+ok(toPhone().length === 1, "…not again while waiting for the answer; the notices wait");
+ok((await inbound(PHONE, "Pode mandar", "Vitor")) === 200, "Vitor answers the template");
+sent = toPhone();
+ok(sent.length === 2 && sent[1].type === "text" && sent[1].text === "Chegou lead — Ribeiro Odonto\nChegou lead — Ribeiro Odonto", `…and the waiting notices go right away (${JSON.stringify(sent[1]?.text)})`);
+ok((await sql(`SELECT count(*) FROM crm_contacts WHERE phone LIKE '%988776655' OR phone LIKE '%88776655'`)) === "0", "his number is a channel for notices, never a lead in the CRM");
+setLeads({ act_111: { conversations: 15, leads: 2 }, gads_2222222222: 1.4 });
+await poll();
+sent = toPhone();
+ok(sent.length === 3 && sent[2].type === "text" && sent[2].text === "Chegou lead — Ribeiro Odonto", "window open: the notice goes as a plain message");
+await sql(
+  `UPDATE crm_settings SET value = jsonb_set(jsonb_set(value, '{lastInboundAt}', to_jsonb(to_char((now() - interval '25 hours') AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'))),
+     '{templateSentAt}', to_jsonb(to_char((now() - interval '26 hours') AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'))) WHERE key = 'lead_whatsapp'`
+);
+setLeads({ act_111: { conversations: 16, leads: 2 }, gads_2222222222: 1.4 });
+await poll();
+sent = toPhone();
+ok(sent.length === 4 && sent[3].type === "template", "24 hours later the window is closed again: the template once more");
+
+// ---- the day's summary (23:55, by the scheduler) ----
+const summary = (auth) => fetch(`${BASE}/api/cron/lead-summary/`, { headers: auth ? { Authorization: auth } : {} });
+ok((await summary(null)).status === 401, "the summary's address only answers with the CRON_SECRET");
+let sr = await summary("Bearer test-only-cron-secret");
+ok(sr.status === 200 && (await sr.json()).result === "sent", "the summary goes");
+const sum = await sql(`SELECT title || '|' || body FROM crm_notifications WHERE kind = 'lead_resumo' AND user_id = 'u-vitor'`);
+const day = new Date().toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit" });
+ok(sum === `Resumo de leads de ${day}: 19 leads|Ribeiro Odonto: 18\nClínica Sol - Google: 1`, `per client, Meta and Google together, the biggest first (${sum})`);
+ok((await sql(`SELECT count(*) FROM crm_notifications WHERE kind = 'lead_resumo' AND user_id = 'u-joao'`)) === "0", "…for the Gestores");
+ok((await (await summary("Bearer test-only-cron-secret")).json()).result === "duplicada", "once a day");
+sent = toPhone();
+ok(sent.length === 4, "window closed: the summary waits in the WhatsApp line (the template already went)");
+await inbound(PHONE, "ok", "Vitor");
+sent = toPhone();
+ok(sent.length === 5 && sent[4].text.includes(`Resumo de leads de ${day}: 19 leads\nRibeiro Odonto: 18\nClínica Sol - Google: 1`), "…and goes with the answer");
+await cfgPatch({ whatsappTo: "", whatsappTemplate: "" });
+setLeads({ act_111: { conversations: 17, leads: 2 }, gads_2222222222: 1.4 }); // one more for the screen
 
 // ---- on the screen ----
 const errors = [];
