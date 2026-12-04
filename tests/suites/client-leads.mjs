@@ -106,6 +106,19 @@ ok((await notices()) === beforePause, "paused: no notice");
 await sql(`UPDATE crm_automations SET status = 'ativa' WHERE id = 'lead_cliente'`);
 await sql(`UPDATE crm_settings SET value = jsonb_set(value, '{counts,act_111}', '10') WHERE key = 'client_leads_watch'`);
 
+// ---- the server's scheduler: every 5 minutes, CRM open or not ----
+const cron = (auth) => fetch(`${BASE}/api/cron/client-leads/`, { headers: auth ? { Authorization: auth } : {} });
+ok((await cron(null)).status === 401 && (await cron("Bearer errado")).status === 401, "the scheduler's address only answers with the CRON_SECRET");
+setLeads({ act_111: { conversations: 12, leads: 2 }, gads_2222222222: 1.4 });
+await due();
+const beforeCron = await notices("u-vitor");
+let cr = await cron("Bearer test-only-cron-secret");
+ok(cr.status === 200 && (await cr.json()).result === "checked", "the scheduler checks with no CRM open");
+ok((await notices("u-vitor")) === beforeCron + 1 && (await sql(`SELECT title FROM crm_notifications WHERE kind = 'lead_cliente' AND user_id = 'u-vitor' ORDER BY created_at DESC LIMIT 1`)) === "Chegaram 4 leads — Ribeiro Odonto", "…and the notice is there (4 more since the last count)");
+cr = await cron("Bearer test-only-cron-secret");
+ok((await cr.json()).result === "not_due", "called again within 4 minutes: it waits");
+await sql(`UPDATE crm_settings SET value = jsonb_set(value, '{counts,act_111}', '13') WHERE key = 'client_leads_watch'`);
+
 // ---- on the screen ----
 const errors = [];
 const g = await vitorCtx.newPage();

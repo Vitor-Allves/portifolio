@@ -955,33 +955,40 @@ type LeadWatch = { day: string; counts: Record<string, number> };
 
 /**
  * 17. Lead novo de cliente (asked by Vitor, dez/2026): "Chegou lead —
- * Personalize", nothing about the person. Every few minutes while someone
+ * Personalize", nothing about the person. Every 5 minutes — by the server's
+ * scheduler (/api/cron/client-leads, CRM open or not) and also while someone
  * has the CRM open (the message alerts' polling calls this after
- * answering), today's contacts of every ad account — conversations started
+ * answering), whichever comes first — today's contacts of every ad account — conversations started
  * and leads on Meta, conversions on Google — are compared with the last
  * count kept in crm_settings; what went up is a notice per client (its
  * Intelligence name, or the account's own) to the Gestores and the client's
  * responsável, only those who see that account in the Intelligence. The
  * very first check only takes the starting point. Never breaks the caller.
  */
-export async function checkClientLeadsIfDue(): Promise<void> {
+export async function checkClientLeadsIfDue(opts: { fromScheduler?: boolean } = {}): Promise<"checked" | "not_due" | "off" | "failed"> {
   // Each open CRM tab asks every 10 seconds: at most one look at the database per instance every few seconds.
-  if (Date.now() - clientLeadsTriedAt < 5_000) return;
-  clientLeadsTriedAt = Date.now();
+  if (!opts.fromScheduler) {
+    if (Date.now() - clientLeadsTriedAt < 5_000) return "not_due";
+    clientLeadsTriedAt = Date.now();
+  }
   try {
     const cfg = await activeConfig("lead_cliente");
-    if (!cfg) return;
+    if (!cfg) return "off";
     const db = await getDb();
+    // The server's scheduler (every 5 minutes, CRM open or not) may run a little early: it waits 4.
+    const every = opts.fromScheduler ? CLIENT_LEADS_EVERY_MINUTES - 1 : CLIENT_LEADS_EVERY_MINUTES;
     const due = await db.query(
       `INSERT INTO crm_settings (key, value, updated_by_name) VALUES ('client_leads_check', jsonb_build_object('at', now()), 'Automático')
        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()
-         WHERE (crm_settings.value->>'at')::timestamptz < now() - make_interval(mins => ${CLIENT_LEADS_EVERY_MINUTES})
+         WHERE (crm_settings.value->>'at')::timestamptz < now() - make_interval(mins => ${every})
        RETURNING key`
     );
-    if (due.rows.length === 0) return;
+    if (due.rows.length === 0) return "not_due";
     await checkClientLeads(cfg);
+    return "checked";
   } catch (err) {
     console.error("[automations] client leads check failed", err);
+    return "failed";
   }
 }
 

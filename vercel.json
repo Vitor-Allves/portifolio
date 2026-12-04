@@ -3,7 +3,21 @@
   "framework": "nextjs",
   "installCommand": "npm install",
   "redirects": [
-    { "source": "/analise", "destination": "/intelligence", "permanent": true },
-    { "source": "/analise/:path*", "destination": "/intelligence/:path*", "permanent": true }
+    {
+      "source": "/analise",
+      "destination": "/intelligence",
+      "permanent": true
+    },
+    {
+      "source": "/analise/:path*",
+      "destination": "/intelligence/:path*",
+      "permanent": true
+    }
+  ],
+  "crons": [
+    {
+      "path": "/api/cron/client-leads",
+      "schedule": "*/5 * * * *"
+    }
   ]
 }

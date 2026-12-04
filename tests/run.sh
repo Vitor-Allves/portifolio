@@ -122,7 +122,7 @@ run_suite() {
     media-e2e) reset_db base campaigns && start_server && node tests/suites/media.e2e.mjs ;;
     intelligence-import) reset_db base campaigns && start_server && node tests/suites/intelligence-import.api.mjs ;;
     client-results) reset_db base campaigns && start_server && node tests/suites/client-results.mjs ;;
-    client-leads) local GADS_FOR_TEST=1; rm -f "$FAKE_GRAPH_DIR"/today-leads.json; reset_db base campaigns && start_server && node tests/suites/client-leads.mjs ;;
+    client-leads) local GADS_FOR_TEST=1; local CRON_SECRET_FOR_TEST="test-only-cron-secret"; rm -f "$FAKE_GRAPH_DIR"/today-leads.json; reset_db base campaigns && start_server && node tests/suites/client-leads.mjs ;;
     success-api) reset_db base campaigns && start_server && node tests/suites/success.api.mjs ;;
     # Google Ads against the fake API in fake-graph.mjs (test-only credentials, plus a retired developer token that must never be sent).
     google-ads-api) local GADS_FOR_TEST=1; reset_db base campaigns && start_server && node tests/suites/google-ads.api.mjs ;;
