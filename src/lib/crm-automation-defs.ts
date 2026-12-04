@@ -30,7 +30,8 @@ export type AutomationId =
   | "diagnostico_realizado"
   | "oportunidade_sem_responsavel"
   | "transferencia_solicitada"
-  | "proposta_aprovada";
+  | "proposta_aprovada"
+  | "lead_cliente";
 
 /** Every adjustable parameter; each automation uses some of them (`fields`). */
 export type AutomationConfig = {
@@ -60,6 +61,12 @@ export type AutomationConfig = {
   createTask?: boolean;
   /** Only leads from these origins ([] = all). */
   sources?: string[];
+  /** Lead novo de cliente: the WhatsApp number that also gets the notices ("" = none). */
+  whatsappTo?: string;
+  /** …and the approved template that reopens the 24h window: "name|language|placeholders" ("" = none). */
+  whatsappTemplate?: string;
+  /** Lead novo de cliente: the day's summary per client at 23:55. */
+  dailySummary?: boolean;
 };
 
 export type AutomationField = keyof AutomationConfig;
@@ -282,6 +289,19 @@ export const AUTOMATION_DEFS: AutomationDef[] = [
       priority: "alta",
       fallbackOwnerId: null,
     },
+  },
+  {
+    id: "lead_cliente",
+    number: 17,
+    name: "Lead novo de cliente (Meta e Google): aviso",
+    trigger: "Chega um lead nas campanhas de um cliente: conversa iniciada ou cadastro na Meta, conversão no Google.",
+    condition: "Conferido a cada 5 minutos pelo servidor, com o CRM aberto ou não (o Google, a cada 15). Não diz quem é o lead, só de qual cliente. Às 23h55, o resumo do dia por cliente.",
+    action:
+      "Aviso “Chegou lead — cliente” no sino, em pop-up e no navegador, para quem vê aquele cliente no Intelligence — e, se configurado, no WhatsApp escolhido (janela de 24h fechada: manda antes o modelo aprovado e os avisos seguem quando a pessoa responder).",
+    scheduled: false,
+    available: true,
+    fields: ["notifyManagers", "notifyOwner", "dailySummary", "whatsappTo", "whatsappTemplate"],
+    defaults: { notifyManagers: true, notifyOwner: true, dailySummary: true, whatsappTo: "", whatsappTemplate: "" },
   },
 ];
 

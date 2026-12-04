@@ -7,9 +7,11 @@
 // browser notification (after the person allows it). The tab's title carries
 // the number of unread conversations, like "(3) CRM". Nothing works with the
 // CRM closed: the page asks the server every few seconds while it's open.
+// The same pop-up says "Chegou lead — Personalize" when a client's campaigns
+// bring a lead (automação 17), nothing about the person.
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { CrmMessageAlert } from "@/lib/crm-types";
+import type { CrmLeadAlert, CrmMessageAlert } from "@/lib/crm-types";
 import { CRM_BTN_OUTLINE, CRM_BTN_PRIMARY, CRM_LINK_BTN, CRM_POPOVER } from "./crm-styles";
 
 const POLL_MS = 10_000;
@@ -21,6 +23,7 @@ const PREFS_EVENT = "crm-alert-prefs";
 
 type Permission = "default" | "granted" | "denied" | "unsupported";
 type Toast = { contactId: string; name: string; preview: string; count: number; shownAt: number | null };
+type LeadToast = { id: string; title: string; clientId: string | null; shownAt: number | null };
 
 function readStorage(key: string): string | null {
   try {
@@ -117,14 +120,19 @@ export default function CrmMessageAlerts({
   openContactId,
   unreadConversations,
   onOpen,
+  onOpenClient,
 }: {
   /** The conversation on screen now: no pop-up for it. */
   openContactId: string | null;
   /** Unread conversations (the Conversas badge): goes in the tab's title. */
   unreadConversations: number;
   onOpen: (contactId: string) => void;
+  /** "Chegou lead": opens the client (who may see clients). */
+  onOpenClient?: (clientId: string) => void;
 }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
+  const [leadToasts, setLeadToasts] = useState<LeadToast[]>([]);
+  const leadCursor = useRef<string | null>(null);
   const { permission, asked } = usePrefs();
   const cursor = useRef<number | null>(null);
   const seen = useRef<Set<string>>(new Set());
@@ -184,6 +192,33 @@ export default function CrmMessageAlerts({
     }
   }, []);
 
+  const leadsArrived = useCallback((leads: CrmLeadAlert[]) => {
+    const fresh = leads.filter((l) => {
+      if (seen.current.has(l.id)) return false;
+      seen.current.add(l.id);
+      return true;
+    });
+    if (fresh.length === 0) return;
+    const visible = document.visibilityState === "visible";
+    const away = !visible || !document.hasFocus();
+    setLeadToasts((list) => [...fresh.map((l) => ({ id: l.id, title: l.title, clientId: l.clientId, shownAt: visible ? Date.now() : null })), ...list].slice(0, MAX_TOASTS));
+    if (soundOn()) chime();
+    if (away && permissionNow() === "granted") {
+      for (const l of fresh) {
+        try {
+          const n = new Notification(l.title, { body: "Lead novo nas campanhas do cliente", tag: `crm-lead-${l.id}`, icon: "/icon.png" });
+          n.onclick = () => {
+            window.focus();
+            setLeadToasts((list) => list.filter((t) => t.id !== l.id));
+            n.close();
+          };
+        } catch {
+          // Some browsers only notify from a service worker (Android): the pop-up stays.
+        }
+      }
+    }
+  }, []);
+
   // Ask the server every few seconds while the CRM is open.
   useEffect(() => {
     let stop = false;
@@ -191,13 +226,18 @@ export default function CrmMessageAlerts({
       if (busy.current || stop) return;
       busy.current = true;
       try {
-        const qs = cursor.current === null ? "" : `?after=${cursor.current}`;
+        const params = new URLSearchParams();
+        if (cursor.current !== null) params.set("after", String(cursor.current));
+        if (leadCursor.current !== null) params.set("leadsAfter", leadCursor.current);
+        const qs = params.size ? `?${params.toString()}` : "";
         const res = await fetch(`/api/crm/alerts/messages/${qs}`, { cache: "no-store" });
         if (res.ok) {
-          const body = (await res.json()) as { cursor: number; alerts: CrmMessageAlert[] };
+          const body = (await res.json()) as { cursor: number; alerts: CrmMessageAlert[]; leadCursor?: string; leads?: CrmLeadAlert[] };
           if (!stop) {
             cursor.current = body.cursor;
+            if (body.leadCursor) leadCursor.current = body.leadCursor;
             if (body.alerts.length > 0) arrived(body.alerts);
+            if (body.leads && body.leads.length > 0) leadsArrived(body.leads);
           }
         }
       } catch {
@@ -212,7 +252,7 @@ export default function CrmMessageAlerts({
       stop = true;
       clearInterval(timer);
     };
-  }, [arrived]);
+  }, [arrived, leadsArrived]);
 
   // The pop-ups count their time only while someone can see them.
   useEffect(() => {
@@ -220,6 +260,10 @@ export default function CrmMessageAlerts({
       if (document.visibilityState !== "visible") return;
       const now = Date.now();
       setToasts((list) => {
+        const next = list.map((t) => (t.shownAt === null ? { ...t, shownAt: now } : t)).filter((t) => now - (t.shownAt ?? now) < SHOW_MS);
+        return next.length === list.length && next.every((t, i) => t === list[i]) ? list : next;
+      });
+      setLeadToasts((list) => {
         const next = list.map((t) => (t.shownAt === null ? { ...t, shownAt: now } : t)).filter((t) => now - (t.shownAt ?? now) < SHOW_MS);
         return next.length === list.length && next.every((t, i) => t === list[i]) ? list : next;
       });
@@ -261,7 +305,10 @@ export default function CrmMessageAlerts({
     setToasts((list) => list.map((t) => (t.contactId === contactId ? { ...t, shownAt: paused ? null : Date.now() } : t)));
   const showAsk = permission === "default" && !asked;
 
-  if (toasts.length === 0 && !showAsk) return null;
+  const closeLead = (id: string) => setLeadToasts((list) => list.filter((t) => t.id !== id));
+  const pauseLead = (id: string, paused: boolean) => setLeadToasts((list) => list.map((t) => (t.id === id ? { ...t, shownAt: paused ? null : Date.now() } : t)));
+
+  if (toasts.length === 0 && leadToasts.length === 0 && !showAsk) return null;
   return (
     <div className="fixed z-[55] top-[68px] left-3 right-3 sm:left-auto sm:right-5 sm:w-[340px] flex flex-col gap-2 pointer-events-none">
       {showAsk && (
@@ -276,6 +323,47 @@ export default function CrmMessageAlerts({
             </button>
           </div>
         </div>
+      )}
+      {leadToasts.length > 0 && (
+        <section aria-label="Leads de clientes" aria-live="polite" className="flex flex-col gap-2">
+          {leadToasts.map((t) => (
+            <article
+              key={t.id}
+              aria-label={t.title}
+              onMouseEnter={() => pauseLead(t.id, true)}
+              onMouseLeave={() => pauseLead(t.id, false)}
+              className={`${CRM_POPOVER} crm-toast-in pointer-events-auto relative flex items-start gap-3 p-3 pr-8`}
+            >
+              <span aria-hidden="true" className="h-9 w-9 shrink-0 rounded-full bg-crm-green/[0.14] text-crm-green text-[16px] font-semibold inline-flex items-center justify-center">
+                +
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="text-[13px] font-semibold">{t.title}</p>
+                <p className="text-[12px] text-crm-dim">Lead novo nas campanhas do cliente</p>
+                {t.clientId && onOpenClient && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      closeLead(t.id);
+                      onOpenClient(t.clientId!);
+                    }}
+                    className={`${CRM_LINK_BTN} mt-1`}
+                  >
+                    Abrir cliente
+                  </button>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => closeLead(t.id)}
+                aria-label={`Fechar aviso: ${t.title}`}
+                className="absolute top-2 right-2.5 text-crm-faint hover:text-crm-text text-[16px] leading-none"
+              >
+                ×
+              </button>
+            </article>
+          ))}
+        </section>
       )}
       {toasts.length > 0 && (
         <section aria-label="Mensagens novas" aria-live="polite" className="flex flex-col gap-2">

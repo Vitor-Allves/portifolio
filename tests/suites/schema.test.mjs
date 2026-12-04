@@ -54,7 +54,7 @@ async function structure(name) {
   const cons = await query(name, `SELECT conname, pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE connamespace = 'public'::regnamespace ORDER BY 1`);
   return JSON.stringify({ cols, idx, cons });
 }
-const LATEST = 32;
+const LATEST = 33;
 
 // The task types v9 seeded (the rest of DEFAULT_OPTIONS.task_kind came with v13).
 const V9_TASK_KINDS = ["ligacao", "reuniao", "whatsapp", "email", "tarefa"];
@@ -63,8 +63,14 @@ const V9_TASK_KINDS = ["ligacao", "reuniao", "whatsapp", "email", "tarefa"];
 const V21_REASONS = ["preco", "desistencia", "sem_interesse", "contato_invalido", "desqualificado", "duplicado", "retornar", "aguardando_decisao", "aguardando_orcamento", "retomar_data"];
 const V9_REASON_LABELS = { sem_orcamento: "Sem orçamento", concorrente: "Escolheu outra empresa", sem_resposta: "Parou de responder", sem_perfil: "Sem perfil para o serviço", adiou: "Adiou o projeto", outro: "Outro" };
 
-// Back to v31: undo exactly what v32 (resultado do cliente no mês) added.
+// Back to v32: undo exactly what v33 (lead novo de cliente) added.
+async function downgradeToV32(name) {
+  await query(name, `DELETE FROM crm_automation_runs WHERE automation_id = 'lead_cliente'; DELETE FROM crm_automations WHERE id = 'lead_cliente'; DELETE FROM schema_migrations WHERE version = 33;`);
+}
+
+// Back to v31: undo exactly what v33 and v32 (resultado do cliente no mês) added.
 async function downgradeToV31(name) {
+  await downgradeToV32(name);
   await query(name, `DROP TABLE crm_client_month_results; DELETE FROM schema_migrations WHERE version = 32;`);
 }
 
@@ -344,11 +350,12 @@ ok(priorities === "Alta:vermelho,Média*:amarelo,Baixa:cinza", `v13: priorities 
 ok((await query(B, `SELECT count(*)::int AS n FROM crm_options WHERE kind NOT IN ('task_kind', 'priority', 'stage') AND color IS NOT NULL`))[0].n === 0, "v13: other lists get no color");
 // v14 (Fase 3, entrega 2): the ten automations, every one off — nothing changes until an Administrador turns one on.
 // v27 adds six; the two that only take over notices the CRM already gave start on.
+// v33 adds the 17th (lead novo de cliente), on — asked for.
 const autos = await query(B, `SELECT id, status FROM crm_automations ORDER BY id`);
-const onByDefault = ["proposta_aprovada", "transferencia_solicitada"];
+const onByDefault = ["lead_cliente", "proposta_aprovada", "transferencia_solicitada"];
 ok(
-  autos.length === 16 && autos.every((r) => (r.status === "ativa") === onByDefault.includes(r.id)),
-  `v14 + v27: sixteen automations, all off but the two notices (${autos.map((r) => `${r.id}:${r.status}`).join(",")})`
+  autos.length === 17 && autos.every((r) => (r.status === "ativa") === onByDefault.includes(r.id)),
+  `v14 + v27 + v33: seventeen automations, all off but the two notices and lead de cliente (${autos.map((r) => `${r.id}:${r.status}`).join(",")})`
 );
 ok((await query(B, `SELECT (SELECT count(*) FROM crm_automation_runs) + (SELECT count(*) FROM crm_notifications) AS n`))[0].n === "0", "v14: no runs and no notices yet");
 // v15 (Fase 4, entrega 1): Atendimento tags; no conversation starts with someone attending it.
@@ -478,7 +485,7 @@ await query(db25, `INSERT INTO internal_users (id, name, email, username, role, 
 await query(db25, `UPDATE crm_automations SET updated_by = 'u-adm' WHERE id = 'proposta_aprovada'`);
 ok(migrate(db25, { VERCEL_ENV: "production" }).version === LATEST, `production upgrades v26 → v${LATEST}`);
 const v27 = Object.fromEntries((await query(db25, `SELECT id, status FROM crm_automations`)).map((r) => [r.id, r.status]));
-ok(Object.keys(v27).length === 16, "v27: sixteen rules");
+ok(Object.keys(v27).length === 17, "v27 (+ v33): seventeen rules");
 ok(v27.transferencia_solicitada === "ativa" && v27.proposta_aprovada === "desativada", "v27: the transfer notice starts on; the approval one an Administrador had turned off stays off");
 ok(v27.novo_lead === "ativa" && v27.proposta_vencendo === "desativada" && v27.oportunidade_sem_responsavel === "desativada", "v27: existing choices kept; the other new rules start off");
 ok((await query(db25, `SELECT count(*)::int AS n FROM crm_scheduled_messages`))[0].n === 0, "v27: no scheduled messages");
@@ -552,6 +559,13 @@ try {
   refusedNeg = true;
 }
 ok(refusedDup && refusedNeg, "v32: one result per client and month, never negative");
+// v33: the "lead novo de cliente" rule comes on; one someone already changed stays as it was.
+await downgradeToV32(db25);
+ok(migrate(db25, { VERCEL_ENV: "production" }).version === LATEST, `production upgrades v32 → v${LATEST}`);
+ok((await query(db25, `SELECT status FROM crm_automations WHERE id = 'lead_cliente'`))[0]?.status === "ativa", "v33: the lead de cliente rule is on");
+await query(db25, `UPDATE crm_automations SET status = 'pausada', updated_by_name = 'Vitor', updated_by = (SELECT id FROM internal_users LIMIT 1) WHERE id = 'lead_cliente'; DELETE FROM schema_migrations WHERE version = 33;`);
+migrate(db25, { VERCEL_ENV: "production" });
+ok((await query(db25, `SELECT status FROM crm_automations WHERE id = 'lead_cliente'`))[0]?.status === "pausada", "v33: running again never turns back on a rule someone paused");
 await admin(`DROP DATABASE IF EXISTS ${db25} WITH (FORCE)`);
 
 await admin(`DROP DATABASE IF EXISTS ${A} WITH (FORCE)`);

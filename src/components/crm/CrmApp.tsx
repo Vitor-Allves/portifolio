@@ -1105,6 +1105,7 @@ function CrmAppInner({
         openContactId={conversationsBeside ? conversationId : selected?.contactId ?? null}
         unreadConversations={unreadContacts}
         onOpen={openConversation}
+        onOpenClient={caps.viewClients ? (id) => openClient(id) : undefined}
       />
 
       {celebration && (

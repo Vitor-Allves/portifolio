@@ -601,6 +601,57 @@ WhatsApp está em [`whatsapp-crm-setup.md`](./whatsapp-crm-setup.md).
 
 ## Registro de alterações
 
+### Aviso "Chegou lead — cliente" e Intelligence mais fresco (schema v33)
+
+Pedido do Vitor (dez/2026): ser avisado quando chega lead para um cliente,
+sem esperar o Intelligence atualizar, e o Intelligence mais rápido para
+atualizar os números.
+
+- **Automação 17 — Lead novo de cliente (Meta e Google):** uma consulta
+  própria e leve, separada do Intelligence: os contatos de hoje de cada conta
+  de anúncio — conversas iniciadas e cadastros (formulário) na Meta, lidos
+  sempre direto (sem cache); conversões no Google (a cada 15 minutos, pelo
+  limite diário de consultas do Google, que de todo jeito conta uma conversão
+  com horas de atraso). Conferido a cada 5 minutos pelo agendador da Vercel
+  (`vercel.json` → `/api/cron/client-leads`, plano Pro; precisa da variável
+  `CRON_SECRET`), com o CRM aberto ou não — e também enquanto alguém está com
+  o CRM aberto (junto com o aviso de mensagem), o que vier primeiro. A
+  verificação diária das outras automações **não** foi agendada: ela também
+  envia as mensagens agendadas e fica para quando for autorizada. O que subiu vira "Chegou lead —
+  Personalize" (ou "Chegaram 3 leads — …"), sem nada da pessoa, no sino, em
+  pop-up e na notificação do navegador, com "Abrir cliente" quando a conta é
+  de um cliente do Intelligence (senão, vale o nome da conta). Vai para os
+  Gestores/Administradores e o responsável pelo cliente (configurável na tela
+  Automações), só quem vê aquela conta no Intelligence. Começa ligada (v33);
+  a primeira conferência só marca o ponto de partida; a contagem do dia fica
+  em `crm_settings` (`client_leads_watch`); cada aviso fica em Execuções.
+- **No WhatsApp** (autorizado pelo Vitor, dez/2026): na automação 17, "WhatsApp
+  que também recebe os avisos" (o número profissional dele) e "Modelo para
+  reabrir a conversa" (um modelo aprovado da lista). Com a janela de 24h
+  aberta, o aviso sai como mensagem comum; fechada, sai uma vez o modelo
+  ("podemos continuar nossa conversa por aqui?") e os avisos ficam na fila
+  (`crm_settings.lead_whatsapp`); quando a pessoa responde, a janela abre e a
+  fila sai na hora. Sem resposta, o modelo só volta depois de 12 horas. Esse
+  número é um canal de avisos: as respostas dele não viram contato nem lead.
+  A janela também conta uma conversa que esse número já tem aberta na caixa
+  do CRM (`crm_contacts.last_inbound_at`, com ou sem o 9). **Enviar teste
+  agora** (no cartão da automação, para quem gerencia as automações, com
+  auditoria `crm.automation_whatsapp_test`) manda na hora "Teste do CRM: os
+  avisos de lead dos clientes chegam aqui." pelo mesmo caminho dos avisos.
+- **Resumo do fim do dia** (23h55 de Brasília, agendador da Vercel →
+  `/api/cron/lead-summary`): os leads de hoje por cliente, Meta e Google
+  juntos ("Grupo Facility: 50 · Stephanie: 10 · …"), no sino dos Gestores e no
+  mesmo WhatsApp (mesma regra da janela). Uma vez por dia; dá para desligar
+  em "Resumo do fim do dia". O Google ainda pode contar conversões do dia
+  depois desse horário.
+- **Intelligence mais fresco:** a Meta relê um período que inclui hoje a cada
+  5 minutos (era 15) e um período que já terminou a cada hora. A tela se
+  atualiza sozinha (logo depois de abrir e a cada 5 minutos, sem travar os
+  filtros), mostra "Números atualizados às HH:MM" e tem "Atualizar". O Google
+  continua com 15 minutos (limite diário de consultas).
+- Testes: nova suíte `client-leads`; `google-ads-api` (Atualizar),
+  automações (17 regras) e `schema` (v33) atualizados.
+
 ### Intelligence no CRM: espelhamento, mídia já preenchida e resultado do mês (schema v32)
 
 Pedido do Vitor (dez/2026): os clientes do Intelligence espelhados no CRM, as

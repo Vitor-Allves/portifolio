@@ -189,7 +189,7 @@ export const CRM_SECTIONS: { id: CrmView; group: CrmGroup; label: string; hint: 
     id: "automations",
     label: "Automações",
     hint: "Tarefas e avisos sozinhos",
-    description: "Regras que criam tarefas, lembretes e avisos sozinhas: ligue, pause, ajuste prazos e responsáveis e veja cada execução. Nenhuma automação envia mensagem.",
+    description: "Regras que criam tarefas, lembretes e avisos sozinhas: ligue, pause, ajuste prazos e responsáveis e veja cada execução. Nenhuma automação manda mensagem para leads.",
     tip: "Todas começam desligadas. Comece pelas de evento (novo lead, proposta enviada); as de verificação diária rodam no horário agendado ou em Rodar agora.",
     mascot: "titanWelcome",
   },

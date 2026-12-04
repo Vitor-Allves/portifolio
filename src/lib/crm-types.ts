@@ -480,6 +480,9 @@ export type CrmReminders = { due: CrmTask[]; overdue: number };
 
 /** A notice in the bell (automações): a lead given to me, an alert, interest in a campaign. */
 /** A WhatsApp message that just arrived, for the pop-up and the browser notification (Avisos de mensagem). */
+/** "Chegou lead — Personalize" (automação 17), for the pop-up. */
+export type CrmLeadAlert = { id: string; title: string; clientId: string | null; at: string };
+
 export type CrmMessageAlert = { id: string; seq: number; contactId: string; contactName: string; preview: string; at: string };
 
 export type CrmBellNotice = { id: string; kind: string; title: string; body: string | null; contactId: string | null; clientId?: string | null; at: string };

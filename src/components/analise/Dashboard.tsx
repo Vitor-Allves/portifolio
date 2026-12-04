@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { m, type Variants } from "framer-motion";
 import type { AdSetInsight, CampaignInsight, DashboardData, Period } from "@/lib/meta-ads-types";
 import type { ClientPermissions, ResolvedReportSettings } from "@/lib/client-permissions";
@@ -100,6 +100,11 @@ type PersistedFilters = {
   platformFilter?: PlatformFilter;
 };
 
+/** The quiet refresh: once a few seconds after the page opens, then every 5 minutes while it's in view. */
+const FIRST_REFRESH_MS = 15_000;
+const REFRESH_EVERY_MS = 5 * 60_000;
+const formatClock = (at: number) => new Date(at).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" });
+
 function uniqueOptions(campaigns: CampaignInsight[], key: (c: CampaignInsight) => string, label: (c: CampaignInsight) => string) {
   const seen = new Map<string, string>();
   for (const c of campaigns) {
@@ -195,6 +200,49 @@ export default function Dashboard({
   const [privacyMode, setPrivacyMode] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
+
+  // Números mais frescos (asked by Vitor, dez/2026): the page opens with what
+  // the server had at hand and, a few seconds later, asks again — by then the
+  // 5-minute Meta cache (meta-ads.ts) has refreshed in the background — and
+  // then every 5 minutes while the tab is in view. Quietly: the filters stay
+  // usable and nothing blinks; a failure keeps the numbers on screen.
+  const [updatedAt, setUpdatedAt] = useState<number | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const live = useRef({ period, compare, isPending, busy: false, at: 0 });
+  useEffect(() => {
+    live.current = { ...live.current, period, compare, isPending };
+  });
+  const refreshQuietly = useCallback(async () => {
+    const { period: p, compare: c, isPending: pending, busy } = live.current;
+    if (pending || busy) return;
+    live.current.busy = true;
+    setRefreshing(true);
+    try {
+      const next = await fetchDashboardData(p, c);
+      // The period changed meanwhile: the screen already asked for the new one.
+      if (live.current.period === p && live.current.compare === c && !live.current.isPending) setData(next);
+      live.current.at = Date.now();
+      setUpdatedAt(Date.now());
+    } catch {
+      // Keeps the numbers on screen; the next round tries again.
+    } finally {
+      live.current.busy = false;
+      setRefreshing(false);
+    }
+  }, []);
+  useEffect(() => {
+    const first = setTimeout(() => void refreshQuietly(), FIRST_REFRESH_MS);
+    const tick = () => {
+      if (document.visibilityState === "visible" && Date.now() - live.current.at >= REFRESH_EVERY_MS) void refreshQuietly();
+    };
+    const timer = setInterval(tick, 30_000);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      clearTimeout(first);
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", tick);
+    };
+  }, [refreshQuietly]);
 
   const [section, setSection] = useState<SectionId>("overview");
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -307,6 +355,8 @@ export default function Dashboard({
       try {
         const nextData = await fetchDashboardData(nextPeriod, nextCompare);
         setData(nextData);
+        live.current.at = Date.now();
+        setUpdatedAt(Date.now());
       } catch (err) {
         setError(err instanceof DashboardFetchError ? err.message : "Falha de conexão ao buscar os dados.");
       }
@@ -1297,6 +1347,20 @@ export default function Dashboard({
                 platform={platform}
                 onPlatformChange={setPlatformFilter}
               />
+
+              <p className="-mt-2 mb-4 flex flex-wrap items-center gap-x-2 text-[11.5px] text-intel-text-dim" role="status" aria-label="Atualização dos números">
+                <span title="Os números se atualizam sozinhos a cada 5 minutos com a tela aberta. A Meta leva alguns minutos para contar um resultado novo; o Google, algumas horas.">
+                  {refreshing ? "Atualizando os números…" : updatedAt ? `Números atualizados às ${formatClock(updatedAt)}` : "Os números se atualizam sozinhos a cada 5 minutos"}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void refreshQuietly()}
+                  disabled={refreshing || isPending}
+                  className="text-intel-cyan hover:underline underline-offset-2 disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  Atualizar
+                </button>
+              </p>
 
               {filterWarning && (
                 <div

@@ -41,6 +41,14 @@ fs.mkdirSync(DIR, { recursive: true });
 let n = 0;
 
 const CONVERSATION = "onsite_conversion.messaging_conversation_started_7d";
+/** Lead novo de cliente: { act_111: { conversations, leads }, gads_1111111111: conversions } — written by the test. */
+const todayLeads = () => {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(DIR, "today-leads.json"), "utf8"));
+  } catch {
+    return {};
+  }
+};
 const AD_ACCOUNTS = [
   { id: "act_111", name: "Ribeiro Odonto - Meta", account_status: 1 },
   { id: "act_222", name: "Clínica Sol - Meta", account_status: 1 },
@@ -101,6 +109,12 @@ function metaAds(url) {
         })),
       },
     ];
+  }
+  // Lead novo de cliente: today's contacts per account, from today-leads.json (the test writes it).
+  if (q.get("level") === "account" && q.get("date_preset") === "today" && q.get("fields") === "actions") {
+    const today = todayLeads()[node];
+    if (!today) return [200, { data: [] }];
+    return [200, { data: [{ actions: [{ action_type: CONVERSATION, value: String(today.conversations ?? 0) }, { action_type: "lead", value: String(today.leads ?? 0) }] }] }];
   }
   if (q.get("level") === "account" && plain && q.get("fields") === "reach") return [200, { data: [{ reach: String((ACCOUNT_REACH[node] ?? 0) * f) }] }];
   return [200, { data: [] }];
@@ -321,6 +335,10 @@ function googleAds(req, body) {
     const rows = camps.map((c) => ({ campaign: { resourceName: `customers/${customer}/campaigns/${c.id}`, id: c.id, name: c.name, status: c.status, advertisingChannelType: c.channel }, metrics: metrics(c) }));
     if (rows.length > 1) return b.pageToken === "p2" ? [200, { results: rows.slice(1) }] : [200, { results: rows.slice(0, 1), nextPageToken: "p2" }];
     return [200, { results: rows }];
+  }
+  if (/FROM customer\b/.test(q) && /DURING TODAY/.test(q)) {
+    const today = todayLeads()[`gads_${customer}`];
+    return [200, { results: today === undefined ? [] : [{ metrics: { conversions: today } }] }];
   }
   if (/FROM customer\b/.test(q) && range) {
     // The account's whole period, split evenly between its first and last day.

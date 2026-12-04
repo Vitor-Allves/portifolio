@@ -6,7 +6,7 @@
 // in the history below. Automations never send messages.
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { CRM_TEMPERATURES, TASK_REMINDERS_TIMED, type CrmPage, type CrmTeamMember } from "@/lib/crm-types";
+import { CRM_TEMPERATURES, TASK_REMINDERS_TIMED, type CrmPage, type CrmTeamMember, type CrmTemplate } from "@/lib/crm-types";
 import {
   AUTOMATION_DEFS,
   AUTOMATION_STATUSES,
@@ -36,6 +36,13 @@ async function send(url: string, method: string, body: unknown): Promise<{ ok: b
 }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+/** "Enviar teste agora" of the lead notice: what happened to the test message. */
+const LEAD_TEST_NOTICE: Record<string, string> = {
+  enviada: "Teste enviado para o WhatsApp.",
+  modelo: "A conversa com esse número estava fechada (mais de 24h sem mensagem dele): foi o modelo para reabrir. Responda no WhatsApp e o teste chega em seguida.",
+  aguardando: "O modelo para reabrir a conversa já foi e espera a resposta: o teste chega assim que você responder no WhatsApp.",
+  sem_modelo: "A conversa com esse número está fechada e não há modelo escolhido: o teste chega quando esse número mandar uma mensagem para o WhatsApp do CRM.",
+};
 
 /** Rules about Clientes ativos: the responsible is the client's, not the lead's. */
 const CLIENT_RULES: string[] = ["cliente_onboarding", "renovacao_contrato", "cliente_sem_atualizacao"];
@@ -68,6 +75,8 @@ function responsible(def: AutomationDef, cfg: AutomationConfig, team: CrmTeamMem
   if (def.id === "resposta_campanha") return cfg.notifyOwner ? "Aviso para o responsável do lead" : "Sem aviso";
   if (def.id === "reuniao_agendada") return "O responsável da reunião";
   if (def.id === "transferencia_solicitada") return `Gestores e Administradores${cfg.notifyOwner ? " e o responsável atual do lead" : ""}`;
+  if (def.id === "lead_cliente")
+    return [cfg.notifyManagers ? "Gestores e Administradores" : "", cfg.notifyOwner ? "o responsável pelo cliente" : "", cfg.whatsappTo ? "WhatsApp configurado" : ""].filter(Boolean).join(", ") || "Ninguém";
   if (def.id === "proposta_aprovada") return `Responsável da proposta${cfg.notifyManagers ? " (aviso também aos Gestores)" : ""}`;
   if (def.id === "proposta_vencendo") return `Responsável da proposta (sem responsável: ${cfg.fallbackOwnerId ? name(cfg.fallbackOwnerId) : "não avisa ninguém"})`;
   if (def.id === "oportunidade_sem_responsavel") return cfg.fallbackOwnerId ? name(cfg.fallbackOwnerId) : "Gestores e Administradores";
@@ -95,6 +104,20 @@ function ConfigForm({
   const [draft, setDraft] = useState<AutomationConfig>(config);
   const has = (f: keyof AutomationConfig) => def.fields.includes(f);
   const set = (patch: Partial<AutomationConfig>) => setDraft((d) => ({ ...d, ...patch }));
+  // Lead novo de cliente: the approved WhatsApp templates (to reopen the 24h window).
+  const [templates, setTemplates] = useState<CrmTemplate[] | null>(null);
+  const wantsTemplates = def.fields.includes("whatsappTemplate");
+  useEffect(() => {
+    if (!wantsTemplates) return;
+    let cancelled = false;
+    fetch("/api/crm/templates/")
+      .then((r) => (r.ok ? r.json() : { templates: [] }))
+      .then((b: { templates?: CrmTemplate[] }) => !cancelled && setTemplates(b.templates ?? []))
+      .catch(() => !cancelled && setTemplates([]));
+    return () => {
+      cancelled = true;
+    };
+  }, [wantsTemplates]);
   const people = (
     <>
       {team.map((m) => (
@@ -237,6 +260,41 @@ function ConfigForm({
           Avisar também os Gestores
         </label>
       )}
+      {has("dailySummary") && (
+        <label className="flex items-center gap-2 text-[13px] self-end pb-2">
+          <input type="checkbox" checked={draft.dailySummary !== false} onChange={(e) => set({ dailySummary: e.target.checked })} className="accent-[var(--crm-accent)]" />
+          Resumo do fim do dia (23h55), por cliente
+        </label>
+      )}
+      {has("whatsappTo") && (
+        <label className="block">
+          <span className={CRM_LABEL}>WhatsApp que também recebe os avisos</span>
+          <input
+            value={draft.whatsappTo ?? ""}
+            onChange={(e) => set({ whatsappTo: e.target.value })}
+            inputMode="tel"
+            placeholder="Com DDD — vazio = só no CRM"
+            aria-label="WhatsApp que recebe os avisos"
+            className={`${CRM_INPUT} mt-1`}
+          />
+        </label>
+      )}
+      {has("whatsappTemplate") && (
+        <label className="block">
+          <span className={CRM_LABEL}>Modelo para reabrir a conversa (janela de 24h)</span>
+          <select value={draft.whatsappTemplate ?? ""} onChange={(e) => set({ whatsappTemplate: e.target.value })} aria-label="Modelo para reabrir a conversa" className={`${CRM_INPUT} mt-1`}>
+            <option value="">{templates === null ? "Carregando os modelos…" : "Nenhum (fora da janela, os avisos esperam)"}</option>
+            {(templates ?? []).map((t) => (
+              <option key={`${t.name}|${t.language}`} value={`${t.name}|${t.language}|${t.bodyParamCount}`}>
+                {t.name} ({t.language}){t.bodyText ? ` — ${t.bodyText.slice(0, 60)}` : ""}
+              </option>
+            ))}
+            {draft.whatsappTemplate && templates !== null && !templates.some((t) => draft.whatsappTemplate === `${t.name}|${t.language}|${t.bodyParamCount}`) && (
+              <option value={draft.whatsappTemplate}>{draft.whatsappTemplate.split("|")[0]} (não aprovado agora)</option>
+            )}
+          </select>
+        </label>
+      )}
       {has("createTask") && (
         <label className="flex items-center gap-2 text-[13px] self-end pb-2">
           <input type="checkbox" checked={draft.createTask === true} onChange={(e) => set({ createTask: e.target.checked })} className="accent-[var(--crm-accent)]" />
@@ -337,8 +395,8 @@ export default function CrmAutomationsView({ team, onOpenContact }: { team: CrmT
     <section aria-label="Automações" className="space-y-4 max-w-5xl">
       <div className="rounded-xl border border-crm-line bg-crm-card px-4 py-3 text-[12.5px] text-crm-dim space-y-1 shadow-[var(--crm-shadow)]">
         <p>
-          <strong className="text-crm-text">Nenhuma automação envia mensagem.</strong> Elas criam tarefas, lembretes, linhas no histórico e avisos no sino, e
-          nunca repetem a mesma ação para o mesmo lead.
+          <strong className="text-crm-text">Nenhuma automação manda mensagem para leads.</strong> Elas criam tarefas, lembretes, linhas no histórico e avisos no
+          sino, e nunca repetem a mesma ação para o mesmo lead. Só o aviso de lead de cliente (17) pode mandar mensagem — para o WhatsApp da equipe escolhido nele.
         </p>
         {data && (
           <p>
@@ -458,6 +516,25 @@ export default function CrmAutomationsView({ team, onOpenContact }: { team: CrmT
                             </button>
                           )}
                         </>
+                      )}
+                      {def.id === "lead_cliente" && a.config.whatsappTo && editing !== def.id && (
+                        <button
+                          type="button"
+                          className={CRM_BTN_OUTLINE}
+                          disabled={busy === def.id}
+                          onClick={async () => {
+                            setBusy(def.id);
+                            setNotice(null);
+                            const r = await send("/api/crm/automations/whatsapp-test/", "POST", {});
+                            setBusy(null);
+                            if (!r.ok) return setError(typeof r.data?.error === "string" ? r.data.error : "Não foi possível enviar o teste.");
+                            setError(null);
+                            setNotice(LEAD_TEST_NOTICE[String(r.data?.outcome)] ?? "Teste enviado.");
+                            setVersion((v) => v + 1);
+                          }}
+                        >
+                          {busy === def.id ? "Enviando..." : "Enviar teste agora"}
+                        </button>
                       )}
                       {a.updatedByName && <span className="text-crm-faint">Alterada por {a.updatedByName} em {dateTime(a.updatedAt)}</span>}
                     </div>
