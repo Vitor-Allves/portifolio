@@ -9,7 +9,7 @@
 // says nothing; Google failing doesn't stop Meta; paused, nothing.
 import fs from "node:fs";
 import path from "node:path";
-import { BASE, FAKE_GRAPH_DIR, closeDb, fakeGraphSent, inbound, launchBrowser, login, ok, shot, sql } from "../lib/helpers.mjs";
+import { BASE, FAKE_GRAPH_DIR, closeDb, fakeGraphSent, go, inbound, launchBrowser, login, ok, shot, sql } from "../lib/helpers.mjs";
 
 const LEADS = path.join(FAKE_GRAPH_DIR, "today-leads.json");
 const GADS_ERROR = path.join(FAKE_GRAPH_DIR, "gads-error");
@@ -27,7 +27,7 @@ const json = async (r) => ({ status: r.status(), body: await r.json().catch(() =
 const { api: vitor, ctx: vitorCtx } = await login(browser, "vitor", { open: false }); // Gestor
 const { api: joao } = await login(browser, "joao", { open: false }); // Comercial, responsável pelo cliente
 const { api: maria } = await login(browser, "maria", { open: false }); // Marketing
-const { api: admin } = await login(browser, "admin", { open: false }); // configures the rule
+const { api: admin, ctx: adminCtx } = await login(browser, "admin", { open: false }); // configures the rule
 
 const rib = (await json(await joao.post(`${BASE}/api/crm/clients/`, { data: { companyId: "co-rib", status: "ativo" } }))).body.id;
 await sql(`UPDATE crm_clients SET client_access_id = 'ca-rib' WHERE id = $1`, [rib]);
@@ -166,6 +166,42 @@ ok(sent.length === 4, "window closed: the summary waits in the WhatsApp line (th
 await inbound(PHONE, "ok", "Vitor");
 sent = toPhone();
 ok(sent.length === 5 && sent[4].text.includes(`Resumo de leads de ${day}: 19 leads\nRibeiro Odonto: 18\nClínica Sol - Google: 1`), "…and goes with the answer");
+
+// ---- "Enviar teste agora" (asked by Vitor: "meu número já está aberto no CRM, é só fazer o envio") ----
+const TEST_TEXT = "Teste do CRM: os avisos de lead dos clientes chegam aqui.";
+const waTest = (api) => api.post(`${BASE}/api/crm/automations/whatsapp-test/`, { data: {} }).then(json);
+ok((await waTest(vitor)).status === 403, "the test is for who manages the automations");
+let t = await waTest(admin);
+sent = toPhone();
+ok(t.status === 200 && t.body.outcome === "enviada" && sent.length === 6 && sent[5].type === "text" && sent[5].text === TEST_TEXT, `window open: the test goes now (${JSON.stringify(t.body)})`);
+// Never answered here, but the number already talks with the CRM's inbox (from before the rule had it, without the extra 9).
+await sql(`UPDATE crm_settings SET value = '{"lastInboundAt": null, "templateSentAt": null, "pending": []}'::jsonb WHERE key = 'lead_whatsapp'`);
+await sql(`INSERT INTO crm_contacts (id, phone, name, last_inbound_at) VALUES ('ct-wa-test', '551588776655', 'Vitor', now() - interval '2 hours')`);
+t = await waTest(admin);
+sent = toPhone();
+ok(t.body.outcome === "enviada" && sent.length === 7 && sent[6].type === "text", `a conversation already open in the CRM's inbox opens the window too (${JSON.stringify(t.body)})`);
+await sql(`UPDATE crm_contacts SET last_inbound_at = now() - interval '30 hours' WHERE id = 'ct-wa-test'`);
+t = await waTest(admin);
+sent = toPhone();
+ok(t.body.outcome === "modelo" && sent.length === 8 && sent[7].type === "template", "closed for more than 24 hours: the template, and the test waits");
+t = await waTest(admin);
+ok(t.body.outcome === "aguardando" && toPhone().length === 8, "…not again while waiting for the answer");
+await inbound(PHONE, "pode", "Vitor");
+sent = toPhone();
+ok(sent.length === 9 && sent[8].text === `${TEST_TEXT}\n${TEST_TEXT}`, "…and both go with the answer");
+ok((await sql(`SELECT count(*) FROM audit_log WHERE action = 'crm.automation_whatsapp_test'`)) === "4", "each test in the audit log");
+await sql(`DELETE FROM crm_contacts WHERE id = 'ct-wa-test'`);
+{
+  const ap = await adminCtx.newPage();
+  await ap.goto(`${BASE}/crm/`);
+  await go(ap, "Automações");
+  const card = ap.getByRole("region", { name: "Lead novo de cliente (Meta e Google): aviso" });
+  await card.getByRole("button", { name: "Enviar teste agora" }).click();
+  await ap.getByRole("status").filter({ hasText: "Teste enviado para o WhatsApp." }).waitFor();
+  ok(toPhone().length === 10 && toPhone()[9].text === TEST_TEXT, "on the screen: \"Enviar teste agora\" in the rule");
+  await shot(ap, "aviso-lead-teste-whatsapp");
+  await ap.close();
+}
 await cfgPatch({ whatsappTo: "", whatsappTemplate: "" });
 setLeads({ act_111: { conversations: 17, leads: 2 }, gads_2222222222: 1.4 }); // one more for the screen
 

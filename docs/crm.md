@@ -633,6 +633,11 @@ atualizar os números.
   (`crm_settings.lead_whatsapp`); quando a pessoa responde, a janela abre e a
   fila sai na hora. Sem resposta, o modelo só volta depois de 12 horas. Esse
   número é um canal de avisos: as respostas dele não viram contato nem lead.
+  A janela também conta uma conversa que esse número já tem aberta na caixa
+  do CRM (`crm_contacts.last_inbound_at`, com ou sem o 9). **Enviar teste
+  agora** (no cartão da automação, para quem gerencia as automações, com
+  auditoria `crm.automation_whatsapp_test`) manda na hora "Teste do CRM: os
+  avisos de lead dos clientes chegam aqui." pelo mesmo caminho dos avisos.
 - **Resumo do fim do dia** (23h55 de Brasília, agendador da Vercel →
   `/api/cron/lead-summary`): os leads de hoje por cliente, Meta e Google
   juntos ("Grupo Facility: 50 · Stephanie: 10 · …"), no sino dos Gestores e no

@@ -38,6 +38,7 @@ const ACTION_LABEL: Record<string, string> = {
   "crm.catalog_change": "Mudou a Personalização",
   "crm.automation_change": "Mudou uma automação",
   "crm.automation_run": "Rodou a verificação diária",
+  "crm.automation_whatsapp_test": "Testou o aviso de lead no WhatsApp",
   "crm.client_create": "Cadastrou cliente ativo",
   "crm.client_update": "Mudou cliente ativo",
   "crm.contract_change": "Mudou contrato de cliente",
@@ -131,6 +132,10 @@ function details(r: AdminRow): string {
         Object.values(m as Record<string, { ok?: number; failed?: number }>)
           .map((v) => `${n(v.ok, "ação feita", "ações feitas")}${v.failed ? `, ${n(v.failed, "falha", "falhas")}` : ""}`)
           .join(" · ") || "nada ativo para rodar"
+      );
+    case "crm.automation_whatsapp_test":
+      return (
+        { enviada: "mensagem enviada", modelo: "conversa fechada: foi o modelo", aguardando: "esperando a resposta ao modelo", sem_modelo: "conversa fechada, sem modelo" }[String(m.outcome)] ?? "—"
       );
     case "crm.lgpd_export":
       return `${n(m.messages, "mensagem", "mensagens")} · ${n(m.history, "registro", "registros")} · ${n(m.files, "documento", "documentos")}`;

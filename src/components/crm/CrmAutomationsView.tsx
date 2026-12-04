@@ -36,6 +36,13 @@ async function send(url: string, method: string, body: unknown): Promise<{ ok: b
 }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+/** "Enviar teste agora" of the lead notice: what happened to the test message. */
+const LEAD_TEST_NOTICE: Record<string, string> = {
+  enviada: "Teste enviado para o WhatsApp.",
+  modelo: "A conversa com esse número estava fechada (mais de 24h sem mensagem dele): foi o modelo para reabrir. Responda no WhatsApp e o teste chega em seguida.",
+  aguardando: "O modelo para reabrir a conversa já foi e espera a resposta: o teste chega assim que você responder no WhatsApp.",
+  sem_modelo: "A conversa com esse número está fechada e não há modelo escolhido: o teste chega quando esse número mandar uma mensagem para o WhatsApp do CRM.",
+};
 
 /** Rules about Clientes ativos: the responsible is the client's, not the lead's. */
 const CLIENT_RULES: string[] = ["cliente_onboarding", "renovacao_contrato", "cliente_sem_atualizacao"];
@@ -388,8 +395,8 @@ export default function CrmAutomationsView({ team, onOpenContact }: { team: CrmT
     <section aria-label="Automações" className="space-y-4 max-w-5xl">
       <div className="rounded-xl border border-crm-line bg-crm-card px-4 py-3 text-[12.5px] text-crm-dim space-y-1 shadow-[var(--crm-shadow)]">
         <p>
-          <strong className="text-crm-text">Nenhuma automação envia mensagem.</strong> Elas criam tarefas, lembretes, linhas no histórico e avisos no sino, e
-          nunca repetem a mesma ação para o mesmo lead.
+          <strong className="text-crm-text">Nenhuma automação manda mensagem para leads.</strong> Elas criam tarefas, lembretes, linhas no histórico e avisos no
+          sino, e nunca repetem a mesma ação para o mesmo lead. Só o aviso de lead de cliente (17) pode mandar mensagem — para o WhatsApp da equipe escolhido nele.
         </p>
         {data && (
           <p>
@@ -509,6 +516,25 @@ export default function CrmAutomationsView({ team, onOpenContact }: { team: CrmT
                             </button>
                           )}
                         </>
+                      )}
+                      {def.id === "lead_cliente" && a.config.whatsappTo && editing !== def.id && (
+                        <button
+                          type="button"
+                          className={CRM_BTN_OUTLINE}
+                          disabled={busy === def.id}
+                          onClick={async () => {
+                            setBusy(def.id);
+                            setNotice(null);
+                            const r = await send("/api/crm/automations/whatsapp-test/", "POST", {});
+                            setBusy(null);
+                            if (!r.ok) return setError(typeof r.data?.error === "string" ? r.data.error : "Não foi possível enviar o teste.");
+                            setError(null);
+                            setNotice(LEAD_TEST_NOTICE[String(r.data?.outcome)] ?? "Teste enviado.");
+                            setVersion((v) => v + 1);
+                          }}
+                        >
+                          {busy === def.id ? "Enviando..." : "Enviar teste agora"}
+                        </button>
                       )}
                       {a.updatedByName && <span className="text-crm-faint">Alterada por {a.updatedByName} em {dateTime(a.updatedAt)}</span>}
                     </div>

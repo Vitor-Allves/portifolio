@@ -40,6 +40,7 @@ export type AuditAction =
   | "crm.portfolio_transfer"
   | "crm.automation_change"
   | "crm.automation_run"
+  | "crm.automation_whatsapp_test"
   | "crm.client_create"
   | "crm.client_update"
   | "crm.contract_change"

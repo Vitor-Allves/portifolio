@@ -37,7 +37,7 @@ import {
 import type { StaffRole } from "./session-scope";
 import { getTodayLeadCounts } from "./meta-ads";
 import { getTodayConversionCounts } from "./google-ads";
-import { isWhatsAppConfigured, sendTemplate, sendText } from "./whatsapp";
+import { WhatsAppApiError, isWhatsAppConfigured, sendTemplate, sendText } from "./whatsapp";
 
 type Q = Pick<PoolClient, "query">;
 
@@ -1158,38 +1158,90 @@ async function saveLeadWhatsApp(q: Pick<PoolClient, "query">, v: LeadWhatsApp): 
     [JSON.stringify(v)]
   );
 }
-const windowOpen = (v: LeadWhatsApp) => v.lastInboundAt !== null && Date.now() - Date.parse(v.lastInboundAt) < WINDOW_MS;
+/**
+ * When that number last wrote to the CRM's WhatsApp, in ms: its answer to the
+ * notices, or a conversation in the CRM's inbox (e.g. one it opened before
+ * being chosen here — asked by Vitor, dez/2026: "meu número já está aberto no CRM").
+ */
+async function lastInboundMs(q: Pick<PoolClient, "query">, to: string, v: LeadWhatsApp): Promise<number | null> {
+  const { rows } = await q.query<{ ms: string | null }>(
+    `SELECT (extract(epoch FROM max(last_inbound_at)) * 1000)::bigint::text AS ms FROM crm_contacts WHERE phone = ANY($1)`,
+    [phoneVariants(to)]
+  );
+  const inbox = rows[0]?.ms ? Number(rows[0].ms) : null;
+  const own = v.lastInboundAt ? Date.parse(v.lastInboundAt) : null;
+  return inbox === null ? own : own === null ? inbox : Math.max(inbox, own);
+}
+
+/** What happened to a message for the notices' WhatsApp. */
+export type LeadWhatsAppOutcome = "enviada" | "modelo" | "aguardando" | "sem_modelo";
 
 /**
- * The notices in the WhatsApp chosen in the rule (asked by Vitor, dez/2026):
- * inside the 24h window, a plain message; with it closed, the approved
+ * Inside the 24h window, a plain message; with it closed, the approved
  * template ("podemos continuar nossa conversa por aqui?") once, and the
- * notices wait — they go as soon as the person answers (onLeadWhatsAppReply).
+ * messages wait — they go as soon as the person answers (onLeadWhatsAppReply).
+ * Throws when Meta refuses.
+ */
+async function deliverLeadWhatsApp(to: string, template: string | undefined, titles: string[]): Promise<LeadWhatsAppOutcome> {
+  return withTransaction(async (q) => {
+    const v = await readLeadWhatsApp(q, true);
+    const inboundAt = await lastInboundMs(q, to, v);
+    let outcome: LeadWhatsAppOutcome;
+    if (inboundAt !== null && Date.now() - inboundAt < WINDOW_MS) {
+      await sendText(to, [...v.pending, ...titles].join("\n"));
+      v.pending = [];
+      outcome = "enviada";
+    } else {
+      v.pending = [...v.pending, ...titles].slice(-50);
+      const [name, language, count] = (template ?? "").split("|");
+      // Sent after the last answer (or never answered) and not long ago: still waiting for the answer.
+      const sentAt = v.templateSentAt ? Date.parse(v.templateSentAt) : null;
+      const waiting = sentAt !== null && (inboundAt === null || sentAt > inboundAt) && Date.now() - sentAt < TEMPLATE_AGAIN_MS;
+      if (!name || !language) outcome = "sem_modelo";
+      else if (waiting) outcome = "aguardando";
+      else {
+        await sendTemplate(to, name, language, Array.from({ length: Number(count) || 0 }, () => "Legado"));
+        v.templateSentAt = new Date().toISOString();
+        outcome = "modelo";
+      }
+    }
+    await saveLeadWhatsApp(q, v);
+    return outcome;
+  });
+}
+
+/**
+ * The notices in the WhatsApp chosen in the rule (asked by Vitor, dez/2026).
  * Never breaks the check: a failure is logged and the notices stay in the bell.
  */
 async function leadAlertsToWhatsApp(cfg: AutomationConfig, titles: string[]): Promise<void> {
   if (!cfg.whatsappTo || !isWhatsAppConfigured()) return;
   try {
-    await withTransaction(async (q) => {
-      const v = await readLeadWhatsApp(q, true);
-      if (windowOpen(v)) {
-        await sendText(cfg.whatsappTo!, [...v.pending, ...titles].join("\n"));
-        v.pending = [];
-      } else {
-        v.pending = [...v.pending, ...titles].slice(-50);
-        const [name, language, count] = (cfg.whatsappTemplate ?? "").split("|");
-        // Sent after the last answer (or never answered) and not long ago: still waiting for the answer.
-        const sentAt = v.templateSentAt ? Date.parse(v.templateSentAt) : null;
-        const waiting = sentAt !== null && (v.lastInboundAt === null || sentAt > Date.parse(v.lastInboundAt)) && Date.now() - sentAt < TEMPLATE_AGAIN_MS;
-        if (name && language && !waiting) {
-          await sendTemplate(cfg.whatsappTo!, name, language, Array.from({ length: Number(count) || 0 }, () => "Legado"));
-          v.templateSentAt = new Date().toISOString();
-        }
-      }
-      await saveLeadWhatsApp(q, v);
-    });
+    await deliverLeadWhatsApp(cfg.whatsappTo, cfg.whatsappTemplate, titles);
   } catch (err) {
     console.error("[automations] lead notices to WhatsApp failed", err instanceof Error ? err.message : err);
+  }
+}
+
+export const LEAD_WHATSAPP_TEST_TEXT = "Teste do CRM: os avisos de lead dos clientes chegam aqui.";
+
+/**
+ * "Enviar teste agora" (asked by Vitor, dez/2026): one message to the
+ * WhatsApp saved in the rule, by the same path as the notices (window,
+ * template, the line that waits for the answer).
+ */
+export async function sendLeadWhatsAppTest(): Promise<LeadWhatsAppOutcome> {
+  const def = automationDef("lead_cliente")!;
+  const db = await getDb();
+  const { rows } = await db.query<{ config: unknown }>(`SELECT config FROM crm_automations WHERE id = 'lead_cliente'`);
+  const cfg = mergedConfig(def, rows[0]?.config ?? {});
+  if (!cfg.whatsappTo) throw new CrmInputError("Salve primeiro o WhatsApp que recebe os avisos (em Ajustar).");
+  if (!isWhatsAppConfigured()) throw new CrmInputError("O WhatsApp do CRM não está configurado no servidor.");
+  try {
+    return await deliverLeadWhatsApp(cfg.whatsappTo, cfg.whatsappTemplate, [LEAD_WHATSAPP_TEST_TEXT]);
+  } catch (err) {
+    if (err instanceof WhatsAppApiError) throw new CrmInputError(`O WhatsApp não aceitou o envio: ${err.message}`);
+    throw err;
   }
 }
 
