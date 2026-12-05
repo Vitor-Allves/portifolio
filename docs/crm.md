@@ -613,7 +613,7 @@ atualizar os números.
   sempre direto (sem cache); conversões no Google (a cada 15 minutos, pelo
   limite diário de consultas do Google, que de todo jeito conta uma conversão
   com horas de atraso). Conferido a cada 5 minutos pelo agendador da Vercel
-  (`vercel.json` → `/api/cron/client-leads`, plano Pro; precisa da variável
+  (`vercel.json` → `/api/cron/client-leads/`, com a barra no fim — sem ela a Vercel recebe um redirecionamento e não roda; plano Pro; precisa da variável
   `CRON_SECRET`), com o CRM aberto ou não — e também enquanto alguém está com
   o CRM aberto (junto com o aviso de mensagem), o que vier primeiro. A
   verificação diária das outras automações **não** foi agendada: ela também
@@ -643,7 +643,7 @@ atualizar os números.
   cliente ("Resumo de leads de hoje até 19h45: 70 leads"), no WhatsApp da
   regra; não conta como o resumo das 23h55, que continua saindo.
 - **Resumo do fim do dia** (23h55 de Brasília, agendador da Vercel →
-  `/api/cron/lead-summary`): os leads de hoje por cliente, Meta e Google
+  `/api/cron/lead-summary/`): os leads de hoje por cliente, Meta e Google
   juntos ("Grupo Facility: 50 · Stephanie: 10 · …"), no sino dos Gestores e no
   mesmo WhatsApp (mesma regra da janela). Uma vez por dia; dá para desligar
   em "Resumo do fim do dia". O Google ainda pode contar conversões do dia

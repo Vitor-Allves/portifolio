@@ -16,11 +16,11 @@
   ],
   "crons": [
     {
-      "path": "/api/cron/client-leads",
+      "path": "/api/cron/client-leads/",
       "schedule": "*/5 * * * *"
     },
     {
-      "path": "/api/cron/lead-summary",
+      "path": "/api/cron/lead-summary/",
       "schedule": "55 2 * * *"
     }
   ]

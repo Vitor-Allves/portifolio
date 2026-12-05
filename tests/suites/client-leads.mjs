@@ -110,6 +110,12 @@ await sql(`UPDATE crm_settings SET value = jsonb_set(value, '{counts,act_111}', 
 // ---- the server's scheduler: every 5 minutes, CRM open or not ----
 const cron = (auth) => fetch(`${BASE}/api/cron/client-leads/`, { headers: auth ? { Authorization: auth } : {} });
 ok((await cron(null)).status === 401 && (await cron("Bearer errado")).status === 401, "the scheduler's address only answers with the CRON_SECRET");
+// What Vercel Cron really calls (vercel.json): the exact path must answer by itself — Vercel
+// doesn't follow redirects, and the bare path gets one (trailingSlash). It ran 308 for a day.
+for (const c of JSON.parse(fs.readFileSync(new URL("../../vercel.json", import.meta.url), "utf8")).crons) {
+  const r = await fetch(`${BASE}${c.path}`, { redirect: "manual" });
+  ok(r.status === 401, `the scheduler's ${c.path} answers by itself, no redirect (${r.status})`);
+}
 setLeads({ act_111: { conversations: 12, leads: 2 }, gads_2222222222: 1.4 });
 await due();
 const beforeCron = await notices("u-vitor");
