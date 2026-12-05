@@ -11,5 +11,6 @@ export async function GET(req: NextRequest) {
   const denied = cronDenied(req, "Resumo de leads não configurado.");
   if (denied) return denied;
   const result = await sendDailyLeadSummary();
+  console.log(`[cron] lead-summary: ${result}`);
   return NextResponse.json({ result }, { status: result === "failed" ? 500 : 200, headers: { "Cache-Control": "no-store" } });
 }
