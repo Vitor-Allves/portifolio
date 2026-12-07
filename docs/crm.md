@@ -645,6 +645,8 @@ atualizar os números.
   motivo — `crm_settings.lead_whatsapp.last`, atualizado pelos status do
   webhook); toda mensagem não entregue vai para o registro do servidor
   ("[whatsapp/webhook] mensagem não entregue", com o código e o motivo).
+  Envio recusado na hora pela Meta (ex.: modelo ainda não aprovado): os
+  avisos ficam na fila para a próxima chance e o motivo aparece no cartão.
   A janela também conta uma conversa que esse número já tem aberta na caixa
   do CRM (`crm_contacts.last_inbound_at`, com ou sem o 9). **Enviar teste
   agora** (no cartão da automação, para quem gerencia as automações, com
