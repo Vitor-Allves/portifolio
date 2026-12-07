@@ -9,7 +9,7 @@
 // says nothing; Google failing doesn't stop Meta; paused, nothing.
 import fs from "node:fs";
 import path from "node:path";
-import { BASE, FAKE_GRAPH_DIR, closeDb, fakeGraphSent, go, inbound, launchBrowser, login, ok, shot, sql } from "../lib/helpers.mjs";
+import { BASE, FAKE_GRAPH_DIR, closeDb, fakeGraphRateLimit, fakeGraphSent, go, inbound, launchBrowser, login, ok, shot, sql, webhook } from "../lib/helpers.mjs";
 
 const LEADS = path.join(FAKE_GRAPH_DIR, "today-leads.json");
 const GADS_ERROR = path.join(FAKE_GRAPH_DIR, "gads-error");
@@ -226,8 +226,66 @@ ok(sn2.body.text.endsWith("(sem Google: não respondeu agora)") || sn2.body.text
   await shot(ap, "aviso-lead-teste-whatsapp");
   await ap.close();
 }
+
+// ---- conversation closed: the notice goes inside a template (asked by Vitor after a weekend with nothing:
+// the reopening template never reached him, so the notices waited in the line until he wrote) ----
+ok((await cfgPatch({ whatsappAlertTemplate: "aviso_lead|pt_BR|0" })).status === 400, "the template that carries the notice needs exactly one variable");
+r = await cfgPatch({ whatsappAlertTemplate: "aviso_lead|pt_BR|1" });
+ok(r.status === 200 && r.body.automation.config.whatsappAlertTemplate === "aviso_lead|pt_BR|1", "…saved");
+await sql(
+  `UPDATE crm_settings SET value = jsonb_build_object('lastInboundAt', to_char((now() - interval '30 hours') AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+     'templateSentAt', null, 'pending', '["Resumo de leads de 05/12: 3 leads\\nRibeiro Odonto: 3"]'::jsonb) WHERE key = 'lead_whatsapp'`
+);
+setLeads({ act_111: { conversations: 17, leads: 2 }, gads_2222222222: 1.4 });
+await poll();
+const s1 = toPhone().at(-1);
+ok(
+  s1.type === "template" && s1.template === "aviso_lead" && s1.params.length === 1 && s1.params[0] === "Resumo de leads de 05/12: 3 leads Ribeiro Odonto: 3 · Chegou lead — Ribeiro Odonto",
+  `closed for 30 hours: what waited and the new notice go inside the template, on one line, no answer needed (${JSON.stringify(s1)})`
+);
+ok((await sql(`SELECT jsonb_array_length(value->'pending') FROM crm_settings WHERE key = 'lead_whatsapp'`)) === "0", "…nothing left waiting");
+const overview = async () => (await json(await admin.get(`${BASE}/api/crm/automations/`))).body.leadWhatsApp;
+let ov = await overview();
+ok(ov.openUntil === null && ov.pending === 0 && ov.last.kind === "aviso" && ov.last.status === "enviada", `the card: closed, nothing waiting, the notice sent (${JSON.stringify(ov)})`);
+// Meta's answers (webhook statuses): not delivered, and why — no more silence.
+await webhook({ statuses: [{ id: "wamid.other", status: "failed", errors: [{ code: 131026, title: "x" }] }] });
+await webhook({ statuses: [{ id: s1.id, status: "sent" }] });
+await webhook({
+  statuses: [{ id: s1.id, status: "failed", errors: [{ code: 131049, title: "Not delivered", error_data: { details: "Mensagem não entregue para manter o engajamento saudável." } }] }],
+});
+await webhook({ statuses: [{ id: s1.id, status: "delivered" }] });
+ov = await overview();
+ok(ov.last.status === "failed" && ov.last.error === "(131049) Mensagem não entregue para manter o engajamento saudável.", `not delivered, with Meta's reason (another message's failure doesn't count; a late "delivered" doesn't undo it) (${JSON.stringify(ov.last)})`);
+// Meta refusing the send outright: the notice stays in the line, and the card says why.
+fakeGraphRateLimit(true);
+setLeads({ act_111: { conversations: 18, leads: 2 }, gads_2222222222: 1.4 });
+await poll();
+fakeGraphRateLimit(false);
+ov = await overview();
+ok(ov.last.kind === "aviso" && ov.last.status === "failed" && /spam rate limit/.test(ov.last.error) && ov.pending === 1, `refused: the reason on the card, the notice kept (${JSON.stringify(ov)})`);
+await inbound(PHONE, "ok", "Vitor");
+ok(toPhone().at(-1).text === "Chegou lead — Ribeiro Odonto", "…and it goes with the next chance (here, his answer)");
+setLeads({ act_111: { conversations: 19, leads: 2 }, gads_2222222222: 1.4 });
+await poll();
+const s2 = toPhone().at(-1);
+ok(s2.type === "text" && s2.text === "Chegou lead — Ribeiro Odonto", "open again: a plain message");
+await webhook({ statuses: [{ id: s2.id, status: "delivered" }] });
+ov = await overview();
+ok(ov.openUntil !== null && ov.last.kind === "texto" && ov.last.status === "delivered" && ov.last.error === null, `the card: open until tomorrow, the last message delivered (${JSON.stringify(ov)})`);
+{
+  const ap = await adminCtx.newPage();
+  await ap.goto(`${BASE}/crm/`);
+  await go(ap, "Automações");
+  const state = ap.getByRole("region", { name: "Lead novo de cliente (Meta e Google): aviso" }).getByRole("region", { name: "WhatsApp dos avisos" });
+  await state.waitFor();
+  const t = (await state.innerText()).replace(/\s+/g, " ");
+  ok(/conversa aberta até/.test(t) && /Última: mensagem em .* — entregue/.test(t), `on the screen: the WhatsApp of the notices (${t})`);
+  await shot(ap, "aviso-lead-whatsapp-estado");
+  await ap.close();
+}
+await cfgPatch({ whatsappAlertTemplate: "" });
 await cfgPatch({ whatsappTo: "", whatsappTemplate: "" });
-setLeads({ act_111: { conversations: 17, leads: 2 }, gads_2222222222: 1.4 }); // one more for the screen
+setLeads({ act_111: { conversations: 20, leads: 2 }, gads_2222222222: 1.4 }); // one more for the screen
 
 // ---- on the screen ----
 const errors = [];

@@ -195,7 +195,7 @@ export type InboundMessage = {
   referral: CrmAdReferral | null;
 };
 
-export type StatusUpdate = { waMessageId: string; status: string; error: string | null };
+export type StatusUpdate = { waMessageId: string; status: string; error: string | null; code?: number | null };
 
 type WebhookMessage = {
   id?: string;
@@ -222,7 +222,7 @@ type WebhookPayload = {
         metadata?: { phone_number_id?: string };
         contacts?: { wa_id?: string; profile?: { name?: string } }[];
         messages?: WebhookMessage[];
-        statuses?: { id?: string; status?: string; errors?: { title?: string; message?: string; error_data?: { details?: string } }[] }[];
+        statuses?: { id?: string; status?: string; errors?: { code?: number; title?: string; message?: string; error_data?: { details?: string } }[] }[];
       };
     }[];
   }[];
@@ -289,7 +289,7 @@ export function parseWebhook(
       for (const s of value.statuses ?? []) {
         if (!s.id || !s.status) continue;
         const e = s.errors?.[0];
-        statuses.push({ waMessageId: s.id, status: s.status, error: e ? e.error_data?.details ?? e.message ?? e.title ?? "erro" : null });
+        statuses.push({ waMessageId: s.id, status: s.status, error: e ? e.error_data?.details ?? e.message ?? e.title ?? "erro" : null, code: e?.code ?? null });
       }
     }
   }

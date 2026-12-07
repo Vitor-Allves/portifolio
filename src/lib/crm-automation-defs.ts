@@ -65,6 +65,11 @@ export type AutomationConfig = {
   whatsappTo?: string;
   /** …and the approved template that reopens the 24h window: "name|language|placeholders" ("" = none). */
   whatsappTemplate?: string;
+  /**
+   * …and the approved template with one {{1}} that carries the notice itself when the window is
+   * closed — so it arrives without an answer (asked by Vitor, dez/2026): "name|language|1" ("" = none).
+   */
+  whatsappAlertTemplate?: string;
   /** Lead novo de cliente: the day's summary per client at 23:55. */
   dailySummary?: boolean;
 };
@@ -300,8 +305,8 @@ export const AUTOMATION_DEFS: AutomationDef[] = [
       "Aviso “Chegou lead — cliente” no sino, em pop-up e no navegador, para quem vê aquele cliente no Intelligence — e, se configurado, no WhatsApp escolhido (janela de 24h fechada: manda antes o modelo aprovado e os avisos seguem quando a pessoa responder).",
     scheduled: false,
     available: true,
-    fields: ["notifyManagers", "notifyOwner", "dailySummary", "whatsappTo", "whatsappTemplate"],
-    defaults: { notifyManagers: true, notifyOwner: true, dailySummary: true, whatsappTo: "", whatsappTemplate: "" },
+    fields: ["notifyManagers", "notifyOwner", "dailySummary", "whatsappTo", "whatsappAlertTemplate", "whatsappTemplate"],
+    defaults: { notifyManagers: true, notifyOwner: true, dailySummary: true, whatsappTo: "", whatsappAlertTemplate: "", whatsappTemplate: "" },
   },
 ];
 

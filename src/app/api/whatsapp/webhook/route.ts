@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { parseWebhook, sendText, verifyWebhookSignature } from "@/lib/whatsapp";
 import { applyStatus, recordInbound, recordOutbound } from "@/lib/crm";
-import { onLeadWhatsAppReply } from "@/lib/crm-automations";
+import { onLeadWhatsAppReply, onLeadWhatsAppStatus } from "@/lib/crm-automations";
 import { OPT_OUT_CONFIRMATION } from "@/lib/crm-campaign-rules";
 
 export const runtime = "nodejs";
@@ -51,7 +51,12 @@ export async function POST(req: NextRequest) {
       const result = await recordInbound(message);
       if (result.optedOut) optedOut.push(result.optedOut);
     }
-    for (const status of statuses) await applyStatus(status);
+    for (const status of statuses) {
+      await applyStatus(status);
+      await onLeadWhatsAppStatus(status);
+      // Not delivered: why, in the log (no number, no text) — it used to pass in silence.
+      if (status.status === "failed") console.warn("[whatsapp/webhook] mensagem não entregue", { code: status.code ?? null, error: status.error });
+    }
   } catch (err) {
     // A non-2xx makes Meta retry the delivery later; recordInbound ignores
     // a message it already stored, so a retry never duplicates anything.

@@ -20,7 +20,7 @@ import { loadStageLabels, requireOptionId } from "./crm-options";
 import { crmCapabilities, effectiveCrmAccess } from "./crm-permissions";
 import { auditClientCreated, createClientTx, currentMonthBr, todayBr, type ClientActor } from "./crm-clients";
 import { CAMPAIGN_REPLY_WINDOW } from "./crm-campaign-rules";
-import { TASK_REMINDERS_TIMED, isCrmTemperature, monthLabel, normalizePhone, phoneVariants, reminderLabel, stageLabel, temperatureLabel, type CrmPage } from "./crm-types";
+import { TASK_REMINDERS_TIMED, isCrmTemperature, monthLabel, normalizePhone, phoneVariants, reminderLabel, stageLabel, temperatureLabel, type CrmLeadWhatsAppStatus, type CrmPage } from "./crm-types";
 import {
   AUTOMATION_DEFS,
   automationDef,
@@ -37,7 +37,7 @@ import {
 import type { StaffRole } from "./session-scope";
 import { getTodayLeadCounts } from "./meta-ads";
 import { getTodayConversionCounts } from "./google-ads";
-import { WhatsAppApiError, isWhatsAppConfigured, sendTemplate, sendText } from "./whatsapp";
+import { WhatsAppApiError, isWhatsAppConfigured, sendTemplate, sendText, type StatusUpdate } from "./whatsapp";
 
 type Q = Pick<PoolClient, "query">;
 
@@ -199,6 +199,11 @@ async function cleanConfig(q: Q, def: AutomationDef, input: unknown, current: Au
         if (v === null || v === "") out.whatsappTemplate = "";
         else if (typeof v === "string" && /^[a-z0-9_]{1,512}\|[A-Za-z_]{2,10}\|\d{1,2}$/.test(v)) out.whatsappTemplate = v;
         else throw new CrmInputError("Modelo de mensagem inválido.");
+        break;
+      case "whatsappAlertTemplate":
+        if (v === null || v === "") out.whatsappAlertTemplate = "";
+        else if (typeof v === "string" && /^[a-z0-9_]{1,512}\|[A-Za-z_]{2,10}\|1$/.test(v)) out.whatsappAlertTemplate = v;
+        else throw new CrmInputError("O modelo que leva o aviso precisa ter exatamente um campo variável ({{1}}).");
         break;
       case "sources": {
         if (!Array.isArray(v)) throw new CrmInputError("Origens inválidas.");
@@ -1150,12 +1155,14 @@ export async function sendDailyLeadSummary(): Promise<"sent" | "off" | "duplicad
 const WINDOW_MS = 24 * 60 * 60_000 - 10 * 60_000;
 /** While waiting for the reply, the template goes again at most every this many hours. */
 const TEMPLATE_AGAIN_MS = 12 * 60 * 60_000;
-type LeadWhatsApp = { lastInboundAt: string | null; templateSentAt: string | null; pending: string[] };
+/** The last message the notices' WhatsApp got, and what Meta said about it (the webhook's statuses). */
+type LeadWhatsAppSent = { id: string; kind: "texto" | "aviso" | "modelo"; at: string; status: string; error: string | null };
+type LeadWhatsApp = { lastInboundAt: string | null; templateSentAt: string | null; pending: string[]; last: LeadWhatsAppSent | null };
 
 async function readLeadWhatsApp(q: Pick<PoolClient, "query">, lock = false): Promise<LeadWhatsApp> {
   const { rows } = await q.query<{ value: Partial<LeadWhatsApp> }>(`SELECT value FROM crm_settings WHERE key = 'lead_whatsapp' ${lock ? "FOR UPDATE" : ""}`);
   const v = rows[0]?.value ?? {};
-  return { lastInboundAt: v.lastInboundAt ?? null, templateSentAt: v.templateSentAt ?? null, pending: v.pending ?? [] };
+  return { lastInboundAt: v.lastInboundAt ?? null, templateSentAt: v.templateSentAt ?? null, pending: v.pending ?? [], last: v.last ?? null };
 }
 async function saveLeadWhatsApp(q: Pick<PoolClient, "query">, v: LeadWhatsApp): Promise<void> {
   await q.query(
@@ -1180,40 +1187,72 @@ async function lastInboundMs(q: Pick<PoolClient, "query">, to: string, v: LeadWh
 }
 
 /** What happened to a message for the notices' WhatsApp. */
-export type LeadWhatsAppOutcome = "enviada" | "modelo" | "aguardando" | "sem_modelo";
+export type LeadWhatsAppOutcome = "enviada" | "aviso" | "modelo" | "aguardando" | "sem_modelo";
+
+/** Meta refuses a template variable with line breaks, tabs or long runs of spaces, and caps the body. */
+function oneLine(lines: string[]): string {
+  const text = lines.map((l) => l.replace(/\s+/g, " ").trim()).filter(Boolean).join(" · ");
+  return text.length > 900 ? `${text.slice(0, 899)}…` : text;
+}
+
+const sent = (id: string, kind: LeadWhatsAppSent["kind"]): LeadWhatsAppSent => ({ id, kind, at: new Date().toISOString(), status: "enviada", error: null });
 
 /**
- * Inside the 24h window, a plain message; with it closed, the approved
- * template ("podemos continuar nossa conversa por aqui?") once, and the
- * messages wait — they go as soon as the person answers (onLeadWhatsAppReply).
+ * Inside the 24h window, a plain message. With it closed: the notices go
+ * inside the approved template with one {{1}} when the rule has one (they
+ * arrive with no answer needed — asked by Vitor, dez/2026, after a weekend in
+ * which the reopening template never reached him); otherwise the template
+ * that reopens the conversation ("podemos continuar nossa conversa por
+ * aqui?") once, and the notices wait for the answer (onLeadWhatsAppReply).
  * Throws when Meta refuses.
  */
-async function deliverLeadWhatsApp(to: string, template: string | undefined, titles: string[]): Promise<LeadWhatsAppOutcome> {
-  return withTransaction(async (q) => {
+async function deliverLeadWhatsApp(cfg: AutomationConfig & { whatsappTo: string }, titles: string[]): Promise<LeadWhatsAppOutcome> {
+  const to = cfg.whatsappTo;
+  let refused: unknown = null;
+  const outcome = await withTransaction(async (q): Promise<LeadWhatsAppOutcome> => {
     const v = await readLeadWhatsApp(q, true);
     const inboundAt = await lastInboundMs(q, to, v);
+    const lines = [...v.pending, ...titles];
+    const [alertName, alertLanguage] = (cfg.whatsappAlertTemplate ?? "").split("|");
+    let kind: LeadWhatsAppSent["kind"] = "texto";
     let outcome: LeadWhatsAppOutcome;
-    if (inboundAt !== null && Date.now() - inboundAt < WINDOW_MS) {
-      await sendText(to, [...v.pending, ...titles].join("\n"));
-      v.pending = [];
-      outcome = "enviada";
-    } else {
-      v.pending = [...v.pending, ...titles].slice(-50);
-      const [name, language, count] = (template ?? "").split("|");
-      // Sent after the last answer (or never answered) and not long ago: still waiting for the answer.
-      const sentAt = v.templateSentAt ? Date.parse(v.templateSentAt) : null;
-      const waiting = sentAt !== null && (inboundAt === null || sentAt > inboundAt) && Date.now() - sentAt < TEMPLATE_AGAIN_MS;
-      if (!name || !language) outcome = "sem_modelo";
-      else if (waiting) outcome = "aguardando";
-      else {
-        await sendTemplate(to, name, language, Array.from({ length: Number(count) || 0 }, () => "Legado"));
-        v.templateSentAt = new Date().toISOString();
-        outcome = "modelo";
+    try {
+      if (inboundAt !== null && Date.now() - inboundAt < WINDOW_MS) {
+        v.last = sent(await sendText(to, lines.join("\n")), kind);
+        v.pending = [];
+        outcome = "enviada";
+      } else if (alertName && alertLanguage) {
+        kind = "aviso";
+        v.last = sent(await sendTemplate(to, alertName, alertLanguage, [oneLine(lines)]), kind);
+        v.pending = [];
+        outcome = "aviso";
+      } else {
+        v.pending = lines.slice(-50);
+        const [name, language, count] = (cfg.whatsappTemplate ?? "").split("|");
+        // Sent after the last answer (or never answered) and not long ago: still waiting for the answer.
+        const sentAt = v.templateSentAt ? Date.parse(v.templateSentAt) : null;
+        const waiting = sentAt !== null && (inboundAt === null || sentAt > inboundAt) && Date.now() - sentAt < TEMPLATE_AGAIN_MS;
+        if (!name || !language) outcome = "sem_modelo";
+        else if (waiting) outcome = "aguardando";
+        else {
+          kind = "modelo";
+          v.last = sent(await sendTemplate(to, name, language, Array.from({ length: Number(count) || 0 }, () => "Legado")), kind);
+          v.templateSentAt = v.last.at;
+          outcome = "modelo";
+        }
       }
+    } catch (err) {
+      // Meta refused it outright: the notices stay in the line for the next chance, and the card says why.
+      refused = err;
+      v.pending = lines.slice(-50);
+      v.last = { id: "", kind, at: new Date().toISOString(), status: "failed", error: err instanceof Error ? err.message : String(err) };
+      outcome = "aguardando";
     }
     await saveLeadWhatsApp(q, v);
     return outcome;
   });
+  if (refused) throw refused;
+  return outcome;
 }
 
 /**
@@ -1223,7 +1262,7 @@ async function deliverLeadWhatsApp(to: string, template: string | undefined, tit
 async function leadAlertsToWhatsApp(cfg: AutomationConfig, titles: string[]): Promise<void> {
   if (!cfg.whatsappTo || !isWhatsAppConfigured()) return;
   try {
-    await deliverLeadWhatsApp(cfg.whatsappTo, cfg.whatsappTemplate, titles);
+    await deliverLeadWhatsApp({ ...cfg, whatsappTo: cfg.whatsappTo }, titles);
   } catch (err) {
     console.error("[automations] lead notices to WhatsApp failed", err instanceof Error ? err.message : err);
   }
@@ -1266,7 +1305,7 @@ async function savedLeadWhatsApp(): Promise<AutomationConfig & { whatsappTo: str
 
 async function toLeadWhatsAppNow(cfg: AutomationConfig & { whatsappTo: string }, text: string): Promise<LeadWhatsAppOutcome> {
   try {
-    return await deliverLeadWhatsApp(cfg.whatsappTo, cfg.whatsappTemplate, [text]);
+    return await deliverLeadWhatsApp(cfg, [text]);
   } catch (err) {
     if (err instanceof WhatsAppApiError) throw new CrmInputError(`O WhatsApp não aceitou o envio: ${err.message}`);
     throw err;
@@ -1287,7 +1326,7 @@ export async function onLeadWhatsAppReply(from: string): Promise<boolean> {
       const v = await readLeadWhatsApp(q, true);
       v.lastInboundAt = new Date().toISOString();
       if (v.pending.length > 0 && isWhatsAppConfigured()) {
-        await sendText(cfg.whatsappTo!, v.pending.join("\n"));
+        v.last = sent(await sendText(cfg.whatsappTo!, v.pending.join("\n")), "texto");
         v.pending = [];
       }
       await saveLeadWhatsApp(q, v);
@@ -1296,4 +1335,42 @@ export async function onLeadWhatsAppReply(from: string): Promise<boolean> {
     console.error("[automations] lead notices after the reply failed", err instanceof Error ? err.message : err);
   }
   return true;
+}
+
+const STATUS_ORDER = ["enviada", "sent", "delivered", "read", "failed"];
+
+/**
+ * What Meta says about the last message to the notices' WhatsApp (webhook
+ * statuses): delivered, read or not delivered — and why. A failure no longer
+ * passes in silence (asked by Vitor, dez/2026): it goes to the log and to the
+ * rule's card in Automações.
+ */
+export async function onLeadWhatsAppStatus(update: StatusUpdate): Promise<void> {
+  try {
+    await withTransaction(async (q) => {
+      const v = await readLeadWhatsApp(q, true);
+      if (!v.last || v.last.id !== update.waMessageId) return;
+      if (STATUS_ORDER.indexOf(update.status) <= STATUS_ORDER.indexOf(v.last.status)) return;
+      v.last.status = update.status;
+      if (update.status === "failed") {
+        v.last.error = [update.code ? `(${update.code})` : "", update.error ?? ""].join(" ").trim() || "sem motivo informado";
+        console.warn("[automations] aviso de lead no WhatsApp não entregue", { kind: v.last.kind, error: v.last.error });
+      }
+      await saveLeadWhatsApp(q, v);
+    });
+  } catch (err) {
+    console.error("[automations] lead WhatsApp status failed", err instanceof Error ? err.message : err);
+  }
+}
+
+/** The notices' WhatsApp for the rule's card: until when the conversation is open, what waits, the last message. */
+export async function leadWhatsAppOverview(): Promise<CrmLeadWhatsAppStatus | null> {
+  const db = await getDb();
+  const { rows } = await db.query<{ config: unknown }>(`SELECT config FROM crm_automations WHERE id = 'lead_cliente'`);
+  const cfg = mergedConfig(automationDef("lead_cliente")!, rows[0]?.config ?? {});
+  if (!cfg.whatsappTo) return null;
+  const v = await readLeadWhatsApp(db);
+  const inboundAt = await lastInboundMs(db, cfg.whatsappTo, v);
+  const openUntil = inboundAt !== null && Date.now() - inboundAt < WINDOW_MS ? new Date(inboundAt + WINDOW_MS).toISOString() : null;
+  return { openUntil, pending: v.pending.length, last: v.last ? { kind: v.last.kind, at: v.last.at, status: v.last.status, error: v.last.error } : null };
 }

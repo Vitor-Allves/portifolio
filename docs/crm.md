@@ -633,6 +633,18 @@ atualizar os números.
   (`crm_settings.lead_whatsapp`); quando a pessoa responde, a janela abre e a
   fila sai na hora. Sem resposta, o modelo só volta depois de 12 horas. Esse
   número é um canal de avisos: as respostas dele não viram contato nem lead.
+  **Modelo que leva o aviso** (dez/2026, depois de um fim de semana sem
+  nada: o modelo para reabrir a conversa não chegava e os avisos ficaram na
+  fila até o Vitor escrever): com a conversa fechada, cada aviso e o resumo
+  vão *dentro* de um modelo aprovado com um `{{1}}` (Utilidade, ex.: "Aviso
+  do CRM Legado: {{1}}"), numa linha só (" · " no lugar das quebras, que a
+  Meta não aceita na variável), e chegam sem resposta. Sem ele, continua o
+  caminho antigo (modelo para reabrir + fila). O cartão da automação mostra
+  até quando a conversa está aberta, quantos avisos esperam e a última
+  mensagem com o que a Meta disse dela (entregue, lida, não entregue e o
+  motivo — `crm_settings.lead_whatsapp.last`, atualizado pelos status do
+  webhook); toda mensagem não entregue vai para o registro do servidor
+  ("[whatsapp/webhook] mensagem não entregue", com o código e o motivo).
   A janela também conta uma conversa que esse número já tem aberta na caixa
   do CRM (`crm_contacts.last_inbound_at`, com ou sem o 9). **Enviar teste
   agora** (no cartão da automação, para quem gerencia as automações, com

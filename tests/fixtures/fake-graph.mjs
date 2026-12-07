@@ -395,7 +395,9 @@ http
       }
       if (req.method === "POST" && req.url.endsWith("/messages")) {
         const b = JSON.parse(body || "{}");
+        const id = `wamid.fake.${Date.now()}.${++n}`;
         const entry = {
+          id,
           to: b.to,
           type: b.type,
           template: b.template?.name,
@@ -407,7 +409,7 @@ http
         if (String(b.to).endsWith("99")) {
           return json(400, { error: { message: "Recipient phone number not on WhatsApp", code: 131026, error_data: { details: "Número sem WhatsApp" } } });
         }
-        return json(200, { messages: [{ id: `wamid.fake.${Date.now()}.${++n}` }] });
+        return json(200, { messages: [{ id }] });
       }
       json(404, { error: { message: "not found" } });
     });
