@@ -625,6 +625,18 @@ atualizar os números.
   Automações), só quem vê aquela conta no Intelligence. Começa ligada (v33);
   a primeira conferência só marca o ponto de partida; a contagem do dia fica
   em `crm_settings` (`client_leads_watch`); cada aviso fica em Execuções.
+  **O que conta como lead** (corrigido em dez/2026, depois de um resumo do
+  dia bem abaixo do Intelligence): a Meta é lida por campanha (uma chamada
+  por conta); vale conversa iniciada e cadastro (formulário) de toda
+  campanha e, numa campanha de **leads**, o "Resultado" da própria Meta
+  quando ele é maior — contato pelo site, conversão personalizada, ligação
+  (que não aparecem como "lead"), como o Intelligence já fazia. A contagem
+  guardada tem versão (`v`): quando a forma de contar muda, a primeira
+  conferência só marca o novo ponto de partida (sem avisar de novo o que já
+  tinha chegado). O resumo mostra do que é feito cada número quando há mais
+  de um tipo ("Grupo Facility: 50 (42 conversas, 8 leads)") e avisa quando a
+  Meta ou o Google não responderam. Conta da Meta que falha na leitura vai
+  para o registro do servidor.
 - **No WhatsApp** (autorizado pelo Vitor, dez/2026): na automação 17, "WhatsApp
   que também recebe os avisos" (o número profissional dele) e "Modelo para
   reabrir a conversa" (um modelo aprovado da lista). Com a janela de 24h

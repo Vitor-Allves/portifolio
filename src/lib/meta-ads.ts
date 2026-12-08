@@ -467,27 +467,67 @@ async function fetchAllBusinessAccounts(): Promise<{
   return { accounts: [...byId.values()], tokenByAccountId };
 }
 
+/** Lead objectives: their result can be something else than a form (site contact, custom conversion, call…). */
+const LEAD_OBJECTIVES = new Set(["OUTCOME_LEADS", "LEAD_GENERATION"]);
+
+export type TodayLeadCount = {
+  accountId: string;
+  accountName: string;
+  /** Every contact today: conversations + leads. */
+  leads: number;
+  conversations: number;
+  /** Forms, and what a lead campaign counts as its result (Meta's "Resultados"). */
+  forms: number;
+};
+
 /**
- * Aviso de lead de cliente (dez/2026): how many results that are a contact —
- * conversations started and leads (forms) — each ad account had today, in one
- * light call per account, never from the cache. An account that fails is
- * left out (the next check tries again).
+ * Aviso de lead de cliente (dez/2026): how many results that are a contact
+ * each ad account had today, never from the cache — one call per account,
+ * per campaign. Conversations started and leads (forms) of every campaign;
+ * for a lead campaign, Meta's own "Resultados" when it's more than that
+ * (asked by Vitor, dez/2026: the day's summary came far below the
+ * Intelligence — lead campaigns that count a site contact, a custom
+ * conversion or a call have no "lead" action, and the Intelligence uses
+ * Meta's result for them). An account that fails is left out and logged.
  */
-export async function getTodayLeadCounts(): Promise<{ accountId: string; accountName: string; leads: number }[]> {
+export async function getTodayLeadCounts(): Promise<TodayLeadCount[]> {
   const { accounts, tokenByAccountId } = await fetchAllBusinessAccounts();
   const settled = await Promise.allSettled(
     accounts.map(async (a) => {
-      const data = await graphGet<{ data?: { actions?: ActionNode[] }[] }>(
-        `/${a.id}/insights`,
-        { level: "account", date_preset: "today", fields: "actions" },
-        tokenByAccountId.get(a.id)!,
-        { fresh: true }
-      );
-      const actions = data.data?.[0]?.actions;
-      return { accountId: a.id, accountName: a.name, leads: (parseConversations(actions) ?? 0) + (parseAction(actions, LEAD_ACTION_TYPE) ?? 0) };
+      const token = tokenByAccountId.get(a.id)!;
+      type Row = { campaign_id?: string; objective?: string; actions?: ActionNode[]; results?: unknown };
+      const read = (withResults: boolean) =>
+        graphGet<{ data?: Row[] }>(
+          `/${a.id}/insights`,
+          { level: "campaign", date_preset: "today", fields: `campaign_id,objective,actions${withResults ? ",results" : ""}`, limit: "500" },
+          token,
+          { fresh: true }
+        );
+      let data: { data?: Row[] };
+      try {
+        data = await read(nativeResultsState !== "refused");
+      } catch (err) {
+        if (nativeResultsState === "refused") throw err;
+        data = await read(false);
+      }
+      let conversations = 0;
+      let forms = 0;
+      for (const row of data.data ?? []) {
+        const conv = parseConversations(row.actions) ?? 0;
+        const lead = parseAction(row.actions, LEAD_ACTION_TYPE) ?? 0;
+        conversations += conv;
+        // A lead campaign: what Meta counts as its result, when it's more than its conversations and forms.
+        const native = row.objective && LEAD_OBJECTIVES.has(row.objective) ? (parseNativeResult(row.results)?.value ?? 0) : 0;
+        forms += Math.max(lead, native - conv);
+      }
+      return { accountId: a.id, accountName: a.name, leads: conversations + forms, conversations, forms };
     })
   );
-  return settled.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
+  return settled.flatMap((r, i) => {
+    if (r.status === "fulfilled") return [r.value];
+    console.warn(`[meta-ads] today's leads: ${accounts[i].name} left out: ${r.reason instanceof Error ? r.reason.message : String(r.reason)}`);
+    return [];
+  });
 }
 
 /** Lists every ad account across every configured Business Manager, for admin UI use (e.g. picking which accounts a new client credential should see). */

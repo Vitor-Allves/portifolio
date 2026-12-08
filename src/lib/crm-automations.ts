@@ -976,7 +976,12 @@ export function scheduleConfigured(): boolean {
 /** Meta is read every 5 minutes at most (Google answers are reused for 15 inside google-ads.ts). */
 const CLIENT_LEADS_EVERY_MINUTES = 5;
 let clientLeadsTriedAt = 0;
-type LeadWatch = { day: string; counts: Record<string, number> };
+/**
+ * v: how the counts were made. When it changes (dez/2026: lead campaigns now count Meta's own result),
+ * the next check only takes the new starting point — no burst of "new" leads that were already there.
+ */
+type LeadWatch = { day: string; counts: Record<string, number>; v?: number };
+const LEAD_WATCH_VERSION = 2;
 
 /**
  * 17. Lead novo de cliente (asked by Vitor, dez/2026): "Chegou lead —
@@ -1024,7 +1029,8 @@ async function checkClientLeads(cfg: AutomationConfig): Promise<void> {
   ]);
   const db = await getDb();
   const today = todayBr();
-  const stored = (await db.query<{ value: LeadWatch }>(`SELECT value FROM crm_settings WHERE key = 'client_leads_watch'`)).rows[0]?.value ?? null;
+  const watched = (await db.query<{ value: LeadWatch }>(`SELECT value FROM crm_settings WHERE key = 'client_leads_watch'`)).rows[0]?.value ?? null;
+  const stored = watched && watched.v === LEAD_WATCH_VERSION ? watched : null;
   const previous = stored && stored.day === today ? stored.counts : {};
   const counts: Record<string, number> = { ...previous };
   const arrived: { accountId: string; accountName: string; n: number; total: number }[] = [];
@@ -1038,7 +1044,7 @@ async function checkClientLeads(cfg: AutomationConfig): Promise<void> {
   await db.query(
     `INSERT INTO crm_settings (key, value, updated_by_name) VALUES ('client_leads_watch', $1, 'Automático')
      ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`,
-    [JSON.stringify({ day: today, counts })]
+    [JSON.stringify({ day: today, counts, v: LEAD_WATCH_VERSION })]
   );
   if (arrived.length === 0) return;
 
@@ -1096,24 +1102,41 @@ function clientOf(clients: IntelligenceClientRow[], accountId: string, accountNa
   return { id: ca ? `ca:${ca.id}` : `acct:${accountId}`, label: ca?.label ?? accountName.replace(/^Google Ads · /, ""), ca };
 }
 
+type ClientLeads = { label: string; n: number; conversations: number; forms: number; google: number };
+
 /** Today's leads per client, Meta and Google together, read right now; the biggest first. */
-async function todayLeadsByClient(): Promise<{ rows: { label: string; n: number }[]; total: number; failed: string[] }> {
+async function todayLeadsByClient(): Promise<{ rows: ClientLeads[]; total: number; failed: string[] }> {
   const failed: string[] = [];
   const [meta, google] = await Promise.all([
     getTodayLeadCounts().catch((err) => (console.error("[automations] lead summary: Meta", err instanceof Error ? err.message : err), failed.push("Meta"), [])),
     getTodayConversionCounts().catch((err) => (console.error("[automations] lead summary: Google", err instanceof Error ? err.message : err), failed.push("Google"), [])),
   ]);
   const clients = await intelligenceClients(await getDb());
-  const byClient = new Map<string, { label: string; n: number }>();
-  for (const a of [...meta, ...google]) {
-    if (a.leads <= 0) continue;
-    const { id, label } = clientOf(clients, a.accountId, a.accountName);
-    const g = byClient.get(id) ?? { label, n: 0 };
-    g.n += a.leads;
+  const byClient = new Map<string, ClientLeads>();
+  const add = (accountId: string, accountName: string, part: Partial<ClientLeads> & { n: number }) => {
+    if (part.n <= 0) return;
+    const { id, label } = clientOf(clients, accountId, accountName);
+    const g = byClient.get(id) ?? { label, n: 0, conversations: 0, forms: 0, google: 0 };
+    g.n += part.n;
+    g.conversations += part.conversations ?? 0;
+    g.forms += part.forms ?? 0;
+    g.google += part.google ?? 0;
     byClient.set(id, g);
-  }
+  };
+  for (const a of meta) add(a.accountId, a.accountName, { n: a.leads, conversations: a.conversations, forms: a.forms });
+  for (const a of google) add(a.accountId, a.accountName, { n: a.leads, google: a.leads });
   const rows = [...byClient.values()].sort((x, y) => y.n - x.n || x.label.localeCompare(y.label));
   return { rows, total: rows.reduce((t, r) => t + r.n, 0), failed };
+}
+
+/** "Grupo Facility: 50 (42 conversas, 8 leads)" — what each number is made of, when it's more than one kind. */
+function clientLeadsLine(r: ClientLeads): string {
+  const parts = [
+    r.conversations > 0 ? `${r.conversations} ${r.conversations === 1 ? "conversa" : "conversas"}` : "",
+    r.forms > 0 ? `${r.forms} ${r.forms === 1 ? "lead" : "leads"}` : "",
+    r.google > 0 ? `${r.google} no Google` : "",
+  ].filter(Boolean);
+  return `${r.label}: ${r.n}${parts.length > 1 ? ` (${parts.join(", ")})` : ""}`;
 }
 
 /**
@@ -1128,12 +1151,12 @@ export async function sendDailyLeadSummary(): Promise<"sent" | "off" | "duplicad
   const cfg = await activeConfig("lead_cliente");
   if (!cfg || cfg.dailySummary === false) return "off";
   try {
-    const { rows, total } = await todayLeadsByClient();
+    const { rows, total, failed } = await todayLeadsByClient();
     const db = await getDb();
     const day = todayBr();
     const dayLabel = `${day.slice(8, 10)}/${day.slice(5, 7)}`;
     const title = total === 0 ? `Resumo de leads de ${dayLabel}: nenhum lead hoje` : `Resumo de leads de ${dayLabel}: ${total} ${total === 1 ? "lead" : "leads"}`;
-    const body = rows.map((r) => `${r.label}: ${r.n}`).join("\n");
+    const body = [...rows.map(clientLeadsLine), ...(failed.length ? [`(sem ${failed.join(" e ")}: não respondeu agora)`] : [])].join("\n");
     const to = cfg.notifyManagers === false ? [] : (await managers(db)).map((m) => m.id);
     const r = await runOnce("lead_cliente", `resumo:${day}`, {}, async (client) => {
       for (const userId of to) await notify(client, userId, "lead_cliente", { kind: "lead_resumo", title, body: body || null });
@@ -1289,7 +1312,7 @@ export async function sendLeadSummaryNow(): Promise<{ outcome: LeadWhatsAppOutco
   const { rows, total, failed } = await todayLeadsByClient();
   const hour = new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date()).replace(":", "h");
   const title = `Resumo de leads de hoje até ${hour}: ${total === 0 ? "nenhum lead ainda" : `${total} ${total === 1 ? "lead" : "leads"}`}`;
-  const text = [title, ...rows.map((r) => `${r.label}: ${r.n}`), ...(failed.length ? [`(sem ${failed.join(" e ")}: não respondeu agora)`] : [])].join("\n");
+  const text = [title, ...rows.map(clientLeadsLine), ...(failed.length ? [`(sem ${failed.join(" e ")}: não respondeu agora)`] : [])].join("\n");
   return { outcome: await toLeadWhatsAppNow(cfg, text), text };
 }
 
