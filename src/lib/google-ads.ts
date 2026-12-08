@@ -255,13 +255,15 @@ export async function listGoogleAdsAccounts(): Promise<GoogleAdsAccount[]> {
  * hours late anyway. Whole conversions only (attribution can split one).
  * Not configured: none. An account that fails is left out.
  */
-export async function getTodayConversionCounts(): Promise<{ accountId: string; accountName: string; leads: number }[]> {
+export async function getTodayConversionCounts(day?: string): Promise<{ accountId: string; accountName: string; leads: number }[]> {
+  // A given day ("YYYY-MM-DD") — the closing of yesterday — or today.
+  const when = day && /^\d{4}-\d{2}-\d{2}$/.test(day) ? `segments.date = '${day}'` : "segments.date DURING TODAY";
   if (!isGoogleAdsConfigured()) return [];
   const config = getConfig();
   const accounts = await listGoogleAdsAccounts();
   const settled = await Promise.allSettled(
     accounts.map(async (a) => {
-      const rows = await searchAll<{ metrics?: { conversions?: number | string } }>(config, a.customerId, "SELECT metrics.conversions FROM customer WHERE segments.date DURING TODAY");
+      const rows = await searchAll<{ metrics?: { conversions?: number | string } }>(config, a.customerId, `SELECT metrics.conversions FROM customer WHERE ${when}`);
       const total = rows.reduce((sum, r) => sum + Number(r.metrics?.conversions ?? 0), 0);
       return { accountId: a.id, accountName: a.name, leads: Math.floor(total + 1e-9) };
     })

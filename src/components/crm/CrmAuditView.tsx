@@ -76,6 +76,11 @@ const CONFIG_LABEL: Record<string, string> = {
   temperature: "temperatura",
   notifyOwner: "aviso ao responsável",
   sources: "origens",
+  notifyManagers: "aviso aos Gestores",
+  dailySummary: "resumo do fim do dia",
+  whatsappTo: "WhatsApp dos avisos",
+  whatsappTemplate: "modelo para reabrir a conversa",
+  whatsappAlertTemplate: "modelo que leva o aviso",
 };
 
 const KIND_LABEL: Partial<Record<CrmEventKind, string>> = {

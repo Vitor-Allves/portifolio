@@ -9,7 +9,7 @@
 // says nothing; Google failing doesn't stop Meta; paused, nothing.
 import fs from "node:fs";
 import path from "node:path";
-import { BASE, FAKE_GRAPH_DIR, closeDb, fakeGraphSent, go, inbound, launchBrowser, login, ok, shot, sql } from "../lib/helpers.mjs";
+import { BASE, FAKE_GRAPH_DIR, closeDb, fakeGraphRateLimit, fakeGraphSent, go, inbound, launchBrowser, login, ok, shot, sql, webhook } from "../lib/helpers.mjs";
 
 const LEADS = path.join(FAKE_GRAPH_DIR, "today-leads.json");
 const GADS_ERROR = path.join(FAKE_GRAPH_DIR, "gads-error");
@@ -164,14 +164,14 @@ let sr = await summary("Bearer test-only-cron-secret");
 ok(sr.status === 200 && (await sr.json()).result === "sent", "the summary goes");
 const sum = await sql(`SELECT title || '|' || body FROM crm_notifications WHERE kind = 'lead_resumo' AND user_id = 'u-vitor'`);
 const day = new Date().toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit" });
-ok(sum === `Resumo de leads de ${day}: 19 leads|Ribeiro Odonto: 18\nClínica Sol - Google: 1`, `per client, Meta and Google together, the biggest first (${sum})`);
+ok(sum === `Resumo de leads de ${day}: 19 leads|Ribeiro Odonto: 18 (16 conversas, 2 leads)\nClínica Sol - Google: 1`, `per client, Meta and Google together, the biggest first, what each number is made of (${sum})`);
 ok((await sql(`SELECT count(*) FROM crm_notifications WHERE kind = 'lead_resumo' AND user_id = 'u-joao'`)) === "0", "…for the Gestores");
 ok((await (await summary("Bearer test-only-cron-secret")).json()).result === "duplicada", "once a day");
 sent = toPhone();
 ok(sent.length === 4, "window closed: the summary waits in the WhatsApp line (the template already went)");
 await inbound(PHONE, "ok", "Vitor");
 sent = toPhone();
-ok(sent.length === 5 && sent[4].text.includes(`Resumo de leads de ${day}: 19 leads\nRibeiro Odonto: 18\nClínica Sol - Google: 1`), "…and goes with the answer");
+ok(sent.length === 5 && sent[4].text.includes(`Resumo de leads de ${day}: 19 leads\nRibeiro Odonto: 18 (16 conversas, 2 leads)\nClínica Sol - Google: 1`), "…and goes with the answer");
 
 // ---- "Enviar teste agora" (asked by Vitor: "meu número já está aberto no CRM, é só fazer o envio") ----
 const TEST_TEXT = "Teste do CRM: os avisos de lead dos clientes chegam aqui.";
@@ -205,7 +205,8 @@ const resumosBefore = await resumos();
 ok((await sumNow(vitor)).status === 403, "the summary now is for who manages the automations");
 const sn = await sumNow(admin);
 sent = toPhone();
-const SUM_NOW = /^Resumo de leads de hoje até \d{2}h\d{2}: 19 leads\nRibeiro Odonto: 18\nClínica Sol - Google: 1$/;
+let uiSummaryAt = 0;
+const SUM_NOW = /^Resumo de leads de hoje até \d{2}h\d{2}: 19 leads\nRibeiro Odonto: 18 \(16 conversas, 2 leads\)\nClínica Sol - Google: 1$/;
 ok(sn.status === 200 && sn.body.outcome === "enviada" && SUM_NOW.test(sn.body.text) && sent.length === 10 && sent[9].text === sn.body.text, `today so far, per client, to the WhatsApp (${JSON.stringify(sn.body?.text)})`);
 ok((await resumos()) === resumosBefore && (await sql(`SELECT count(*) FROM audit_log WHERE action = 'crm.automation_lead_summary_now'`)) === "1", "…the 23:55 summary stays as it is; in the audit log");
 fs.writeFileSync(GADS_ERROR, "");
@@ -221,13 +222,102 @@ ok(sn2.body.text.endsWith("(sem Google: não respondeu agora)") || sn2.body.text
   await ap.getByRole("status").filter({ hasText: "Teste enviado para o WhatsApp." }).waitFor();
   ok(toPhone().at(-1).text === TEST_TEXT, "on the screen: \"Enviar teste agora\" in the rule");
   await card.getByRole("button", { name: "Enviar resumo de hoje agora" }).click();
+  uiSummaryAt = Date.now();
   await ap.getByRole("status").filter({ hasText: "Resumo enviado para o WhatsApp. Resumo de leads de hoje até" }).waitFor();
   ok(SUM_NOW.test(toPhone().at(-1).text), "…and \"Enviar resumo de hoje agora\", with the summary on the screen too");
   await shot(ap, "aviso-lead-teste-whatsapp");
   await ap.close();
 }
+
+// ---- conversation closed: the notice goes inside a template (asked by Vitor after a weekend with nothing:
+// the reopening template never reached him, so the notices waited in the line until he wrote) ----
+ok((await cfgPatch({ whatsappAlertTemplate: "aviso_lead|pt_BR|0" })).status === 400, "the template that carries the notice needs exactly one variable");
+r = await cfgPatch({ whatsappAlertTemplate: "aviso_lead|pt_BR|1" });
+ok(r.status === 200 && r.body.automation.config.whatsappAlertTemplate === "aviso_lead|pt_BR|1", "…saved");
+await sql(
+  `UPDATE crm_settings SET value = jsonb_build_object('lastInboundAt', to_char((now() - interval '30 hours') AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+     'templateSentAt', null, 'pending', '["Resumo de leads de 05/12: 3 leads\\nRibeiro Odonto: 3"]'::jsonb) WHERE key = 'lead_whatsapp'`
+);
+setLeads({ act_111: { conversations: 17, leads: 2 }, gads_2222222222: 1.4 });
+await poll();
+const s1 = toPhone().at(-1);
+ok(
+  s1.type === "template" && s1.template === "aviso_lead" && s1.params.length === 1 && s1.params[0] === "Resumo de leads de 05/12: 3 leads Ribeiro Odonto: 3 · Chegou lead — Ribeiro Odonto",
+  `closed for 30 hours: what waited and the new notice go inside the template, on one line, no answer needed (${JSON.stringify(s1)})`
+);
+ok((await sql(`SELECT jsonb_array_length(value->'pending') FROM crm_settings WHERE key = 'lead_whatsapp'`)) === "0", "…nothing left waiting");
+const overview = async () => (await json(await admin.get(`${BASE}/api/crm/automations/`))).body.leadWhatsApp;
+let ov = await overview();
+ok(ov.openUntil === null && ov.pending === 0 && ov.last.kind === "aviso" && ov.last.status === "enviada", `the card: closed, nothing waiting, the notice sent (${JSON.stringify(ov)})`);
+// Meta's answers (webhook statuses): not delivered, and why — no more silence.
+await webhook({ statuses: [{ id: "wamid.other", status: "failed", errors: [{ code: 131026, title: "x" }] }] });
+await webhook({ statuses: [{ id: s1.id, status: "sent" }] });
+await webhook({
+  statuses: [{ id: s1.id, status: "failed", errors: [{ code: 131049, title: "Not delivered", error_data: { details: "Mensagem não entregue para manter o engajamento saudável." } }] }],
+});
+await webhook({ statuses: [{ id: s1.id, status: "delivered" }] });
+ov = await overview();
+ok(ov.last.status === "failed" && ov.last.error === "(131049) Mensagem não entregue para manter o engajamento saudável.", `not delivered, with Meta's reason (another message's failure doesn't count; a late "delivered" doesn't undo it) (${JSON.stringify(ov.last)})`);
+// Meta refusing the send outright: the notice stays in the line, and the card says why.
+fakeGraphRateLimit(true);
+setLeads({ act_111: { conversations: 18, leads: 2 }, gads_2222222222: 1.4 });
+await poll();
+fakeGraphRateLimit(false);
+ov = await overview();
+ok(ov.last.kind === "aviso" && ov.last.status === "failed" && /spam rate limit/.test(ov.last.error) && ov.pending === 1, `refused: the reason on the card, the notice kept (${JSON.stringify(ov)})`);
+await inbound(PHONE, "ok", "Vitor");
+ok(toPhone().at(-1).text === "Chegou lead — Ribeiro Odonto", "…and it goes with the next chance (here, his answer)");
+setLeads({ act_111: { conversations: 19, leads: 2 }, gads_2222222222: 1.4 });
+await poll();
+const s2 = toPhone().at(-1);
+ok(s2.type === "text" && s2.text === "Chegou lead — Ribeiro Odonto", "open again: a plain message");
+await webhook({ statuses: [{ id: s2.id, status: "delivered" }] });
+ov = await overview();
+ok(ov.openUntil !== null && ov.last.kind === "texto" && ov.last.status === "delivered" && ov.last.error === null, `the card: open until tomorrow, the last message delivered (${JSON.stringify(ov)})`);
+{
+  const ap = await adminCtx.newPage();
+  await ap.goto(`${BASE}/crm/`);
+  await go(ap, "Automações");
+  const state = ap.getByRole("region", { name: "Lead novo de cliente (Meta e Google): aviso" }).getByRole("region", { name: "WhatsApp dos avisos" });
+  await state.waitFor();
+  const t = (await state.innerText()).replace(/\s+/g, " ");
+  ok(/conversa aberta até/.test(t) && /Última: mensagem em .* — entregue/.test(t), `on the screen: the WhatsApp of the notices (${t})`);
+  await shot(ap, "aviso-lead-whatsapp-estado");
+  await ap.close();
+}
+
+// ---- a lead campaign counts Meta's own result (asked by Vitor: the day's summary came far below what the
+// Intelligence showed — a lead campaign that counts a site contact has no "lead" action) ----
+await sql(`UPDATE crm_settings SET value = value - 'v' WHERE key = 'client_leads_watch'`); // counted the old way
+const beforeNew = await notices("u-vitor");
+setLeads({ act_111: { conversations: 19, leads: 2, leadCampaign: 7 }, gads_2222222222: 1.4 });
+await poll();
+ok((await notices("u-vitor")) === beforeNew, "the new way of counting starts from a new point: no burst of leads that were already there");
+setLeads({ act_111: { conversations: 19, leads: 2, leadCampaign: 9 }, gads_2222222222: 1.4 });
+await poll();
+ok(
+  (await notices("u-vitor")) === beforeNew + 1 &&
+    (await sql(`SELECT title FROM crm_notifications WHERE kind = 'lead_cliente' AND user_id = 'u-vitor' ORDER BY created_at DESC LIMIT 1`)) === "Chegaram 2 leads — Ribeiro Odonto",
+  "2 more site contacts in the lead campaign: \"Chegaram 2 leads\""
+);
+await sql(`DELETE FROM crm_automation_runs WHERE automation_id = 'lead_cliente' AND dedupe_key LIKE 'resumo:%'`);
+ok((await (await summary("Bearer test-only-cron-secret")).json()).result === "sent", "the day's summary again");
+const sum2 = await sql(`SELECT body FROM crm_notifications WHERE kind = 'lead_resumo' AND user_id = 'u-vitor' ORDER BY created_at DESC LIMIT 1`);
+ok(sum2 === "Ribeiro Odonto: 30 (19 conversas, 11 leads)\nClínica Sol - Google: 1", `…with the lead campaign's result (2 forms + 9 site contacts) (${JSON.stringify(sum2)})`);
+
+// ---- "Enviar resumo de ontem": the whole of yesterday, read again now (asked by Vitor after the summary came
+// short: "quero um resumo corrigido do dia de hoje ainda, mesmo que acabe o dia") ----
+if (Date.now() - uiSummaryAt < 61_000) await sleep(61_000 - (Date.now() - uiSummaryAt)); // 3 a minute
+const yd = new Date(Date.now() - 24 * 3600_000).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit" });
+const sy = await json(await admin.post(`${BASE}/api/crm/automations/lead-summary-now/`, { data: { day: "ontem" } }));
+ok(
+  sy.status === 200 && sy.body.outcome === "enviada" && sy.body.text === `Fechamento de leads de ${yd}: 31 leads\nRibeiro Odonto: 30 (19 conversas, 11 leads)\nClínica Sol - Google: 1` && toPhone().at(-1).text === sy.body.text,
+  `yesterday's closing, to the WhatsApp (${JSON.stringify(sy.body)})`
+);
+ok((await sql(`SELECT metadata->>'day' FROM audit_log WHERE action = 'crm.automation_lead_summary_now' ORDER BY created_at DESC LIMIT 1`)) === "ontem", "…in the audit log as yesterday's");
+await cfgPatch({ whatsappAlertTemplate: "" });
 await cfgPatch({ whatsappTo: "", whatsappTemplate: "" });
-setLeads({ act_111: { conversations: 17, leads: 2 }, gads_2222222222: 1.4 }); // one more for the screen
+setLeads({ act_111: { conversations: 20, leads: 2, leadCampaign: 9 }, gads_2222222222: 1.4 }); // one more for the screen
 
 // ---- on the screen ----
 const errors = [];

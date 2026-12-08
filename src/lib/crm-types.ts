@@ -974,6 +974,16 @@ export type CrmAnalysis = {
 
 export type CrmQuickReply = { id: string; title: string; body: string };
 
+/** Lead novo de cliente: the notices' WhatsApp, for the rule's card in Automações. */
+export type CrmLeadWhatsAppStatus = {
+  /** Until when plain messages can go (24h after that number last wrote, a little before); null = closed. */
+  openUntil: string | null;
+  /** Notices waiting for the conversation to open. */
+  pending: number;
+  /** The last message sent there and what Meta said about it (enviada → sent → delivered → read, or failed). */
+  last: { kind: "texto" | "aviso" | "modelo"; at: string; status: string; error: string | null } | null;
+};
+
 export type CrmTemplate = {
   name: string;
   language: string;

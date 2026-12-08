@@ -11,7 +11,8 @@ export const maxDuration = 60;
 /**
  * "Enviar resumo de hoje agora" of the lead notice (automação 17): today's
  * leads per client so far, to the WhatsApp saved in the rule; the 23:55
- * summary still goes. Who manages the automations; audited.
+ * summary still goes. { day: "ontem" }: the closing of yesterday, read again
+ * now. Who manages the automations; audited.
  */
 export async function POST(req: NextRequest) {
   const actor = await crmActorFromRequest(req);
@@ -21,7 +22,9 @@ export async function POST(req: NextRequest) {
     if (isRateLimited(`crm-lead-summary-now:${actor.userId}`, 3, 60_000)) {
       return NextResponse.json({ error: "Muitos resumos seguidos. Espere um minuto." }, { status: 429 });
     }
-    const { outcome, text } = await sendLeadSummaryNow();
+    const body = (await req.json().catch(() => null)) as { day?: unknown } | null;
+    const yesterday = body?.day === "ontem";
+    const { outcome, text } = await sendLeadSummaryNow({ yesterday });
     await writeAudit({
       actorUserId: actor.userId,
       actorLabel: actor.userName,
@@ -29,8 +32,8 @@ export async function POST(req: NextRequest) {
       action: "crm.automation_lead_summary_now",
       targetType: "crm_automation",
       targetId: "lead_cliente",
-      targetLabel: "Lead novo de cliente: resumo de hoje até agora",
-      metadata: { outcome },
+      targetLabel: yesterday ? "Lead novo de cliente: fechamento de ontem" : "Lead novo de cliente: resumo de hoje até agora",
+      metadata: { outcome, day: yesterday ? "ontem" : "hoje" },
     });
     return NextResponse.json({ outcome, text });
   } catch (err) {

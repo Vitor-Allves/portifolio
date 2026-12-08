@@ -625,6 +625,18 @@ atualizar os números.
   Automações), só quem vê aquela conta no Intelligence. Começa ligada (v33);
   a primeira conferência só marca o ponto de partida; a contagem do dia fica
   em `crm_settings` (`client_leads_watch`); cada aviso fica em Execuções.
+  **O que conta como lead** (corrigido em dez/2026, depois de um resumo do
+  dia bem abaixo do Intelligence): a Meta é lida por campanha (uma chamada
+  por conta); vale conversa iniciada e cadastro (formulário) de toda
+  campanha e, numa campanha de **leads**, o "Resultado" da própria Meta
+  quando ele é maior — contato pelo site, conversão personalizada, ligação
+  (que não aparecem como "lead"), como o Intelligence já fazia. A contagem
+  guardada tem versão (`v`): quando a forma de contar muda, a primeira
+  conferência só marca o novo ponto de partida (sem avisar de novo o que já
+  tinha chegado). O resumo mostra do que é feito cada número quando há mais
+  de um tipo ("Grupo Facility: 50 (42 conversas, 8 leads)") e avisa quando a
+  Meta ou o Google não responderam. Conta da Meta que falha na leitura vai
+  para o registro do servidor.
 - **No WhatsApp** (autorizado pelo Vitor, dez/2026): na automação 17, "WhatsApp
   que também recebe os avisos" (o número profissional dele) e "Modelo para
   reabrir a conversa" (um modelo aprovado da lista). Com a janela de 24h
@@ -633,6 +645,20 @@ atualizar os números.
   (`crm_settings.lead_whatsapp`); quando a pessoa responde, a janela abre e a
   fila sai na hora. Sem resposta, o modelo só volta depois de 12 horas. Esse
   número é um canal de avisos: as respostas dele não viram contato nem lead.
+  **Modelo que leva o aviso** (dez/2026, depois de um fim de semana sem
+  nada: o modelo para reabrir a conversa não chegava e os avisos ficaram na
+  fila até o Vitor escrever): com a conversa fechada, cada aviso e o resumo
+  vão *dentro* de um modelo aprovado com um `{{1}}` (Utilidade, ex.: "Aviso
+  do CRM Legado: {{1}}"), numa linha só (" · " no lugar das quebras, que a
+  Meta não aceita na variável), e chegam sem resposta. Sem ele, continua o
+  caminho antigo (modelo para reabrir + fila). O cartão da automação mostra
+  até quando a conversa está aberta, quantos avisos esperam e a última
+  mensagem com o que a Meta disse dela (entregue, lida, não entregue e o
+  motivo — `crm_settings.lead_whatsapp.last`, atualizado pelos status do
+  webhook); toda mensagem não entregue vai para o registro do servidor
+  ("[whatsapp/webhook] mensagem não entregue", com o código e o motivo).
+  Envio recusado na hora pela Meta (ex.: modelo ainda não aprovado): os
+  avisos ficam na fila para a próxima chance e o motivo aparece no cartão.
   A janela também conta uma conversa que esse número já tem aberta na caixa
   do CRM (`crm_contacts.last_inbound_at`, com ou sem o 9). **Enviar teste
   agora** (no cartão da automação, para quem gerencia as automações, com
@@ -642,6 +668,10 @@ atualizar os números.
   `crm.automation_lead_summary_now`): os leads de hoje até a hora, por
   cliente ("Resumo de leads de hoje até 19h45: 70 leads"), no WhatsApp da
   regra; não conta como o resumo das 23h55, que continua saindo.
+  **Enviar resumo de ontem** (mesmo lugar, `{ day: "ontem" }` na mesma
+  rota): o dia anterior inteiro, lido de novo na hora ("Fechamento de leads
+  de 07/12: …") — o fechamento com as conversões que o Google registra com
+  atraso.
 - **Resumo do fim do dia** (23h55 de Brasília, agendador da Vercel →
   `/api/cron/lead-summary/`): os leads de hoje por cliente, Meta e Google
   juntos ("Grupo Facility: 50 · Stephanie: 10 · …"), no sino dos Gestores e no

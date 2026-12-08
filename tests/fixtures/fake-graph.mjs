@@ -41,7 +41,7 @@ fs.mkdirSync(DIR, { recursive: true });
 let n = 0;
 
 const CONVERSATION = "onsite_conversion.messaging_conversation_started_7d";
-/** Lead novo de cliente: { act_111: { conversations, leads }, gads_1111111111: conversions } — written by the test. */
+/** Lead novo de cliente: { act_111: { conversations, leads, leadCampaign? }, gads_1111111111: conversions } — written by the test. */
 const todayLeads = () => {
   try {
     return JSON.parse(fs.readFileSync(path.join(DIR, "today-leads.json"), "utf8"));
@@ -90,6 +90,33 @@ function metaAds(url) {
   const range = JSON.parse(q.get("time_range") ?? "null");
   const f = range ? Number(range.since.slice(5, 7)) : 1;
   const plain = !q.get("breakdowns") && !q.get("time_increment") && !q.get("filtering");
+  // Lead novo de cliente: today's contacts per campaign, from today-leads.json (the test writes it):
+  // { conversations, leads } in a message campaign, and `leadCampaign` = the result of a lead campaign
+  // that counts a site contact (no "lead" action — only Meta's own "Resultados").
+  // (One whole day — the closing of yesterday — reads the same file.)
+  const oneDay = q.get("date_preset") === "today" || (range && range.since === range.until);
+  if (q.get("level") === "campaign" && oneDay && (q.get("fields") ?? "").startsWith("campaign_id,objective,actions")) {
+    const today = todayLeads()[node];
+    if (!today) return [200, { data: [] }];
+    const withResults = (q.get("fields") ?? "").includes("results");
+    const rows = [
+      {
+        campaign_id: "today-msg",
+        objective: "OUTCOME_ENGAGEMENT",
+        actions: [{ action_type: CONVERSATION, value: String(today.conversations ?? 0) }, { action_type: "lead", value: String(today.leads ?? 0) }],
+        ...(withResults ? { results: [{ indicator: `actions:${CONVERSATION}`, values: [{ value: String(today.conversations ?? 0) }] }] } : {}),
+      },
+    ];
+    if (today.leadCampaign) {
+      rows.push({
+        campaign_id: "today-lead",
+        objective: "OUTCOME_LEADS",
+        actions: [{ action_type: "link_click", value: String(today.leadCampaign * 4) }],
+        ...(withResults ? { results: [{ indicator: "actions:offsite_conversion.fb_pixel_custom", values: [{ value: String(today.leadCampaign) }] }] } : {}),
+      });
+    }
+    return [200, { data: rows }];
+  }
   if (q.get("level") === "campaign" && plain) {
     const delivering = range?.since?.startsWith("2026-08") ? camps : (CAMPAIGNS[node] ?? []);
     return [
@@ -109,12 +136,6 @@ function metaAds(url) {
         })),
       },
     ];
-  }
-  // Lead novo de cliente: today's contacts per account, from today-leads.json (the test writes it).
-  if (q.get("level") === "account" && q.get("date_preset") === "today" && q.get("fields") === "actions") {
-    const today = todayLeads()[node];
-    if (!today) return [200, { data: [] }];
-    return [200, { data: [{ actions: [{ action_type: CONVERSATION, value: String(today.conversations ?? 0) }, { action_type: "lead", value: String(today.leads ?? 0) }] }] }];
   }
   if (q.get("level") === "account" && plain && q.get("fields") === "reach") return [200, { data: [{ reach: String((ACCOUNT_REACH[node] ?? 0) * f) }] }];
   return [200, { data: [] }];
@@ -336,7 +357,7 @@ function googleAds(req, body) {
     if (rows.length > 1) return b.pageToken === "p2" ? [200, { results: rows.slice(1) }] : [200, { results: rows.slice(0, 1), nextPageToken: "p2" }];
     return [200, { results: rows }];
   }
-  if (/FROM customer\b/.test(q) && /DURING TODAY/.test(q)) {
+  if (/FROM customer\b/.test(q) && (/DURING TODAY/.test(q) || /segments\.date = '\d{4}-\d{2}-\d{2}'/.test(q))) {
     const today = todayLeads()[`gads_${customer}`];
     return [200, { results: today === undefined ? [] : [{ metrics: { conversions: today } }] }];
   }
@@ -395,7 +416,9 @@ http
       }
       if (req.method === "POST" && req.url.endsWith("/messages")) {
         const b = JSON.parse(body || "{}");
+        const id = `wamid.fake.${Date.now()}.${++n}`;
         const entry = {
+          id,
           to: b.to,
           type: b.type,
           template: b.template?.name,
@@ -407,7 +430,7 @@ http
         if (String(b.to).endsWith("99")) {
           return json(400, { error: { message: "Recipient phone number not on WhatsApp", code: 131026, error_data: { details: "Número sem WhatsApp" } } });
         }
-        return json(200, { messages: [{ id: `wamid.fake.${Date.now()}.${++n}` }] });
+        return json(200, { messages: [{ id }] });
       }
       json(404, { error: { message: "not found" } });
     });

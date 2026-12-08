@@ -6,7 +6,7 @@
 // in the history below. Automations never send messages.
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { CRM_TEMPERATURES, TASK_REMINDERS_TIMED, type CrmPage, type CrmTeamMember, type CrmTemplate } from "@/lib/crm-types";
+import { CRM_TEMPERATURES, TASK_REMINDERS_TIMED, type CrmLeadWhatsAppStatus, type CrmPage, type CrmTeamMember, type CrmTemplate } from "@/lib/crm-types";
 import {
   AUTOMATION_DEFS,
   AUTOMATION_STATUSES,
@@ -36,12 +36,47 @@ async function send(url: string, method: string, body: unknown): Promise<{ ok: b
 }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+const LAST_KIND: Record<string, string> = { texto: "mensagem", aviso: "aviso no modelo", modelo: "modelo para reabrir a conversa" };
+const LAST_STATUS: Record<string, string> = {
+  enviada: "enviada, sem confirmação da Meta ainda",
+  sent: "enviada",
+  delivered: "entregue",
+  read: "lida",
+  failed: "não entregue",
+};
+
+/** Lead novo de cliente: the notices' WhatsApp — open until when, what waits, the last message and whether it arrived. */
+function LeadWhatsAppState({ s }: { s: CrmLeadWhatsAppStatus }) {
+  return (
+    <section aria-label="WhatsApp dos avisos" className="mt-2.5 rounded-lg border border-crm-line bg-crm-sunken px-3 py-2 text-[12.5px] space-y-0.5">
+      <p>
+        WhatsApp dos avisos: conversa{" "}
+        {s.openUntil ? `aberta até ${dateTime(s.openUntil)}` : "fechada (mais de 24h sem mensagem desse número para o WhatsApp do CRM)"}
+        {s.pending > 0 ? ` · ${plural(s.pending, "aviso esperando", "avisos esperando")} a resposta` : ""}
+      </p>
+      {s.last && (
+        <p className={s.last.status === "failed" ? "text-crm-red" : "text-crm-dim"}>
+          Última: {LAST_KIND[s.last.kind] ?? s.last.kind} em {dateTime(s.last.at)} — {LAST_STATUS[s.last.status] ?? s.last.status}
+          {s.last.error ? ` (${s.last.error})` : ""}
+        </p>
+      )}
+    </section>
+  );
+}
+
+/** Meta's template categories, as the team knows them. */
+const TEMPLATE_CATEGORY: Record<string, string> = { UTILITY: "Utilidade", MARKETING: "Marketing", AUTHENTICATION: "Autenticação" };
+const templateLabel = (t: CrmTemplate) =>
+  `${t.name} (${t.language}${t.category ? ` · ${TEMPLATE_CATEGORY[t.category] ?? t.category}` : ""})${t.bodyText ? ` — ${t.bodyText.slice(0, 60)}` : ""}`;
+
 /** "Enviar teste agora" / "Enviar resumo de hoje agora" of the lead notice: what happened to the message. */
 function leadWhatsAppNotice(outcome: unknown, what: "teste" | "resumo"): string {
   const What = what === "teste" ? "Teste" : "Resumo";
   switch (outcome) {
     case "enviada":
       return `${What} enviado para o WhatsApp.`;
+    case "aviso":
+      return `${What} enviado para o WhatsApp dentro do modelo de aviso (a conversa estava fechada).`;
     case "modelo":
       return `A conversa com esse número estava fechada (mais de 24h sem mensagem dele): foi o modelo para reabrir. Responda no WhatsApp e o ${what} chega em seguida.`;
     case "aguardando":
@@ -288,6 +323,33 @@ function ConfigForm({
           />
         </label>
       )}
+      {has("whatsappAlertTemplate") && (
+        <label className="block">
+          <span className={CRM_LABEL}>Modelo que leva o aviso (conversa fechada)</span>
+          <select
+            value={draft.whatsappAlertTemplate ?? ""}
+            onChange={(e) => set({ whatsappAlertTemplate: e.target.value })}
+            aria-label="Modelo que leva o aviso"
+            className={`${CRM_INPUT} mt-1`}
+          >
+            <option value="">{templates === null ? "Carregando os modelos…" : "Nenhum (usa o modelo para reabrir a conversa)"}</option>
+            {(templates ?? [])
+              .filter((t) => t.bodyParamCount === 1)
+              .map((t) => (
+                <option key={`${t.name}|${t.language}`} value={`${t.name}|${t.language}|1`}>
+                  {templateLabel(t)}
+                </option>
+              ))}
+            {draft.whatsappAlertTemplate && templates !== null && !templates.some((t) => draft.whatsappAlertTemplate === `${t.name}|${t.language}|1` && t.bodyParamCount === 1) && (
+              <option value={draft.whatsappAlertTemplate}>{draft.whatsappAlertTemplate.split("|")[0]} (não aprovado agora)</option>
+            )}
+          </select>
+          <span className="mt-1 block text-[11.5px] text-crm-dim">
+            Com a conversa fechada, cada aviso vai dentro deste modelo e chega sem você precisar responder. Use um modelo de Utilidade com um campo{" "}
+            {"{{1}}"}, por exemplo: &quot;Aviso do CRM Legado: {"{{1}}"}&quot;. A Meta cobra cada envio.
+          </span>
+        </label>
+      )}
       {has("whatsappTemplate") && (
         <label className="block">
           <span className={CRM_LABEL}>Modelo para reabrir a conversa (janela de 24h)</span>
@@ -295,7 +357,7 @@ function ConfigForm({
             <option value="">{templates === null ? "Carregando os modelos…" : "Nenhum (fora da janela, os avisos esperam)"}</option>
             {(templates ?? []).map((t) => (
               <option key={`${t.name}|${t.language}`} value={`${t.name}|${t.language}|${t.bodyParamCount}`}>
-                {t.name} ({t.language}){t.bodyText ? ` — ${t.bodyText.slice(0, 60)}` : ""}
+                {templateLabel(t)}
               </option>
             ))}
             {draft.whatsappTemplate && templates !== null && !templates.some((t) => draft.whatsappTemplate === `${t.name}|${t.language}|${t.bodyParamCount}`) && (
@@ -341,7 +403,7 @@ function ConfigForm({
 }
 
 export default function CrmAutomationsView({ team, onOpenContact }: { team: CrmTeamMember[]; onOpenContact: (id: string) => void }) {
-  const [data, setData] = useState<{ automations: CrmAutomation[]; schedule: AutomationSchedule } | null>(null);
+  const [data, setData] = useState<{ automations: CrmAutomation[]; schedule: AutomationSchedule; leadWhatsApp: CrmLeadWhatsAppStatus | null } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
@@ -354,10 +416,15 @@ export default function CrmAutomationsView({ team, onOpenContact }: { team: CrmT
     let cancelled = false;
     fetch("/api/crm/automations/")
       .then(async (res) => {
-        const d = (await res.json().catch(() => null)) as { automations?: CrmAutomation[]; schedule?: AutomationSchedule; error?: string } | null;
+        const d = (await res.json().catch(() => null)) as {
+          automations?: CrmAutomation[];
+          schedule?: AutomationSchedule;
+          leadWhatsApp?: CrmLeadWhatsAppStatus | null;
+          error?: string;
+        } | null;
         if (cancelled) return;
         if (!res.ok || !d?.automations || !d.schedule) setError(d?.error ?? "Não foi possível carregar as automações.");
-        else setData({ automations: d.automations, schedule: d.schedule });
+        else setData({ automations: d.automations, schedule: d.schedule, leadWhatsApp: d.leadWhatsApp ?? null });
       })
       .catch(() => !cancelled && setError("Não foi possível carregar as automações."));
     return () => {
@@ -485,6 +552,7 @@ export default function CrmAutomationsView({ team, onOpenContact }: { team: CrmT
                       </>
                     )}
                   </dl>
+                  {def.id === "lead_cliente" && data.leadWhatsApp && <LeadWhatsAppState s={data.leadWhatsApp} />}
                   {def.available && (
                     <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[12px] text-crm-dim">
                       {def.fields.length > 0 && editing !== def.id && (
@@ -530,19 +598,20 @@ export default function CrmAutomationsView({ team, onOpenContact }: { team: CrmT
                         <>
                           {(
                             [
-                              { what: "teste", url: "/api/crm/automations/whatsapp-test/", label: "Enviar teste agora", busyLabel: "Enviando..." },
-                              { what: "resumo", url: "/api/crm/automations/lead-summary-now/", label: "Enviar resumo de hoje agora", busyLabel: "Lendo os leads..." },
+                              { what: "teste", key: "teste", url: "/api/crm/automations/whatsapp-test/", body: {}, label: "Enviar teste agora", busyLabel: "Enviando..." },
+                              { what: "resumo", key: "hoje", url: "/api/crm/automations/lead-summary-now/", body: {}, label: "Enviar resumo de hoje agora", busyLabel: "Lendo os leads..." },
+                              { what: "resumo", key: "ontem", url: "/api/crm/automations/lead-summary-now/", body: { day: "ontem" }, label: "Enviar resumo de ontem", busyLabel: "Lendo os leads..." },
                             ] as const
                           ).map((b) => (
                             <button
-                              key={b.what}
+                              key={b.key}
                               type="button"
                               className={CRM_BTN_OUTLINE}
                               disabled={busy !== null}
                               onClick={async () => {
-                                setBusy(`${def.id}:${b.what}`);
+                                setBusy(`${def.id}:${b.key}`);
                                 setNotice(null);
-                                const r = await send(b.url, "POST", {});
+                                const r = await send(b.url, "POST", b.body);
                                 setBusy(null);
                                 if (!r.ok) return setError(typeof r.data?.error === "string" ? r.data.error : "Não foi possível enviar.");
                                 setError(null);
@@ -551,7 +620,7 @@ export default function CrmAutomationsView({ team, onOpenContact }: { team: CrmT
                                 setVersion((v) => v + 1);
                               }}
                             >
-                              {busy === `${def.id}:${b.what}` ? b.busyLabel : b.label}
+                              {busy === `${def.id}:${b.key}` ? b.busyLabel : b.label}
                             </button>
                           ))}
                         </>
