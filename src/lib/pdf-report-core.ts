@@ -69,6 +69,7 @@ import { GOOGLE_CONVERSION_CATEGORY_LABEL, GOOGLE_MATCH_TYPE_LABEL, type GoogleK
 import type { GoogleConversionActionSummary, GoogleSegmentSummary } from "./google-breakdowns";
 import { OBJECTIVE_GROUP_INFO, objectiveGroupOf, resultPhrase, resultsByObjectiveGroup, groupResult, type GroupResult } from "./objective-groups";
 import { primaryKpiIds, type KpiId } from "./kpi-hierarchy";
+import { simplifiedHeadline } from "./report-simplified";
 
 // ---------------------------------------------------------------------------
 // Public input/output types
@@ -2054,9 +2055,11 @@ function buildSimplifiedBody(
   // told apart below (objective-groups.ts), never one mixed number.
   const objectiveGroups = resultsByObjectiveGroup(input.campaigns);
   const mixedObjectives = objectiveGroups.length > 1;
-  const nonSpendPrimary = mixedObjectives ? undefined : primaryKpiIds(input.campaigns).find((id) => id !== "spend" && isAllowed(allowed, id));
+  // The result follows what the campaigns were for (report-simplified.ts): a message campaign in Meta's
+  // current format ("Engajamento" optimizing for conversations) leads with its conversations, not clicks.
+  const headline = simplifiedHeadline(input.campaigns, (id) => isAllowed(allowed, id));
   const simpleIdFor = (id: KpiId | null): SimpleMetricId | null => (id && id in SIMPLE_LABEL ? (id as SimpleMetricId) : null);
-  const resultId = simpleIdFor(nonSpendPrimary ?? null);
+  const resultId = simpleIdFor(headline.result);
   const costId: SimpleMetricId | null = resultId === "conversations" ? "costPerConversation" : resultId === "clicks" || resultId === "linkClicks" ? "cpc" : null;
 
   // ---- a) Página 1 — "O resumo do período" ----
@@ -2123,6 +2126,11 @@ function buildSimplifiedBody(
   if (isAllowed(allowed, "spend")) pushCard("spend", totals.spend, comparisonTotals?.spend ?? null);
   if (resultId && resultCount !== null) pushCard(resultId, resultCount, null);
   if (costId && resultCost !== null) pushCard(costId, resultCost, null);
+  // Several objectives, "Conversa iniciada" ticked: the message campaigns' conversations and their own cost.
+  if (headline.conversations) {
+    pushCard("conversations", headline.conversations.value, null);
+    if (headline.conversations.cost !== null) pushCard("costPerConversation", headline.conversations.cost, null);
+  }
   if (isAllowed(allowed, "reach") && totalReach !== null && !cardIds.some((c) => c.id === "reach")) pushCard("reach", totalReach, comparisonReach);
 
   if (cardIds.length > 0) {
