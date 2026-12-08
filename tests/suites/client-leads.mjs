@@ -205,6 +205,7 @@ const resumosBefore = await resumos();
 ok((await sumNow(vitor)).status === 403, "the summary now is for who manages the automations");
 const sn = await sumNow(admin);
 sent = toPhone();
+let uiSummaryAt = 0;
 const SUM_NOW = /^Resumo de leads de hoje até \d{2}h\d{2}: 19 leads\nRibeiro Odonto: 18 \(16 conversas, 2 leads\)\nClínica Sol - Google: 1$/;
 ok(sn.status === 200 && sn.body.outcome === "enviada" && SUM_NOW.test(sn.body.text) && sent.length === 10 && sent[9].text === sn.body.text, `today so far, per client, to the WhatsApp (${JSON.stringify(sn.body?.text)})`);
 ok((await resumos()) === resumosBefore && (await sql(`SELECT count(*) FROM audit_log WHERE action = 'crm.automation_lead_summary_now'`)) === "1", "…the 23:55 summary stays as it is; in the audit log");
@@ -221,6 +222,7 @@ ok(sn2.body.text.endsWith("(sem Google: não respondeu agora)") || sn2.body.text
   await ap.getByRole("status").filter({ hasText: "Teste enviado para o WhatsApp." }).waitFor();
   ok(toPhone().at(-1).text === TEST_TEXT, "on the screen: \"Enviar teste agora\" in the rule");
   await card.getByRole("button", { name: "Enviar resumo de hoje agora" }).click();
+  uiSummaryAt = Date.now();
   await ap.getByRole("status").filter({ hasText: "Resumo enviado para o WhatsApp. Resumo de leads de hoje até" }).waitFor();
   ok(SUM_NOW.test(toPhone().at(-1).text), "…and \"Enviar resumo de hoje agora\", with the summary on the screen too");
   await shot(ap, "aviso-lead-teste-whatsapp");
@@ -302,6 +304,17 @@ await sql(`DELETE FROM crm_automation_runs WHERE automation_id = 'lead_cliente' 
 ok((await (await summary("Bearer test-only-cron-secret")).json()).result === "sent", "the day's summary again");
 const sum2 = await sql(`SELECT body FROM crm_notifications WHERE kind = 'lead_resumo' AND user_id = 'u-vitor' ORDER BY created_at DESC LIMIT 1`);
 ok(sum2 === "Ribeiro Odonto: 30 (19 conversas, 11 leads)\nClínica Sol - Google: 1", `…with the lead campaign's result (2 forms + 9 site contacts) (${JSON.stringify(sum2)})`);
+
+// ---- "Enviar resumo de ontem": the whole of yesterday, read again now (asked by Vitor after the summary came
+// short: "quero um resumo corrigido do dia de hoje ainda, mesmo que acabe o dia") ----
+if (Date.now() - uiSummaryAt < 61_000) await sleep(61_000 - (Date.now() - uiSummaryAt)); // 3 a minute
+const yd = new Date(Date.now() - 24 * 3600_000).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit" });
+const sy = await json(await admin.post(`${BASE}/api/crm/automations/lead-summary-now/`, { data: { day: "ontem" } }));
+ok(
+  sy.status === 200 && sy.body.outcome === "enviada" && sy.body.text === `Fechamento de leads de ${yd}: 31 leads\nRibeiro Odonto: 30 (19 conversas, 11 leads)\nClínica Sol - Google: 1` && toPhone().at(-1).text === sy.body.text,
+  `yesterday's closing, to the WhatsApp (${JSON.stringify(sy.body)})`
+);
+ok((await sql(`SELECT metadata->>'day' FROM audit_log WHERE action = 'crm.automation_lead_summary_now' ORDER BY created_at DESC LIMIT 1`)) === "ontem", "…in the audit log as yesterday's");
 await cfgPatch({ whatsappAlertTemplate: "" });
 await cfgPatch({ whatsappTo: "", whatsappTemplate: "" });
 setLeads({ act_111: { conversations: 20, leads: 2, leadCampaign: 9 }, gads_2222222222: 1.4 }); // one more for the screen

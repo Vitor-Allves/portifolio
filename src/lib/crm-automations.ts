@@ -1105,11 +1105,11 @@ function clientOf(clients: IntelligenceClientRow[], accountId: string, accountNa
 type ClientLeads = { label: string; n: number; conversations: number; forms: number; google: number };
 
 /** Today's leads per client, Meta and Google together, read right now; the biggest first. */
-async function todayLeadsByClient(): Promise<{ rows: ClientLeads[]; total: number; failed: string[] }> {
+async function todayLeadsByClient(day?: string): Promise<{ rows: ClientLeads[]; total: number; failed: string[] }> {
   const failed: string[] = [];
   const [meta, google] = await Promise.all([
-    getTodayLeadCounts().catch((err) => (console.error("[automations] lead summary: Meta", err instanceof Error ? err.message : err), failed.push("Meta"), [])),
-    getTodayConversionCounts().catch((err) => (console.error("[automations] lead summary: Google", err instanceof Error ? err.message : err), failed.push("Google"), [])),
+    getTodayLeadCounts(day).catch((err) => (console.error("[automations] lead summary: Meta", err instanceof Error ? err.message : err), failed.push("Meta"), [])),
+    getTodayConversionCounts(day).catch((err) => (console.error("[automations] lead summary: Google", err instanceof Error ? err.message : err), failed.push("Google"), [])),
   ]);
   const clients = await intelligenceClients(await getDb());
   const byClient = new Map<string, ClientLeads>();
@@ -1306,14 +1306,28 @@ export async function sendLeadWhatsAppTest(): Promise<LeadWhatsAppOutcome> {
  * "Enviar resumo de hoje agora" (asked by Vitor, dez/2026: "como está o
  * resumo de hoje até o momento"): today's leads per client so far, to the
  * WhatsApp of the rule. Leaves the 23:55 summary alone (it still goes).
+ * "Enviar resumo de ontem" (yesterday: true — asked by Vitor after a summary
+ * that came short, "quero um resumo corrigido do dia de hoje ainda, mesmo que
+ * acabe o dia"): the whole of yesterday, read again now — also the closing
+ * with Google's late conversions in.
  */
-export async function sendLeadSummaryNow(): Promise<{ outcome: LeadWhatsAppOutcome; text: string }> {
+export async function sendLeadSummaryNow(opts: { yesterday?: boolean } = {}): Promise<{ outcome: LeadWhatsAppOutcome; text: string }> {
   const cfg = await savedLeadWhatsApp();
-  const { rows, total, failed } = await todayLeadsByClient();
-  const hour = new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date()).replace(":", "h");
-  const title = `Resumo de leads de hoje até ${hour}: ${total === 0 ? "nenhum lead ainda" : `${total} ${total === 1 ? "lead" : "leads"}`}`;
+  const day = opts.yesterday ? shiftIsoDay(todayBr(), -1) : undefined;
+  const { rows, total, failed } = await todayLeadsByClient(day);
+  const count = total === 0 ? (day ? "nenhum lead" : "nenhum lead ainda") : `${total} ${total === 1 ? "lead" : "leads"}`;
+  const title = day
+    ? `Fechamento de leads de ${day.slice(8, 10)}/${day.slice(5, 7)}: ${count}`
+    : `Resumo de leads de hoje até ${new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date()).replace(":", "h")}: ${count}`;
   const text = [title, ...rows.map(clientLeadsLine), ...(failed.length ? [`(sem ${failed.join(" e ")}: não respondeu agora)`] : [])].join("\n");
   return { outcome: await toLeadWhatsAppNow(cfg, text), text };
+}
+
+/** "2026-12-08" − 1 → "2026-12-07". */
+function shiftIsoDay(day: string, days: number): string {
+  const d = new Date(`${day}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
 }
 
 /** The rule's WhatsApp settings as saved (on or paused), for the buttons that send now. */

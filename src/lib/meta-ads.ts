@@ -490,7 +490,9 @@ export type TodayLeadCount = {
  * conversion or a call have no "lead" action, and the Intelligence uses
  * Meta's result for them). An account that fails is left out and logged.
  */
-export async function getTodayLeadCounts(): Promise<TodayLeadCount[]> {
+export async function getTodayLeadCounts(day?: string): Promise<TodayLeadCount[]> {
+  // A given day ("YYYY-MM-DD", the account's own calendar) — the closing of yesterday — or today.
+  const when: Record<string, string> = day && /^\d{4}-\d{2}-\d{2}$/.test(day) ? { time_range: JSON.stringify({ since: day, until: day }) } : { date_preset: "today" };
   const { accounts, tokenByAccountId } = await fetchAllBusinessAccounts();
   const settled = await Promise.allSettled(
     accounts.map(async (a) => {
@@ -499,7 +501,7 @@ export async function getTodayLeadCounts(): Promise<TodayLeadCount[]> {
       const read = (withResults: boolean) =>
         graphGet<{ data?: Row[] }>(
           `/${a.id}/insights`,
-          { level: "campaign", date_preset: "today", fields: `campaign_id,objective,actions${withResults ? ",results" : ""}`, limit: "500" },
+          { level: "campaign", ...when, fields: `campaign_id,objective,actions${withResults ? ",results" : ""}`, limit: "500" },
           token,
           { fresh: true }
         );

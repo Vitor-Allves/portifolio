@@ -598,19 +598,20 @@ export default function CrmAutomationsView({ team, onOpenContact }: { team: CrmT
                         <>
                           {(
                             [
-                              { what: "teste", url: "/api/crm/automations/whatsapp-test/", label: "Enviar teste agora", busyLabel: "Enviando..." },
-                              { what: "resumo", url: "/api/crm/automations/lead-summary-now/", label: "Enviar resumo de hoje agora", busyLabel: "Lendo os leads..." },
+                              { what: "teste", key: "teste", url: "/api/crm/automations/whatsapp-test/", body: {}, label: "Enviar teste agora", busyLabel: "Enviando..." },
+                              { what: "resumo", key: "hoje", url: "/api/crm/automations/lead-summary-now/", body: {}, label: "Enviar resumo de hoje agora", busyLabel: "Lendo os leads..." },
+                              { what: "resumo", key: "ontem", url: "/api/crm/automations/lead-summary-now/", body: { day: "ontem" }, label: "Enviar resumo de ontem", busyLabel: "Lendo os leads..." },
                             ] as const
                           ).map((b) => (
                             <button
-                              key={b.what}
+                              key={b.key}
                               type="button"
                               className={CRM_BTN_OUTLINE}
                               disabled={busy !== null}
                               onClick={async () => {
-                                setBusy(`${def.id}:${b.what}`);
+                                setBusy(`${def.id}:${b.key}`);
                                 setNotice(null);
-                                const r = await send(b.url, "POST", {});
+                                const r = await send(b.url, "POST", b.body);
                                 setBusy(null);
                                 if (!r.ok) return setError(typeof r.data?.error === "string" ? r.data.error : "Não foi possível enviar.");
                                 setError(null);
@@ -619,7 +620,7 @@ export default function CrmAutomationsView({ team, onOpenContact }: { team: CrmT
                                 setVersion((v) => v + 1);
                               }}
                             >
-                              {busy === `${def.id}:${b.what}` ? b.busyLabel : b.label}
+                              {busy === `${def.id}:${b.key}` ? b.busyLabel : b.label}
                             </button>
                           ))}
                         </>

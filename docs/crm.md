@@ -668,6 +668,10 @@ atualizar os números.
   `crm.automation_lead_summary_now`): os leads de hoje até a hora, por
   cliente ("Resumo de leads de hoje até 19h45: 70 leads"), no WhatsApp da
   regra; não conta como o resumo das 23h55, que continua saindo.
+  **Enviar resumo de ontem** (mesmo lugar, `{ day: "ontem" }` na mesma
+  rota): o dia anterior inteiro, lido de novo na hora ("Fechamento de leads
+  de 07/12: …") — o fechamento com as conversões que o Google registra com
+  atraso.
 - **Resumo do fim do dia** (23h55 de Brasília, agendador da Vercel →
   `/api/cron/lead-summary/`): os leads de hoje por cliente, Meta e Google
   juntos ("Grupo Facility: 50 · Stephanie: 10 · …"), no sino dos Gestores e no

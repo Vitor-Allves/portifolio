@@ -93,7 +93,9 @@ function metaAds(url) {
   // Lead novo de cliente: today's contacts per campaign, from today-leads.json (the test writes it):
   // { conversations, leads } in a message campaign, and `leadCampaign` = the result of a lead campaign
   // that counts a site contact (no "lead" action — only Meta's own "Resultados").
-  if (q.get("level") === "campaign" && q.get("date_preset") === "today" && (q.get("fields") ?? "").startsWith("campaign_id,objective,actions")) {
+  // (One whole day — the closing of yesterday — reads the same file.)
+  const oneDay = q.get("date_preset") === "today" || (range && range.since === range.until);
+  if (q.get("level") === "campaign" && oneDay && (q.get("fields") ?? "").startsWith("campaign_id,objective,actions")) {
     const today = todayLeads()[node];
     if (!today) return [200, { data: [] }];
     const withResults = (q.get("fields") ?? "").includes("results");
@@ -355,7 +357,7 @@ function googleAds(req, body) {
     if (rows.length > 1) return b.pageToken === "p2" ? [200, { results: rows.slice(1) }] : [200, { results: rows.slice(0, 1), nextPageToken: "p2" }];
     return [200, { results: rows }];
   }
-  if (/FROM customer\b/.test(q) && /DURING TODAY/.test(q)) {
+  if (/FROM customer\b/.test(q) && (/DURING TODAY/.test(q) || /segments\.date = '\d{4}-\d{2}-\d{2}'/.test(q))) {
     const today = todayLeads()[`gads_${customer}`];
     return [200, { results: today === undefined ? [] : [{ metrics: { conversions: today } }] }];
   }
