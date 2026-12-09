@@ -977,11 +977,12 @@ export function scheduleConfigured(): boolean {
 const CLIENT_LEADS_EVERY_MINUTES = 5;
 let clientLeadsTriedAt = 0;
 /**
- * v: how the counts were made. When it changes (dez/2026: lead campaigns now count Meta's own result),
- * the next check only takes the new starting point — no burst of "new" leads that were already there.
+ * v: how the counts were made. When it changes (dez/2026: 2 = lead campaigns count Meta's own result;
+ * 3 = the day asked is Brasília's date, not each account's "today"), the next check only takes the new
+ * starting point — no burst of "new" leads that were already there.
  */
 type LeadWatch = { day: string; counts: Record<string, number>; v?: number };
-const LEAD_WATCH_VERSION = 2;
+const LEAD_WATCH_VERSION = 3;
 
 /**
  * 17. Lead novo de cliente (asked by Vitor, dez/2026): "Chegou lead —
@@ -1157,6 +1158,8 @@ export async function sendDailyLeadSummary(): Promise<"sent" | "off" | "duplicad
     const dayLabel = `${day.slice(8, 10)}/${day.slice(5, 7)}`;
     const title = total === 0 ? `Resumo de leads de ${dayLabel}: nenhum lead hoje` : `Resumo de leads de ${dayLabel}: ${total} ${total === 1 ? "lead" : "leads"}`;
     const body = [...rows.map(clientLeadsLine), ...(failed.length ? [`(sem ${failed.join(" e ")}: não respondeu agora)`] : [])].join("\n");
+    // What went out, in the log — to check a summary against the Intelligence afterwards.
+    console.info(`[automations] lead summary: ${[title, ...body.split("\n")].join(" · ")}`);
     const to = cfg.notifyManagers === false ? [] : (await managers(db)).map((m) => m.id);
     const r = await runOnce("lead_cliente", `resumo:${day}`, {}, async (client) => {
       for (const userId of to) await notify(client, userId, "lead_cliente", { kind: "lead_resumo", title, body: body || null });

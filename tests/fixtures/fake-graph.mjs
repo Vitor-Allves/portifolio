@@ -96,6 +96,8 @@ function metaAds(url) {
   // (One whole day — the closing of yesterday — reads the same file.)
   const oneDay = q.get("date_preset") === "today" || (range && range.since === range.until);
   if (q.get("level") === "campaign" && oneDay && (q.get("fields") ?? "").startsWith("campaign_id,objective,actions")) {
+    // Which day was asked: the test checks it is Brasília's date, never the account's own "today".
+    fs.appendFileSync(path.join(DIR, "today-days.jsonl"), JSON.stringify({ src: "meta", node, day: range ? range.since : q.get("date_preset") }) + "\n");
     const today = todayLeads()[node];
     if (!today) return [200, { data: [] }];
     const withResults = (q.get("fields") ?? "").includes("results");
@@ -358,8 +360,9 @@ function googleAds(req, body) {
     return [200, { results: rows }];
   }
   if (/FROM customer\b/.test(q) && (/DURING TODAY/.test(q) || /segments\.date = '\d{4}-\d{2}-\d{2}'/.test(q))) {
+    fs.appendFileSync(path.join(DIR, "today-days.jsonl"), JSON.stringify({ src: "google", customer, day: q.match(/segments\.date = '([\d-]+)'/)?.[1] ?? "TODAY" }) + "\n");
     const today = todayLeads()[`gads_${customer}`];
-    return [200, { results: today === undefined ? [] : [{ metrics: { conversions: today } }] }];
+    return [200, { results: today === undefined ? [] : [{ customer: { timeZone: "America/Sao_Paulo" }, metrics: { conversions: today } }] }];
   }
   if (/FROM customer\b/.test(q) && range) {
     // The account's whole period, split evenly between its first and last day.

@@ -256,20 +256,41 @@ export async function listGoogleAdsAccounts(): Promise<GoogleAdsAccount[]> {
  * Not configured: none. An account that fails is left out.
  */
 export async function getTodayConversionCounts(day?: string): Promise<{ accountId: string; accountName: string; leads: number }[]> {
-  // A given day ("YYYY-MM-DD") — the closing of yesterday — or today.
-  const when = day && /^\d{4}-\d{2}-\d{2}$/.test(day) ? `segments.date = '${day}'` : "segments.date DURING TODAY";
+  // Always the explicit day of Brasília ("YYYY-MM-DD"; today unless one is given), never Google's
+  // "TODAY" — that is the account's own calendar (see getTodayLeadCounts, meta-ads.ts).
+  const date =
+    day && /^\d{4}-\d{2}-\d{2}$/.test(day)
+      ? day
+      : new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+  const when = `segments.date = '${date}'`;
   if (!isGoogleAdsConfigured()) return [];
   const config = getConfig();
   const accounts = await listGoogleAdsAccounts();
   const settled = await Promise.allSettled(
     accounts.map(async (a) => {
-      const rows = await searchAll<{ metrics?: { conversions?: number | string } }>(config, a.customerId, `SELECT metrics.conversions FROM customer WHERE ${when}`);
+      const rows = await searchAll<{ customer?: { timeZone?: string }; metrics?: { conversions?: number | string } }>(
+        config,
+        a.customerId,
+        `SELECT customer.time_zone, metrics.conversions FROM customer WHERE ${when}`
+      );
       const total = rows.reduce((sum, r) => sum + Number(r.metrics?.conversions ?? 0), 0);
-      return { accountId: a.id, accountName: a.name, leads: Math.floor(total + 1e-9) };
+      return { accountId: a.id, accountName: a.name, leads: Math.floor(total + 1e-9), timeZone: rows[0]?.customer?.timeZone ?? null };
     })
   );
-  return settled.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
+  const read = settled.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
+  if (!googleTimeZonesLogged && read.length > 0) {
+    googleTimeZonesLogged = true;
+    const other = read.filter((a) => a.timeZone && a.timeZone !== "America/Sao_Paulo");
+    console.info(
+      `[google-ads] account time zones: ${read.length - other.length} of ${read.length} in America/Sao_Paulo (or not said)` +
+        (other.length ? `; others: ${other.map((a) => `${a.accountName} = ${a.timeZone}`).join(", ")}` : "")
+    );
+  }
+  return read.map(({ accountId, accountName, leads }) => ({ accountId, accountName, leads }));
 }
+
+// Once per instance: which Google accounts don't count their days in Brasília's time (dez/2026).
+let googleTimeZonesLogged = false;
 
 // The account list changes only when a client account is linked to or
 // unlinked from the manager account, while every dashboard load needs it —
