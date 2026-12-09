@@ -395,7 +395,7 @@ async function graphGet<T>(path: string, params: Record<string, string>, accessT
   return res.json() as Promise<T>;
 }
 
-type AdAccountNode = { id: string; name?: string; account_status?: number };
+type AdAccountNode = { id: string; name?: string; account_status?: number; timezone_name?: string };
 
 // Meta's account_status has ~10 values (active, in grace period, pending
 // settlement/risk review, unsettled, etc.) and several of those still have
@@ -419,7 +419,7 @@ async function fetchAllBusinessAccounts(): Promise<{
         `/${cred.businessId}`,
         {
           fields:
-            "owned_ad_accounts.limit(200){id,name,account_status},client_ad_accounts.limit(200){id,name,account_status}",
+            "owned_ad_accounts.limit(200){id,name,account_status,timezone_name},client_ad_accounts.limit(200){id,name,account_status,timezone_name}",
         },
         cred.accessToken
       ).then((data) => ({ cred, data }))
@@ -451,6 +451,7 @@ async function fetchAllBusinessAccounts(): Promise<{
       // somehow turned up under more than one configured business (e.g. one
       // business owns it, another was also given client access), the first
       // business seen keeps it rather than fetching it twice.
+      if (account.timezone_name) accountTimeZones.set(account.id, account.timezone_name);
       if (!byId.has(account.id)) {
         byId.set(account.id, { id: account.id, name: account.name ?? account.id });
         tokenByAccountId.set(account.id, cred.accessToken);
@@ -465,6 +466,27 @@ async function fetchAllBusinessAccounts(): Promise<{
   }
 
   return { accounts: [...byId.values()], tokenByAccountId };
+}
+
+/** Each ad account's own time zone (Meta reads every date in it), from the account list. */
+const accountTimeZones = new Map<string, string>();
+
+/** Today in Brasília, "YYYY-MM-DD". */
+function brasiliaDate(now: Date = new Date()): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+}
+
+// Once per instance: which accounts don't count their days in Brasília's time — their "day" is
+// shifted from the one the summary means (dez/2026).
+let timeZonesLogged = false;
+function logAccountTimeZonesOnce(accounts: MetaAdAccount[]): void {
+  if (timeZonesLogged || accounts.length === 0) return;
+  timeZonesLogged = true;
+  const other = accounts.filter((a) => (accountTimeZones.get(a.id) ?? "America/Sao_Paulo") !== "America/Sao_Paulo");
+  console.info(
+    `[meta-ads] ad account time zones: ${accounts.length - other.length} of ${accounts.length} in America/Sao_Paulo` +
+      (other.length ? `; others: ${other.map((a) => `${a.name} = ${accountTimeZones.get(a.id)}`).join(", ")}` : "")
+  );
 }
 
 /** Lead objectives: their result can be something else than a form (site contact, custom conversion, call…). */
@@ -491,9 +513,14 @@ export type TodayLeadCount = {
  * Meta's result for them). An account that fails is left out and logged.
  */
 export async function getTodayLeadCounts(day?: string): Promise<TodayLeadCount[]> {
-  // A given day ("YYYY-MM-DD", the account's own calendar) — the closing of yesterday — or today.
-  const when: Record<string, string> = day && /^\d{4}-\d{2}-\d{2}$/.test(day) ? { time_range: JSON.stringify({ since: day, until: day }) } : { date_preset: "today" };
+  // Always the explicit day of Brasília ("YYYY-MM-DD"; today unless one is given), never Meta's
+  // "today": that is the account's own calendar, and an account in another time zone (Meta's
+  // default for some is not Brasília's) had already turned the day at 23:55 — the day's summary
+  // came with a few hours of leads (asked by Vitor, dez/2026: "todo dia o resumo veio errado").
+  const date = day && /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : brasiliaDate();
+  const when: Record<string, string> = { time_range: JSON.stringify({ since: date, until: date }) };
   const { accounts, tokenByAccountId } = await fetchAllBusinessAccounts();
+  logAccountTimeZonesOnce(accounts);
   const settled = await Promise.allSettled(
     accounts.map(async (a) => {
       const token = tokenByAccountId.get(a.id)!;

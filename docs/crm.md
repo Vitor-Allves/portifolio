@@ -678,6 +678,17 @@ atualizar os números.
   mesmo WhatsApp (mesma regra da janela). Uma vez por dia; dá para desligar
   em "Resumo do fim do dia". O Google ainda pode contar conversões do dia
   depois desse horário.
+- **O dia é sempre o de Brasília** (pedido do Vitor, dez/2026: "todo dia o
+  resumo veio errado"): o aviso, o resumo e o fechamento pedem à Meta e ao
+  Google a data de Brasília por escrito (`time_range` / `segments.date =
+  'AAAA-MM-DD'`), nunca o "hoje" deles — que é o calendário de cada conta
+  de anúncio: uma conta em outro fuso (ex.: UTC) já tinha virado o dia às
+  23h55 e o resumo saía só com as primeiras horas do dia seguinte. O log
+  da Vercel mostra o fuso de cada conta que não está em Brasília
+  (`[meta-ads] ad account time zones`, `[google-ads] account time zones`)
+  e o texto de cada resumo enviado (`[automations] lead summary`). Numa
+  conta em outro fuso, a Meta ainda conta o dia no fuso dela (a data é a
+  de Brasília; o corte de horário, o da conta).
 - **Intelligence mais fresco:** a Meta relê um período que inclui hoje a cada
   5 minutos (era 15) e um período que já terminou a cada hora. A tela se
   atualiza sozinha (logo depois de abrir e a cada 5 minutos, sem travar os
