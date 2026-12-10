@@ -9,6 +9,7 @@
 
 import type { CampaignInsight, DailyMetrics } from "./meta-ads-types";
 import { isGoogleObjective } from "./ad-platforms";
+import { campaignLeads } from "./objective-groups";
 
 export type Totals = {
   spend: number;
@@ -68,7 +69,11 @@ export function sumTotals(campaigns: CampaignInsight[]): Totals {
     reach: campaigns.reduce((sum, c) => sum + c.reach, 0),
     purchases: sumNullable(campaigns, "purchases"),
     purchaseValue: sumNullable(campaigns, "purchaseValue"),
-    leads: sumNullable(campaigns, "leads"),
+    // A lead campaign's "Resultados" as in Ads Manager (objective-groups.ts, campaignLeads).
+    leads: sumNullable(
+      campaigns.map((c) => ({ leads: campaignLeads(c) })),
+      "leads"
+    ),
     addToCart: sumNullable(campaigns, "addToCart"),
     completeRegistrations: sumNullable(campaigns, "completeRegistrations"),
     postEngagement: sumNullable(campaigns, "postEngagement"),

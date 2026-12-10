@@ -667,22 +667,24 @@ atualizar os números.
   **Enviar resumo de hoje agora** (mesmo lugar e permissão, auditoria
   `crm.automation_lead_summary_now`): os leads de hoje até a hora, por
   cliente ("Resumo de leads de hoje até 19h45: 70 leads"), no WhatsApp da
-  regra; não conta como o resumo das 23h55, que continua saindo.
+  regra; não conta como o resumo das 6h, que continua saindo.
   **Enviar resumo de ontem** (mesmo lugar, `{ day: "ontem" }` na mesma
   rota): o dia anterior inteiro, lido de novo na hora ("Fechamento de leads
   de 07/12: …") — o fechamento com as conversões que o Google registra com
   atraso.
-- **Resumo do fim do dia** (23h55 de Brasília, agendador da Vercel →
-  `/api/cron/lead-summary/`): os leads de hoje por cliente, Meta e Google
-  juntos ("Grupo Facility: 50 · Stephanie: 10 · …"), no sino dos Gestores e no
-  mesmo WhatsApp (mesma regra da janela). Uma vez por dia; dá para desligar
-  em "Resumo do fim do dia". O Google ainda pode contar conversões do dia
-  depois desse horário.
+- **Resumo do dia** (6h de Brasília do dia seguinte, agendador da Vercel →
+  `/api/cron/lead-summary/`): os leads do dia anterior inteiro por cliente,
+  Meta e Google juntos ("Grupo Facility: 50 · Stephanie: 10 · …"), no sino
+  dos Gestores e no mesmo WhatsApp (mesma regra da janela). Uma vez por dia;
+  dá para desligar em "Resumo do dia". Saía às 23h55 do próprio dia até o
+  Vitor pedir às 6h do dia seguinte (dez/2026): o dia já fechou em todas as
+  contas e o Google já contou as conversões que chegam com atraso.
 - **O dia é sempre o de Brasília** (pedido do Vitor, dez/2026: "todo dia o
   resumo veio errado"): o aviso, o resumo e o fechamento pedem à Meta e ao
   Google a data de Brasília por escrito (`time_range` / `segments.date =
   'AAAA-MM-DD'`), nunca o "hoje" deles — que é o calendário de cada conta
-  de anúncio: uma conta em outro fuso (ex.: UTC) já tinha virado o dia às
+  de anúncio: uma conta em outro fuso (a do Grupo Facility está no de
+  Noronha, 1 hora à frente) já tinha virado o dia às
   23h55 e o resumo saía só com as primeiras horas do dia seguinte. O log
   da Vercel mostra o fuso de cada conta que não está em Brasília
   (`[meta-ads] ad account time zones`, `[google-ads] account time zones`)

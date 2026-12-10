@@ -199,6 +199,25 @@ function nativeUnit(indicator: string | null | undefined): { one: string; many: 
 
 type ResultRow = CampaignInsight & { optimizationGoal?: string | null };
 
+/**
+ * A campaign's leads. A lead campaign (group "leads": a form — Meta's own or
+ * the site's — or a call) counts what Ads Manager shows as its "Resultados"
+ * (`nativeResult`), campaign by campaign; Meta's "lead" action only when Meta
+ * didn't send that. Any other campaign: the "lead" action, as before.
+ *
+ * Asked by Vitor (dez/2026: "as campanhas que geram leads a partir do
+ * preenchimento de um formulário... esse número não está entrando no
+ * Intelligence corretamente"): the "lead" action is only Meta's standard
+ * Lead event — a site form counted by a custom conversion, "Contato" or
+ * "Cadastro" never has it — and a group fell back to "Resultados" only when
+ * NO campaign in it had the action, so one instant-form campaign hid every
+ * site-form campaign next to it.
+ */
+export function campaignLeads(c: ResultRow): number | null {
+  if (c.nativeResult && objectiveGroupOf(c) === "leads") return c.nativeResult.value;
+  return c.leads;
+}
+
 function sumOrNull(values: (number | null | undefined)[]): number | null {
   let seen = false;
   let total = 0;
@@ -235,7 +254,7 @@ export function groupResult(group: ObjectiveGroup, campaigns: ResultRow[]): Grou
       value = sumOrNull(campaigns.map((c) => c.conversations));
       break;
     case "leads":
-      value = sumOrNull(campaigns.map((c) => c.leads)) ?? native();
+      value = sumOrNull(campaigns.map(campaignLeads));
       break;
     case "sales":
       value = sumOrNull(campaigns.map((c) => c.purchases)) ?? native();

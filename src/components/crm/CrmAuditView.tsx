@@ -77,7 +77,7 @@ const CONFIG_LABEL: Record<string, string> = {
   notifyOwner: "aviso ao responsável",
   sources: "origens",
   notifyManagers: "aviso aos Gestores",
-  dailySummary: "resumo do fim do dia",
+  dailySummary: "resumo do dia",
   whatsappTo: "WhatsApp dos avisos",
   whatsappTemplate: "modelo para reabrir a conversa",
   whatsappAlertTemplate: "modelo que leva o aviso",

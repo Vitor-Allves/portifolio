@@ -67,7 +67,7 @@ import {
 import { computeStrategicInsights } from "./strategic-insights";
 import { GOOGLE_CONVERSION_CATEGORY_LABEL, GOOGLE_MATCH_TYPE_LABEL, type GoogleKeywordRow, type GoogleSearchTermRow } from "./google-ads-types";
 import type { GoogleConversionActionSummary, GoogleSegmentSummary } from "./google-breakdowns";
-import { OBJECTIVE_GROUP_INFO, objectiveGroupOf, resultPhrase, resultsByObjectiveGroup, groupResult, type GroupResult } from "./objective-groups";
+import { OBJECTIVE_GROUP_INFO, campaignLeads, objectiveGroupOf, resultPhrase, resultsByObjectiveGroup, groupResult, type GroupResult } from "./objective-groups";
 import { primaryKpiIds, type KpiId } from "./kpi-hierarchy";
 import { simplifiedHeadline } from "./report-simplified";
 
@@ -1233,7 +1233,8 @@ function drawCampaignInfoCard(doc: jsPDF, ctx: Ctx, y: number, campaign: Campaig
 
   if (allowed.has("primaryResult") || allowed.has("costPerResult")) {
     const kind = primaryResultKind(campaign.objective);
-    const { value, costPerResult } = primaryResultFor(kind, campaign);
+    // A lead campaign: its "Resultados" as in Ads Manager (campaignLeads).
+    const { value, costPerResult } = primaryResultFor(kind, { ...campaign, leads: campaignLeads(campaign) });
     const parts: string[] = [];
     if (allowed.has("primaryResult")) {
       parts.push(

@@ -60,6 +60,7 @@ import type {
   CountrySegment,
   HourSegment,
 } from "./meta-ads-types";
+import { objectiveGroupOf } from "./objective-groups";
 export {
   DATE_PRESETS,
   isValidDatePreset,
@@ -489,6 +490,21 @@ function logAccountTimeZonesOnce(accounts: MetaAdAccount[]): void {
   );
 }
 
+// Once per campaign per instance: a lead campaign whose "Resultados" (what the Intelligence counts,
+// objective-groups.ts) isn't its "lead" action — what Meta counts there, to check against Ads Manager
+// (asked by Vitor, dez/2026: form leads not right in the Intelligence).
+const leadCampaignsLogged = new Set<string>();
+function logLeadCampaigns(campaigns: CampaignInsight[]): void {
+  for (const c of campaigns) {
+    if (leadCampaignsLogged.has(c.campaignId) || leadCampaignsLogged.size >= 500 || objectiveGroupOf(c) !== "leads") continue;
+    if (c.nativeResult?.value === (c.leads ?? undefined)) continue;
+    leadCampaignsLogged.add(c.campaignId);
+    console.info(
+      `[meta-ads] lead campaign "${c.campaignName}" (${c.accountName}): Resultados ${c.nativeResult ? `${c.nativeResult.value} (${c.nativeResult.indicator ?? "?"})` : "não veio"} · ação lead ${c.leads ?? "não veio"} · meta ${c.optimizationGoal ?? "?"}`
+    );
+  }
+}
+
 /** Lead objectives: their result can be something else than a form (site contact, custom conversion, call…). */
 const LEAD_OBJECTIVES = new Set(["OUTCOME_LEADS", "LEAD_GENERATION"]);
 
@@ -506,11 +522,11 @@ export type TodayLeadCount = {
  * Aviso de lead de cliente (dez/2026): how many results that are a contact
  * each ad account had today, never from the cache — one call per account,
  * per campaign. Conversations started and leads (forms) of every campaign;
- * for a lead campaign, Meta's own "Resultados" when it's more than that
- * (asked by Vitor, dez/2026: the day's summary came far below the
- * Intelligence — lead campaigns that count a site contact, a custom
- * conversion or a call have no "lead" action, and the Intelligence uses
- * Meta's result for them). An account that fails is left out and logged.
+ * for a lead campaign, Meta's own "Resultados" (less its conversations), as
+ * the Intelligence counts it (asked by Vitor, dez/2026: the day's summary
+ * came far below the Intelligence — lead campaigns that count a site
+ * contact, a custom conversion or a call have no "lead" action). An account
+ * that fails is left out and logged.
  */
 export async function getTodayLeadCounts(day?: string): Promise<TodayLeadCount[]> {
   // Always the explicit day of Brasília ("YYYY-MM-DD"; today unless one is given), never Meta's
@@ -545,9 +561,11 @@ export async function getTodayLeadCounts(day?: string): Promise<TodayLeadCount[]
         const conv = parseConversations(row.actions) ?? 0;
         const lead = parseAction(row.actions, LEAD_ACTION_TYPE) ?? 0;
         conversations += conv;
-        // A lead campaign: what Meta counts as its result, when it's more than its conversations and forms.
-        const native = row.objective && LEAD_OBJECTIVES.has(row.objective) ? (parseNativeResult(row.results)?.value ?? 0) : 0;
-        forms += Math.max(lead, native - conv);
+        // A lead campaign: what Meta counts as its result ("Resultados" in Ads Manager, the same number
+        // the Intelligence shows — objective-groups.ts, campaignLeads), less the conversations already
+        // counted; its "lead" action only when Meta didn't send that.
+        const native = row.objective && LEAD_OBJECTIVES.has(row.objective) ? parseNativeResult(row.results) : null;
+        forms += native ? Math.max(0, native.value - conv) : lead;
       }
       return { accountId: a.id, accountName: a.name, leads: conversations + forms, conversations, forms };
     })
@@ -1497,6 +1515,7 @@ async function fetchAccountPeriodData(
     optimizationGoal: goals.get(c.campaignId) ?? null,
     nativeResult: nativeResults.get(c.campaignId) ?? null,
   }));
+  logLeadCampaigns(campaigns);
   return { campaigns, adSets, ads, daily, reach, audience, regions, platforms, placements, devices, countries, hours };
 }
 
