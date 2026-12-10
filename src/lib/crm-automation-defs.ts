@@ -70,7 +70,7 @@ export type AutomationConfig = {
    * closed — so it arrives without an answer (asked by Vitor, dez/2026): "name|language|1" ("" = none).
    */
   whatsappAlertTemplate?: string;
-  /** Lead novo de cliente: the day's summary per client at 23:55. */
+  /** Lead novo de cliente: the day's summary per client, at 06:00 of the next day. */
   dailySummary?: boolean;
 };
 
@@ -300,7 +300,7 @@ export const AUTOMATION_DEFS: AutomationDef[] = [
     number: 17,
     name: "Lead novo de cliente (Meta e Google): aviso",
     trigger: "Chega um lead nas campanhas de um cliente: conversa iniciada ou cadastro na Meta, conversão no Google.",
-    condition: "Conferido a cada 5 minutos pelo servidor, com o CRM aberto ou não (o Google, a cada 15). Não diz quem é o lead, só de qual cliente. Às 23h55, o resumo do dia por cliente.",
+    condition: "Conferido a cada 5 minutos pelo servidor, com o CRM aberto ou não (o Google, a cada 15). Não diz quem é o lead, só de qual cliente. Às 6h, o resumo do dia anterior por cliente.",
     action:
       "Aviso “Chegou lead — cliente” no sino, em pop-up e no navegador, para quem vê aquele cliente no Intelligence — e, se configurado, no WhatsApp escolhido (janela de 24h fechada: manda antes o modelo aprovado e os avisos seguem quando a pessoa responder).",
     scheduled: false,

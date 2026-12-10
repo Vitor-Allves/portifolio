@@ -157,13 +157,31 @@ await poll();
 sent = toPhone();
 ok(sent.length === 4 && sent[3].type === "template", "24 hours later the window is closed again: the template once more");
 
-// ---- the day's summary (23:55, by the scheduler) ----
+// ---- the day's summary (06:00 of the next day, by the scheduler — asked by Vitor, dez/2026: "quero que o
+// resumo do dia chegue sempre às 06:00 do dia seguinte"; it went at 23:55 of the same day before) ----
+const isoDay = (msAgo) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(Date.now() - msAgo));
+const ydIso = isoDay(24 * 3600_000);
+// Which day was asked of Meta and Google (the fake API writes it down).
+const DAYS = path.join(FAKE_GRAPH_DIR, "today-days.jsonl");
+const askedDays = () => (fs.existsSync(DAYS) ? fs.readFileSync(DAYS, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
+fs.rmSync(DAYS, { force: true });
 const summary = (auth) => fetch(`${BASE}/api/cron/lead-summary/`, { headers: auth ? { Authorization: auth } : {} });
 ok((await summary(null)).status === 401, "the summary's address only answers with the CRON_SECRET");
 let sr = await summary("Bearer test-only-cron-secret");
 ok(sr.status === 200 && (await sr.json()).result === "sent", "the summary goes");
+{
+  const asked = askedDays();
+  ok(
+    asked.some((a) => a.src === "meta") && asked.some((a) => a.src === "google") && asked.every((a) => a.day === ydIso),
+    `…with the whole of yesterday, ${ydIso}, asked of Meta and Google (${JSON.stringify(asked)})`
+  );
+}
+ok(
+  JSON.parse(fs.readFileSync(new URL("../../vercel.json", import.meta.url), "utf8")).crons.find((c) => c.path === "/api/cron/lead-summary/")?.schedule === "0 9 * * *",
+  "…scheduled at 06:00 in Brasília (09:00 UTC)"
+);
 const sum = await sql(`SELECT title || '|' || body FROM crm_notifications WHERE kind = 'lead_resumo' AND user_id = 'u-vitor'`);
-const day = new Date().toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit" });
+const day = new Date(Date.now() - 24 * 3600_000).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit" });
 ok(sum === `Resumo de leads de ${day}: 19 leads|Ribeiro Odonto: 18 (16 conversas, 2 leads)\nClínica Sol - Google: 1`, `per client, Meta and Google together, the biggest first, what each number is made of (${sum})`);
 ok((await sql(`SELECT count(*) FROM crm_notifications WHERE kind = 'lead_resumo' AND user_id = 'u-joao'`)) === "0", "…for the Gestores");
 ok((await (await summary("Bearer test-only-cron-secret")).json()).result === "duplicada", "once a day");
@@ -208,7 +226,7 @@ sent = toPhone();
 let uiSummaryAt = 0;
 const SUM_NOW = /^Resumo de leads de hoje até \d{2}h\d{2}: 19 leads\nRibeiro Odonto: 18 \(16 conversas, 2 leads\)\nClínica Sol - Google: 1$/;
 ok(sn.status === 200 && sn.body.outcome === "enviada" && SUM_NOW.test(sn.body.text) && sent.length === 10 && sent[9].text === sn.body.text, `today so far, per client, to the WhatsApp (${JSON.stringify(sn.body?.text)})`);
-ok((await resumos()) === resumosBefore && (await sql(`SELECT count(*) FROM audit_log WHERE action = 'crm.automation_lead_summary_now'`)) === "1", "…the 23:55 summary stays as it is; in the audit log");
+ok((await resumos()) === resumosBefore && (await sql(`SELECT count(*) FROM audit_log WHERE action = 'crm.automation_lead_summary_now'`)) === "1", "…the 06:00 summary stays as it is; in the audit log");
 fs.writeFileSync(GADS_ERROR, "");
 const sn2 = await sumNow(admin);
 fs.rmSync(GADS_ERROR, { force: true });
@@ -304,17 +322,24 @@ await sql(`DELETE FROM crm_automation_runs WHERE automation_id = 'lead_cliente' 
 // The day asked of Meta and Google is Brasília's date, written out — never their "today", which is each ad
 // account's own calendar (asked by Vitor, dez/2026: "todo dia o resumo veio errado" — an account in another
 // time zone had already turned the day at 23:55, and the summary came with a few hours of leads).
-const DAYS = path.join(FAKE_GRAPH_DIR, "today-days.jsonl");
 fs.rmSync(DAYS, { force: true });
 ok((await (await summary("Bearer test-only-cron-secret")).json()).result === "sent", "the day's summary again");
 {
-  const brt = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
-  const asked = fs.existsSync(DAYS) ? fs.readFileSync(DAYS, "utf8").trim().split("\n").map((l) => JSON.parse(l)) : [];
+  const asked = askedDays();
   ok(
     // (Google's answer may come from its 15-minute cache — the same query, the same date.)
-    asked.some((a) => a.src === "meta") && asked.every((a) => a.day === brt),
-    `…asking Meta (and Google) for Brasília's date, ${brt}, not their "today" (${JSON.stringify(asked)})`
+    asked.some((a) => a.src === "meta") && asked.every((a) => a.day === ydIso),
+    `…asking Meta (and Google) for Brasília's date, ${ydIso}, not their "today" (${JSON.stringify(asked)})`
   );
+}
+{
+  // "Enviar resumo de hoje agora" still asks for today, written out.
+  fs.rmSync(DAYS, { force: true });
+  if (Date.now() - uiSummaryAt < 61_000) await sleep(61_000 - (Date.now() - uiSummaryAt)); // 3 a minute
+  uiSummaryAt = Date.now();
+  const now = await sumNow(admin);
+  const asked = askedDays();
+  ok(now.status === 200 && asked.some((a) => a.src === "meta") && asked.every((a) => a.day === isoDay(0)), `"hoje agora" asks for today in Brasília, ${isoDay(0)} (${JSON.stringify(asked)})`);
 }
 const sum2 = await sql(`SELECT body FROM crm_notifications WHERE kind = 'lead_resumo' AND user_id = 'u-vitor' ORDER BY created_at DESC LIMIT 1`);
 ok(sum2 === "Ribeiro Odonto: 30 (19 conversas, 11 leads)\nClínica Sol - Google: 1", `…with the lead campaign's result (2 forms + 9 site contacts) (${JSON.stringify(sum2)})`);
@@ -326,12 +351,8 @@ const yd = new Date(Date.now() - 24 * 3600_000).toLocaleDateString("pt-BR", { ti
 fs.rmSync(DAYS, { force: true });
 const sy = await json(await admin.post(`${BASE}/api/crm/automations/lead-summary-now/`, { data: { day: "ontem" } }));
 {
-  const ydIso = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(Date.now() - 24 * 3600_000));
-  const asked = fs.readFileSync(DAYS, "utf8").trim().split("\n").map((l) => JSON.parse(l));
-  ok(
-    asked.some((a) => a.src === "meta") && asked.some((a) => a.src === "google") && asked.every((a) => a.day === ydIso),
-    `yesterday's closing asks Meta and Google for yesterday in Brasília, ${ydIso} (${JSON.stringify(asked)})`
-  );
+  const asked = askedDays();
+  ok(asked.some((a) => a.src === "meta") && asked.every((a) => a.day === ydIso), `yesterday's closing asks for yesterday in Brasília, ${ydIso} (${JSON.stringify(asked)})`);
 }
 ok(
   sy.status === 200 && sy.body.outcome === "enviada" && sy.body.text === `Fechamento de leads de ${yd}: 31 leads\nRibeiro Odonto: 30 (19 conversas, 11 leads)\nClínica Sol - Google: 1` && toPhone().at(-1).text === sy.body.text,

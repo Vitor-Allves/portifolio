@@ -10,7 +10,7 @@ export const maxDuration = 60;
 
 /**
  * "Enviar resumo de hoje agora" of the lead notice (automação 17): today's
- * leads per client so far, to the WhatsApp saved in the rule; the 23:55
+ * leads per client so far, to the WhatsApp saved in the rule; the 06:00
  * summary still goes. { day: "ontem" }: the closing of yesterday, read again
  * now. Who manages the automations; audited.
  */

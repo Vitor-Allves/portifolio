@@ -307,7 +307,7 @@ function ConfigForm({
       {has("dailySummary") && (
         <label className="flex items-center gap-2 text-[13px] self-end pb-2">
           <input type="checkbox" checked={draft.dailySummary !== false} onChange={(e) => set({ dailySummary: e.target.checked })} className="accent-[var(--crm-accent)]" />
-          Resumo do fim do dia (23h55), por cliente
+          Resumo do dia (às 6h do dia seguinte), por cliente
         </label>
       )}
       {has("whatsappTo") && (

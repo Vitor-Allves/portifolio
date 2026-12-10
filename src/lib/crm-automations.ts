@@ -1141,22 +1141,25 @@ function clientLeadsLine(r: ClientLeads): string {
 }
 
 /**
- * Resumo do dia (asked by Vitor, dez/2026): at 23:55 (Brasília), by the
- * server's scheduler, today's leads of every client — Meta and Google
- * together, read right then — "Grupo Facility: 50 · Stephanie: 10 · …", in
- * the bell of the Gestores and, when the rule has a WhatsApp, there too (same
- * 24h-window rule as the notices). Once a day; part of automação 17
- * ("Resumo do fim do dia" in its settings).
+ * Resumo do dia (asked by Vitor, dez/2026): at 06:00 (Brasília), by the
+ * server's scheduler, the whole of the day before — every client's leads,
+ * Meta and Google together, read right then — "Grupo Facility: 50 ·
+ * Stephanie: 10 · …", in the bell of the Gestores and, when the rule has a
+ * WhatsApp, there too (same 24h-window rule as the notices). Once a day; part
+ * of automação 17 ("Resumo do dia" in its settings). It went at 23:55 of the
+ * same day until Vitor asked for 06:00 of the next ("quero que o resumo do
+ * dia chegue sempre às 06:00 do dia seguinte"): the day is over, an account
+ * in another time zone too, and Google has caught up on late conversions.
  */
 export async function sendDailyLeadSummary(): Promise<"sent" | "off" | "duplicada" | "failed"> {
   const cfg = await activeConfig("lead_cliente");
   if (!cfg || cfg.dailySummary === false) return "off";
   try {
-    const { rows, total, failed } = await todayLeadsByClient();
+    const day = shiftIsoDay(todayBr(), -1); // the day that just ended
+    const { rows, total, failed } = await todayLeadsByClient(day);
     const db = await getDb();
-    const day = todayBr();
     const dayLabel = `${day.slice(8, 10)}/${day.slice(5, 7)}`;
-    const title = total === 0 ? `Resumo de leads de ${dayLabel}: nenhum lead hoje` : `Resumo de leads de ${dayLabel}: ${total} ${total === 1 ? "lead" : "leads"}`;
+    const title = total === 0 ? `Resumo de leads de ${dayLabel}: nenhum lead` : `Resumo de leads de ${dayLabel}: ${total} ${total === 1 ? "lead" : "leads"}`;
     const body = [...rows.map(clientLeadsLine), ...(failed.length ? [`(sem ${failed.join(" e ")}: não respondeu agora)`] : [])].join("\n");
     // What went out, in the log — to check a summary against the Intelligence afterwards.
     console.info(`[automations] lead summary: ${[title, ...body.split("\n")].join(" · ")}`);
@@ -1308,7 +1311,7 @@ export async function sendLeadWhatsAppTest(): Promise<LeadWhatsAppOutcome> {
 /**
  * "Enviar resumo de hoje agora" (asked by Vitor, dez/2026: "como está o
  * resumo de hoje até o momento"): today's leads per client so far, to the
- * WhatsApp of the rule. Leaves the 23:55 summary alone (it still goes).
+ * WhatsApp of the rule. Leaves the 06:00 summary alone (it still goes).
  * "Enviar resumo de ontem" (yesterday: true — asked by Vitor after a summary
  * that came short, "quero um resumo corrigido do dia de hoje ainda, mesmo que
  * acabe o dia"): the whole of yesterday, read again now — also the closing

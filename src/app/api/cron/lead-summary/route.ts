@@ -6,7 +6,7 @@ export const runtime = "nodejs";
 // Reads today's leads of every ad account (Meta and Google).
 export const maxDuration = 60;
 
-/** Resumo do dia de leads por cliente (automação 17), at 23:55 Brasília by Vercel Cron (vercel.json). Needs CRON_SECRET. */
+/** Resumo do dia de leads por cliente (automação 17): the day before, at 06:00 Brasília by Vercel Cron (vercel.json). Needs CRON_SECRET. */
 export async function GET(req: NextRequest) {
   const denied = cronDenied(req, "Resumo de leads não configurado.");
   if (denied) return denied;
