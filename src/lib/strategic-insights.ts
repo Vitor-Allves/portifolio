@@ -36,6 +36,7 @@ import type { CampaignInsight } from "./meta-ads-types";
 import { sumTotals, ctr, cpc, cpm, costPerConversation, pctChange, type Totals } from "./metrics";
 import { formatCurrencyBRL, formatInteger, formatPercent, formatSignedPercent, formatShortDate } from "./format";
 import { objectiveGroup, OBJECTIVE_GROUP_LABEL, type ObjectiveGroup, type KpiId } from "./kpi-hierarchy";
+import { campaignLeads } from "./objective-groups";
 
 export type InsightEvidence = { label: string; value: string };
 
@@ -123,7 +124,7 @@ function campaignTotals(c: CampaignInsight): Totals {
     reach: c.reach,
     purchases: c.purchases,
     purchaseValue: c.purchaseValue,
-    leads: c.leads,
+    leads: campaignLeads(c),
     addToCart: c.addToCart,
     completeRegistrations: c.completeRegistrations,
     postEngagement: c.postEngagement,

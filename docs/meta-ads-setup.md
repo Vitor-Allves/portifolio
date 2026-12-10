@@ -181,6 +181,18 @@ alcançada não é um clique.
   recusar, não derruba o painel — o resultado aparece "Não disponível",
   nunca um número de outro tipo. O log do Vercel diz qual dos dois
   aconteceu (`[meta-ads] native results read` ou `... unavailable`).
+- **Leads de formulário** (pedido do Vitor, dez/2026: "esse número não está
+  entrando no Intelligence corretamente"): cada campanha de Geração de
+  leads conta o "Resultado" do Gerenciador — formulário da Meta, formulário
+  do site contado por conversão personalizada, "Contato", "Cadastro" ou
+  ligação —, campanha por campanha; a ação "lead" da Meta só quando a Meta
+  não manda o Resultado. Antes, valia a ação "lead", que só existe para o
+  evento padrão Lead: uma campanha de formulário do site com conversão
+  personalizada ficava de fora sempre que outra campanha do cliente tinha a
+  ação. Vale para os cartões, a tabela, a planilha, o PDF, o indicador
+  "Leads", o CRM e o resumo diário de leads. O log do Vercel mostra cada
+  campanha de leads cujo Resultado é diferente da ação "lead"
+  (`[meta-ads] lead campaign "…": Resultados N (tipo) · ação lead M`).
 - **Onde aparece:** os cartões "Resultados por objetivo" da Visão geral, as
   colunas "Resultado principal" e "Custo por resultado" de Campanhas, a
   planilha de campanhas (colunas Finalidade, Resultado e Custo por

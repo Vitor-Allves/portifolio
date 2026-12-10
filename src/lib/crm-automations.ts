@@ -978,11 +978,12 @@ const CLIENT_LEADS_EVERY_MINUTES = 5;
 let clientLeadsTriedAt = 0;
 /**
  * v: how the counts were made. When it changes (dez/2026: 2 = lead campaigns count Meta's own result;
- * 3 = the day asked is Brasília's date, not each account's "today"), the next check only takes the new
- * starting point — no burst of "new" leads that were already there.
+ * 3 = the day asked is Brasília's date, not each account's "today"; 4 = a lead campaign counts its
+ * "Resultados" first, as the Intelligence), the next check only takes the new starting point — no burst
+ * of "new" leads that were already there, and no silence while a lower count catches up.
  */
 type LeadWatch = { day: string; counts: Record<string, number>; v?: number };
-const LEAD_WATCH_VERSION = 3;
+const LEAD_WATCH_VERSION = 4;
 
 /**
  * 17. Lead novo de cliente (asked by Vitor, dez/2026): "Chegou lead —
