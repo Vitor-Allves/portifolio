@@ -121,6 +121,7 @@ function metaAds(url) {
   }
   if (q.get("level") === "campaign" && plain) {
     const delivering = range?.since?.startsWith("2026-08") ? camps : (CAMPAIGNS[node] ?? []);
+    const september = Boolean(range?.since?.startsWith("2026-09"));
     return [
       200,
       {
@@ -132,9 +133,15 @@ function metaAds(url) {
           clicks: String(c.clicks * f),
           inline_link_clicks: String(c.link * f),
           reach: String(c.reach * f),
-          actions: c.conversations === null ? [] : [{ action_type: CONVERSATION, value: String(c.conversations * f) }],
-          // Meta's own "Resultados" (only the followers campaign has them here).
+          actions: [
+            ...(c.conversations === null ? [] : [{ action_type: CONVERSATION, value: String(c.conversations * f) }]),
+            // Formulários preenchidos (dez/2026): in September the lead campaign also has Meta's "lead" action (5)
+            // and its own "Resultados" — 9 forms counted by a custom conversion of the site, the number that counts.
+            ...(c.id === "cmp-21" && september ? [{ action_type: "lead", value: "5" }] : []),
+          ],
+          // Meta's own "Resultados" (the followers campaign, and the lead campaign in September).
           ...(c.followers ? { results: [{ indicator: "actions:instagram_profile_follow", values: [{ value: String(c.followers * f) }] }] } : {}),
+          ...(c.id === "cmp-21" && september ? { results: [{ indicator: "actions:offsite_conversion.custom.555", values: [{ value: "9" }] }] } : {}),
         })),
       },
     ];

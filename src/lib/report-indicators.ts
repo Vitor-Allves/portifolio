@@ -15,6 +15,8 @@
 // form, and every server route alike.
 
 import { CAMPAIGN_COLUMN_OPTIONS, type CampaignColumnId } from "./client-permissions";
+import { campaignForms } from "./objective-groups";
+import type { CampaignInsight } from "./meta-ads-types";
 
 export type ReportType = "simplificado" | "tecnico";
 
@@ -78,6 +80,8 @@ export const SECONDARY_INDICATOR_IDS: CampaignColumnId[] = [
   "linkClicks",
   "conversations",
   "costPerConversation",
+  "forms",
+  "costPerForm",
   "cpc",
   "cpm",
   "reach",
@@ -189,6 +193,10 @@ const NULLABLE_FIELD_FOR_INDICATOR: Partial<Record<ReportIndicatorId, keyof Null
 
 /** "Indicador sem dado no período aparece desabilitado" (Parte 1) — true unless this id is one of the structurally-nullable fields AND every row in scope is null for it. A column that's merely always zero still "has data"; only a field the account/objective never reports at all (Pixel/CAPI not configured, non-messaging objective, …) counts as unavailable. */
 export function hasDataForIndicator(id: ReportIndicatorId, campaigns: readonly NullableIndicatorRow[]): boolean {
+  // Formulários preenchidos: read from what each campaign is for (objective-groups.ts), not one raw field.
+  if (id === "forms" || id === "costPerForm") {
+    return campaigns.length === 0 || campaigns.some((c) => campaignForms(c as unknown as CampaignInsight) !== null);
+  }
   const field = NULLABLE_FIELD_FOR_INDICATOR[id];
   if (!field) return true;
   if (campaigns.length === 0) return true;

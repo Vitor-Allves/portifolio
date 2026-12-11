@@ -38,7 +38,7 @@ const json = async (r) => ({ status: r.status(), body: await r.json().catch(() =
 const { api: vitor } = await login(browser, "vitor", { open: false }); // Gestor
 const { api: joao, ctx: joaoCtx } = await login(browser, "joao", { open: false }); // Comercial
 const { api: maria } = await login(browser, "maria", { open: false }); // Marketing
-const { api: admin } = await login(browser, "admin", { open: false }); // administrador geral
+const { api: admin, ctx: adminCtx } = await login(browser, "admin", { open: false }); // administrador geral
 const D = (q = "") => `${BASE}/api/meta-ads/campaigns/?since=2026-11-01&until=2026-11-30${q}`;
 const calls = () =>
   fs.existsSync(path.join(FAKE_GRAPH_DIR, "gads.jsonl"))
@@ -326,7 +326,7 @@ await j.goto(`${BASE}/intelligence/`);
 await j.getByText("Conversões (Google)").first().waitFor();
 await joaoTopTerms;
 ok((await j.getByText(/Público por idade|Público por gênero|Distribuição por plataforma|Melhores horários do período/).count()) === 0, "Google only: no empty Meta audience, distribution or hours blocks");
-ok((await j.getByText(/^(Conversa iniciada|Alcance|Cliques no link)/).count()) === 0, "…no Meta indicators or chart tabs");
+ok((await j.getByText(/^(Conversa iniciada|Formulários preenchidos|Alcance|Cliques no link)/).count()) === 0, "…no Meta indicators or chart tabs");
 const evolution = j.getByRole("group", { name: "Selecionar métrica", exact: true });
 ok(await evolution.getByRole("button", { name: "Conversões (Google)" }).isVisible(), "…and Google's conversions as a line in Evolução");
 await j.getByRole("region", { name: "O que mais trouxe contatos no Google" }).waitFor({ state: "detached" });
@@ -335,7 +335,7 @@ ok(await j.getByRole("region", { name: "Dispositivos (Google)" }).isVisible(), "
 await shot(j, "intelligence-so-google-visao-geral");
 await j.getByRole("navigation", { name: "Navegação principal" }).getByRole("button", { name: /Campanhas/ }).click();
 await j.getByText("Pesquisa Clínica").first().waitFor();
-ok((await j.getByRole("columnheader", { name: /Conversa iniciada|Alcance|Cliques no link/ }).count()) === 0, "Campanhas: no Meta-only columns");
+ok((await j.getByRole("columnheader", { name: /Conversa iniciada|Formulários preenchidos|Alcance|Cliques no link/ }).count()) === 0, "Campanhas: no Meta-only columns");
 ok((await j.getByText(/^Conjuntos|^Melhores anúncios/).count()) === 0, "…no empty ad set and ad lists");
 ok(joaoErrors.length === 0, `no page errors (${joaoErrors.join(" | ")})`);
 
@@ -473,6 +473,49 @@ ok(
   (await sql(`SELECT array_to_string(account_ids, ',') FROM crm_media_syncs WHERE client_access_id = 'ca-both'`)) === "act_111,gads_1111111111",
   "the reading keeps both accounts"
 );
+
+// ---- Formulários preenchidos, apart from the conversations (asked by Vitor, dez/2026) ----
+// September, Clínica Sol: "Cadastros Sol" (a lead campaign) started 27 conversations and brought 9 site forms
+// (Meta's "Resultados", a custom conversion — Meta's "lead" action says 5); R$ 270 invested.
+const sepFilters = { ...filters("meta"), accountIds: ["act_222"], period: { kind: "custom", range: { since: "2026-09-01", until: "2026-09-30" } } };
+const sepCsv = async (kind) => {
+  const res = await admin.post(`${BASE}/api/analise/reports/csv/`, { data: { kind, filters: sepFilters } });
+  return (await res.text()).replace(/^\uFEFF/, "").split("\n").map(cells);
+};
+let sep = await sepCsv("campaigns");
+let sh = sep[0];
+let sol = sep.find((l) => l[0] === "Cadastros Sol");
+ok(
+  sh.includes("Formulários preenchidos") && sh.includes("Custo por formulário") && sol[sh.indexOf("Formulários preenchidos")] === "9" && sol[sh.indexOf("Conversa iniciada")] === "27",
+  `planilha: forms in their own column, apart from the conversations (${sh.join("|")} / ${sol?.join("|")})`
+);
+ok(sol[sh.indexOf("Custo por formulário")].replace(/\s/g, " ") === "R$ 30,00", "…and their cost (R$ 270 ÷ 9)");
+sep = await sepCsv("account-summary");
+sh = sep[0];
+ok(sep[1][sh.indexOf("Formulários preenchidos")] === "9", "…in the resumo por conta too");
+const sepPdf = async (reportVersion) =>
+  (await admin.post(`${BASE}/api/analise/reports/pdf/`, { data: { title: "Relatório", filters: sepFilters, reportType: "detailed", reportVersion } })).status();
+ok((await sepPdf("tecnico")) === 200 && (await sepPdf("simplificado")) === 200, "PDF with forms leading (Técnico and Simplificado)");
+{
+  const formsCtx = adminCtx;
+  await formsCtx.addInitScript((saved) => localStorage.setItem("legado-analise-filters-v1", saved), JSON.stringify({ ...sepFilters, accountFilter: ["act_222"], campaignFilter: null, adSetFilter: null, objectiveFilter: null, statusFilter: null, platformFilter: "meta", compare: false }));
+  const fp = await formsCtx.newPage();
+  fp.setDefaultTimeout(60_000);
+  const formsErrors = [];
+  fp.on("pageerror", (e) => formsErrors.push(e.message));
+  await fp.goto(`${BASE}/intelligence/`);
+  // A KPI card: the box around its "O que é …" button.
+  const card = (label) => fp.getByRole("button", { name: `O que é ${label}`, exact: true }).locator('xpath=ancestor::div[contains(@class,"rounded-2xl")][1]');
+  await card("Formulários preenchidos").getByText("9", { exact: true }).waitFor();
+  ok(await card("Custo/Formulário").getByText("R$ 30,00").isVisible(), "Visão geral: Formulários preenchidos 9 and Custo/Formulário R$ 30,00");
+  ok(await card("Conversa iniciada").getByText("27", { exact: true }).isVisible(), "…and the conversations apart (27)");
+  await shot(fp, "intelligence-formularios-visao-geral");
+  await fp.getByRole("navigation", { name: "Navegação principal" }).getByRole("button", { name: /Campanhas/ }).click();
+  await fp.getByRole("columnheader", { name: /Formulários preenchidos/ }).waitFor();
+  ok(await fp.getByRole("columnheader", { name: /Custo por formulário/ }).isVisible(), "Campanhas: Formulários preenchidos and Custo por formulário columns");
+  await shot(fp, "intelligence-formularios-campanhas");
+  ok(formsErrors.length === 0, `no page errors (${formsErrors.join(" | ")})`);
+}
 
 await browser.close();
 await closeDb();

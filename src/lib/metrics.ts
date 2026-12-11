@@ -9,7 +9,7 @@
 
 import type { CampaignInsight, DailyMetrics } from "./meta-ads-types";
 import { isGoogleObjective } from "./ad-platforms";
-import { campaignLeads } from "./objective-groups";
+import { campaignForms, campaignLeads } from "./objective-groups";
 
 export type Totals = {
   spend: number;
@@ -48,6 +48,12 @@ export type Totals = {
   // simply don't have it.
   googleConversions?: number | null;
   googleConversionsValue?: number | null;
+  // "Formulários preenchidos" (objective-groups.ts, campaignForms) and the
+  // spend of the campaigns that report them — what "Custo por formulário"
+  // divides, never the spend of message or reach campaigns beside them.
+  // Optional: rows that can't tell (ad sets, ads, older saved totals) have none.
+  forms?: number | null;
+  formsSpend?: number;
 };
 
 /** null only when every row in scope is itself null (the metric never applies to anything selected) — otherwise sums whatever rows do report it, treating a null row as "contributes nothing" rather than "poisons the whole total". */
@@ -90,7 +96,46 @@ export function sumTotals(campaigns: CampaignInsight[]): Totals {
       campaigns.map((c) => ({ googleConversionsValue: c.googleConversionsValue ?? null })),
       "googleConversionsValue"
     ),
+    ...sumForms(campaigns),
   };
+}
+
+function sumForms(campaigns: CampaignInsight[]): { forms: number | null; formsSpend: number } {
+  let forms: number | null = null;
+  let formsSpend = 0;
+  for (const c of campaigns) {
+    const n = campaignForms(c);
+    if (n === null) continue;
+    forms = (forms ?? 0) + n;
+    formsSpend += c.spend;
+  }
+  return { forms, formsSpend };
+}
+
+/**
+ * Custo por formulário = investimento das campanhas que trazem formulário ÷
+ * formulários preenchidos. A single campaign's row: its own spend. null when
+ * nothing reports forms or there were none.
+ */
+export function costPerForm(totals: Pick<Totals, "spend" | "forms" | "formsSpend">): number | null {
+  const forms = totals.forms ?? null;
+  if (forms === null || forms <= 0) return null;
+  return (totals.formsSpend ?? totals.spend) / forms;
+}
+
+/** Formulários preenchidos of any row: a campaign's own (campaignForms), a sum's `forms`; null for rows that can't tell (ad sets, ads). */
+export function formsOfRow(row: Totals | CampaignInsight): number | null {
+  if ("campaignId" in row && "objective" in row) return campaignForms(row);
+  return (row as Totals).forms ?? null;
+}
+
+/** Custo por formulário of any row: a campaign's own spend over its forms, a sum's costPerForm. */
+export function costPerFormOfRow(row: Totals | CampaignInsight): number | null {
+  if ("campaignId" in row && "objective" in row) {
+    const forms = campaignForms(row);
+    return forms !== null && forms > 0 ? row.spend / forms : null;
+  }
+  return costPerForm(row as Totals);
 }
 
 /** CTR = cliques ÷ impressões × 100. null only when impressions is 0 (the ratio has no denominator, not "0%"). */

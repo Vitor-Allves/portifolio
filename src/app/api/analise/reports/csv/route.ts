@@ -7,7 +7,7 @@ import { resolveRecipient, isRecipientError, buildAllowedColumns, applyHiddenFil
 import { resolveReportClients } from "@/lib/client-access";
 import { objectiveLabel, statusLabel, ctaLabel, qualityRankingLabel } from "@/lib/campaign-labels";
 import { formatCurrencyBRL, formatDecimalCount, formatInteger, formatPercent } from "@/lib/format";
-import { ctr, cpc, cpm, costPerConversation, costPerGoogleConversion, googleRoas, roas, sumTotals, type Totals } from "@/lib/metrics";
+import { ctr, cpc, cpm, costPerConversation, costPerFormOfRow, costPerGoogleConversion, formsOfRow, googleRoas, roas, sumTotals, type Totals } from "@/lib/metrics";
 import { PLATFORM_LABEL, platformOfAccount } from "@/lib/ad-platforms";
 import { rowsToCsv } from "@/lib/csv";
 import { getGoogleSearchInsights } from "@/lib/google-ads";
@@ -75,6 +75,14 @@ function metricCell(id: CampaignColumnId, totals: Totals): string | null {
       const v = costPerConversation(totals);
       return v === null ? "—" : formatCurrencyBRL(v);
     }
+    case "forms": {
+      const v = formsOfRow(totals);
+      return v === null ? "Não disponível" : formatInteger(v);
+    }
+    case "costPerForm": {
+      const v = costPerFormOfRow(totals);
+      return v === null ? "—" : formatCurrencyBRL(v);
+    }
     case "ctr": {
       const v = ctr(totals);
       return v === null ? "—" : formatPercent(v);
@@ -127,6 +135,8 @@ const METRIC_COLUMN_LABELS: Partial<Record<CampaignColumnId, string>> = {
   linkClicks: "Cliques no link",
   conversations: "Conversa iniciada",
   costPerConversation: "Custo por conversa iniciada",
+  forms: "Formulários preenchidos",
+  costPerForm: "Custo por formulário",
   ctr: "CTR",
   cpc: "CPC",
   cpm: "CPM",
@@ -169,7 +179,7 @@ function googleMetricIds(rows: CampaignInsight[], allowed: AllowedColumns): Camp
 function shareCell(v: number | null | undefined): string {
   return v === null || v === undefined ? "—" : formatPercent(v);
 }
-const META_ONLY_IDS = new Set<CampaignColumnId>(["reach", "linkClicks", "conversations", "costPerConversation", "purchases", "purchaseValue", "roas", "leads", "addToCart", "completeRegistrations", "postEngagement", "videoViews", "videoCompletions", "outboundClicks", "uniqueClicks", "estimatedAdRecallers"]);
+const META_ONLY_IDS = new Set<CampaignColumnId>(["reach", "linkClicks", "conversations", "costPerConversation", "forms", "costPerForm", "purchases", "purchaseValue", "roas", "leads", "addToCart", "completeRegistrations", "postEngagement", "videoViews", "videoCompletions", "outboundClicks", "uniqueClicks", "estimatedAdRecallers"]);
 const isGoogleRow = (accountId: string) => platformOfAccount(accountId) === "google";
 function metaFirst<T extends { accountId: string }>(rows: T[]): T[] {
   return [...rows.filter((r) => !isGoogleRow(r.accountId)), ...rows.filter((r) => isGoogleRow(r.accountId))];
@@ -183,8 +193,8 @@ const EXTRA_CONVERSION_IDS: CampaignColumnId[] = ["purchases", "purchaseValue", 
 // never safe to sum into a "resumo por conta" total, and this CSV
 // architecture has no per-row-only column path that bypasses Totals.
 const EXTRA_ENGAGEMENT_IDS: CampaignColumnId[] = ["postEngagement", "videoViews", "videoCompletions", "outboundClicks", "uniqueClicks", "estimatedAdRecallers"];
-const CAMPAIGN_METRIC_IDS: CampaignColumnId[] = ["spend", "impressions", "clicks", "linkClicks", "conversations", "costPerConversation", "ctr", "cpc", "cpm", "reach", ...EXTRA_CONVERSION_IDS, ...EXTRA_ENGAGEMENT_IDS];
-const ACCOUNT_SUMMARY_METRIC_IDS: CampaignColumnId[] = ["spend", "impressions", "clicks", "linkClicks", "conversations", "costPerConversation", "ctr", "cpc", "cpm", ...EXTRA_CONVERSION_IDS, ...EXTRA_ENGAGEMENT_IDS];
+const CAMPAIGN_METRIC_IDS: CampaignColumnId[] = ["spend", "impressions", "clicks", "linkClicks", "conversations", "costPerConversation", "forms", "costPerForm", "ctr", "cpc", "cpm", "reach", ...EXTRA_CONVERSION_IDS, ...EXTRA_ENGAGEMENT_IDS];
+const ACCOUNT_SUMMARY_METRIC_IDS: CampaignColumnId[] = ["spend", "impressions", "clicks", "linkClicks", "conversations", "costPerConversation", "forms", "costPerForm", "ctr", "cpc", "cpm", ...EXTRA_CONVERSION_IDS, ...EXTRA_ENGAGEMENT_IDS];
 
 // Ids whose Totals field is null purely when the account/objective never
 // reports that feature at all (Pixel/CAPI not configured, non-messaging
@@ -195,6 +205,7 @@ const ACCOUNT_SUMMARY_METRIC_IDS: CampaignColumnId[] = ["spend", "impressions", 
 // column, showing "—" per row like everywhere else in the app.
 const STRUCTURAL_NULLABLE_IDS: CampaignColumnId[] = [
   "conversations",
+  "forms",
   "purchases",
   "purchaseValue",
   "leads",
@@ -212,6 +223,8 @@ function structuralRawValue(id: CampaignColumnId, totals: Totals): number | null
   switch (id) {
     case "conversations":
       return totals.conversations;
+    case "forms":
+      return formsOfRow(totals);
     case "purchases":
       return totals.purchases;
     case "purchaseValue":

@@ -10,7 +10,8 @@
 // Pure: no PDF, no fetching.
 
 import { primaryKpiIds, type KpiId } from "./kpi-hierarchy";
-import { resultsByObjectiveGroup } from "./objective-groups";
+import { campaignForms, objectiveGroupOf, resultsByObjectiveGroup } from "./objective-groups";
+import { costPerForm, sumTotals } from "./metrics";
 import type { CampaignInsight } from "./meta-ads-types";
 
 export type SimplifiedHeadline = {
@@ -18,6 +19,8 @@ export type SimplifiedHeadline = {
   result: KpiId | null;
   /** Mixed objectives with message campaigns and "Conversa iniciada" ticked: their conversations and cost, as cards. */
   conversations: { value: number; cost: number | null } | null;
+  /** Mixed objectives with form campaigns and "Formulários preenchidos" ticked: their forms and cost, as cards (dez/2026). */
+  forms: { value: number; cost: number | null } | null;
 };
 
 export function simplifiedHeadline(campaigns: CampaignInsight[], isAllowed: (id: KpiId) => boolean): SimplifiedHeadline {
@@ -28,8 +31,15 @@ export function simplifiedHeadline(campaigns: CampaignInsight[], isAllowed: (id:
       messages && messages.value !== null && messages.value > 0 && isAllowed("conversations")
         ? { value: messages.value, cost: isAllowed("costPerConversation") ? messages.costPerResult : null }
         : null;
-    return { result: null, conversations };
+    // The form campaigns' forms, as in the Visão geral (metrics.ts: forms and their own spend).
+    const formCampaigns = campaigns.filter((c) => objectiveGroupOf(c) === "leads" && campaignForms(c) !== null);
+    const formTotals = sumTotals(formCampaigns);
+    const forms =
+      formCampaigns.length > 0 && (formTotals.forms ?? 0) > 0 && isAllowed("forms")
+        ? { value: formTotals.forms ?? 0, cost: isAllowed("costPerForm") ? costPerForm(formTotals) : null }
+        : null;
+    return { result: null, conversations, forms };
   }
-  if (groups[0]?.group === "messages" && isAllowed("conversations")) return { result: "conversations", conversations: null };
-  return { result: primaryKpiIds(campaigns).find((id) => id !== "spend" && isAllowed(id)) ?? null, conversations: null };
+  if (groups[0]?.group === "messages" && isAllowed("conversations")) return { result: "conversations", conversations: null, forms: null };
+  return { result: primaryKpiIds(campaigns).find((id) => id !== "spend" && isAllowed(id)) ?? null, conversations: null, forms: null };
 }

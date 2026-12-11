@@ -8,6 +8,7 @@
 
 import type { CampaignInsight } from "./meta-ads-types";
 import { isGoogleObjective } from "./ad-platforms";
+import { campaignForms, objectiveGroupOf } from "./objective-groups";
 
 export type KpiId =
   | "spend"
@@ -16,6 +17,8 @@ export type KpiId =
   | "linkClicks"
   | "conversations"
   | "costPerConversation"
+  | "forms"
+  | "costPerForm"
   | "ctr"
   | "cpc"
   | "cpm"
@@ -26,6 +29,8 @@ export type KpiId =
 const GENERAL_PRIMARY: KpiId[] = ["spend", "impressions", "clicks", "reach"];
 // Only Google Ads campaigns in view (any channel): their own conversions lead.
 const GOOGLE_PRIMARY: KpiId[] = ["googleConversions", "costPerGoogleConversion", "clicks", "spend"];
+// Only form campaigns in view (objective-groups.ts: lead campaigns that count forms): the forms lead.
+const FORMS_PRIMARY: KpiId[] = ["forms", "costPerForm", "ctr", "spend"];
 
 // Meta's raw objective strings (see campaign-labels.ts's OBJECTIVE_LABELS
 // for the same set) grouped by what they're actually optimizing for.
@@ -71,6 +76,8 @@ const OBJECTIVE_PRIMARY: Record<string, KpiId[]> = {
 export function primaryKpiIds(campaigns: CampaignInsight[]): KpiId[] {
   const objectives = new Set(campaigns.map((c) => c.objective).filter((o): o is string => o !== null));
   if (objectives.size > 0 && [...objectives].every(isGoogleObjective)) return GOOGLE_PRIMARY;
+  // What the campaigns are FOR, not the raw objective: only form campaigns → their forms first.
+  if (campaigns.length > 0 && campaigns.every((c) => objectiveGroupOf(c) === "leads" && campaignForms(c) !== null)) return FORMS_PRIMARY;
   if (objectives.size !== 1) return GENERAL_PRIMARY;
   const [objective] = objectives;
   return OBJECTIVE_PRIMARY[objective] ?? GENERAL_PRIMARY;

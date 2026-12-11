@@ -13,6 +13,7 @@ import {
   cpc,
   cpm,
   costPerConversation,
+  costPerForm,
   costPerGoogleConversion,
   pctChange,
   aggregateDailyByDate,
@@ -79,7 +80,7 @@ const fadeUp: Variants = {
 
 const NONE_KEY = OBJECTIVE_NONE_KEY;
 
-const META_ONLY_KPIS = new Set<KpiId>(["conversations", "costPerConversation", "reach", "linkClicks"]);
+const META_ONLY_KPIS = new Set<KpiId>(["conversations", "costPerConversation", "forms", "costPerForm", "reach", "linkClicks"]);
 
 /** Restores a previous session's Plataforma choice (anything unknown reads as "Meta + Google"). */
 function restorePlatform(value: unknown, setter: (next: PlatformFilter) => void) {
@@ -1054,6 +1055,44 @@ export default function Dashboard({
       sparkline: sparklineFor(metaDailyFiltered, "costPerConversation"),
       tooltip:
         "Custo por conversa iniciada = investimento total ÷ total de conversas iniciadas válidas (onsite_conversion.messaging_conversation_started_7d), usando apenas o investimento do mesmo escopo filtrado.",
+    },
+    // Formulários preenchidos, apart from the conversations (asked by Vitor, dez/2026) — objective-groups.ts, campaignForms.
+    {
+      id: "forms",
+      label: googleInView ? "Formulários preenchidos (Meta)" : "Formulários preenchidos",
+      value: totals.forms === null || totals.forms === undefined ? "Não disponível" : formatInteger(totals.forms),
+      unavailableReason:
+        totals.forms === null || totals.forms === undefined ? "Nenhuma campanha filtrada traz formulário (campanhas de mensagens contam conversas, não formulários)." : undefined,
+      delta:
+        compare && !isPending && totals.forms != null
+          ? comparisonTotals
+            ? comparisonTotals.forms == null
+              ? null
+              : pctChange(totals.forms, comparisonTotals.forms)
+            : null
+          : undefined,
+      deltaPolarity: "higher-better",
+      tooltip:
+        "Formulários preenchidos: nas campanhas de geração de leads, o “Resultado” do Gerenciador de Anúncios (formulário da própria Meta ou do site, pelo evento Lead ou por uma conversão personalizada); nas demais, a ação “lead” da Meta. Campanhas de mensagens ficam de fora — o contato delas é a conversa iniciada.",
+    },
+    {
+      id: "costPerForm",
+      label: googleInView ? "Custo/Formulário (Meta)" : "Custo/Formulário",
+      value: costPerForm(totals) === null ? "—" : formatCurrencyBRL(costPerForm(totals)!),
+      unavailableReason:
+        costPerForm(totals) === null ? (totals.forms == null ? "Formulários preenchidos não disponível para os filtros atuais" : "Sem formulários preenchidos no período") : undefined,
+      delta:
+        compare && !isPending && costPerForm(totals) !== null
+          ? comparisonTotals
+            ? (() => {
+                const prev = costPerForm(comparisonTotals);
+                return prev === null ? null : pctChange(costPerForm(totals)!, prev);
+              })()
+            : null
+          : undefined,
+      deltaPolarity: "lower-better",
+      tooltip:
+        "Custo por formulário = investimento das campanhas que trazem formulário ÷ formulários preenchidos. O investimento das campanhas de mensagens, tráfego ou alcance ao lado não entra na conta.",
     },
     {
       id: "ctr",

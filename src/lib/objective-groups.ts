@@ -218,6 +218,27 @@ export function campaignLeads(c: ResultRow): number | null {
   return c.leads;
 }
 
+/** Lead campaigns that count calls, not forms. */
+const CALL_GOALS = new Set(["QUALITY_CALL", "MEANINGFUL_CALL_ATTEMPT"]);
+
+/**
+ * "Formulários preenchidos" of a campaign — apart from "Conversa iniciada"
+ * (asked by Vitor, dez/2026: "para ter diferença ali o que é conversa
+ * iniciada, o que é formulário preenchido"). A lead campaign counts its
+ * leads as Ads Manager shows them (campaignLeads: Meta's own form or the
+ * site's, by the Lead event or a custom conversion), except one that counts
+ * calls; any other campaign, Meta's "lead" action (a site form reached from a
+ * traffic campaign, say). Never a message campaign: its contacts are the
+ * conversations. null = nothing in this campaign reports forms.
+ */
+export function campaignForms(c: ResultRow): number | null {
+  if (isGoogleObjective(c.objective)) return null;
+  const group = objectiveGroupOf(c);
+  if (group === "messages") return null;
+  if (group === "leads") return c.optimizationGoal && CALL_GOALS.has(c.optimizationGoal) ? null : campaignLeads(c);
+  return c.leads;
+}
+
 function sumOrNull(values: (number | null | undefined)[]): number | null {
   let seen = false;
   let total = 0;

@@ -4,8 +4,9 @@
 // counts what Ads Manager shows as its "Resultados", campaign by campaign; the
 // "lead" action only when Meta didn't send that. Pure: no database, no server.
 import assert from "node:assert/strict";
-import { campaignLeads, groupResult, resultsByObjectiveGroup } from "../../src/lib/objective-groups";
-import { sumTotals } from "../../src/lib/metrics";
+import { campaignForms, campaignLeads, groupResult, resultsByObjectiveGroup } from "../../src/lib/objective-groups";
+import { costPerForm, costPerFormOfRow, formsOfRow, sumTotals } from "../../src/lib/metrics";
+import { primaryKpiIds } from "../../src/lib/kpi-hierarchy";
 
 const base = {
   campaignName: "x", accountId: "act_1", accountName: "Conta", status: "ACTIVE", spend: 0, impressions: 1000, clicks: 50, linkClicks: 30, reach: 500,
@@ -58,5 +59,42 @@ console.log("ok — a lead-objective campaign that optimizes conversations keeps
 assert.equal(sumTotals([instantForm, siteForm, messages]).leads, 17);
 assert.equal(sumTotals([camp({ campaignId: "t1", objective: "OUTCOME_TRAFFIC", optimizationGoal: "LINK_CLICKS" })]).leads, null);
 console.log("ok — the Leads indicator: 10 + 5 + 2 = 17; nothing that reports leads: não disponível");
+
+// ---- Formulários preenchidos, apart from the conversations (asked by Vitor, dez/2026) ----
+assert.equal(campaignForms(instantForm), 10);
+assert.equal(campaignForms(siteForm), 5);
+assert.equal(campaignForms(moreAction), 10);
+console.log("ok — a form campaign's forms: its Resultados (Meta's form 10, the site's 5)");
+
+const calls = camp({ campaignId: "k1", objective: "OUTCOME_LEADS", optimizationGoal: "QUALITY_CALL", spend: 50, nativeResult: { value: 3, indicator: "actions:click_to_call_call_confirm" } });
+assert.equal(campaignForms(calls), null);
+assert.equal(campaignForms(messages), null);
+console.log("ok — calls aren't forms; a message campaign's contacts are its conversations, never forms (even with a \"lead\" action)");
+
+const trafficWithLead = camp({ campaignId: "t2", objective: "OUTCOME_TRAFFIC", optimizationGoal: "LANDING_PAGE_VIEWS", spend: 80, leads: 2 });
+assert.equal(campaignForms(trafficWithLead), 2);
+console.log("ok — a traffic campaign to a site with a form: Meta's \"lead\" action (2)");
+
+const mix = [instantForm, siteForm, messages, calls, trafficWithLead];
+const t = sumTotals(mix);
+assert.equal(t.forms, 17);
+assert.equal(t.formsSpend, 300 + 200 + 80);
+assert.equal(costPerForm(t), 580 / 17);
+assert.equal(t.conversations, 40);
+console.log("ok — the indicator: 10 + 5 + 2 = 17 forms, cost over the form campaigns' own spend (R$ 580), conversations apart (40)");
+
+assert.equal(sumTotals([messages]).forms, null);
+assert.equal(costPerForm(sumTotals([messages])), null);
+console.log("ok — only message campaigns: não disponível");
+
+assert.equal(formsOfRow(siteForm), 5);
+assert.equal(costPerFormOfRow(siteForm), 40);
+assert.equal(formsOfRow(t), 17);
+console.log("ok — one campaign's row (5, R$ 40) and a sum's row (17)");
+
+assert.deepEqual(primaryKpiIds([instantForm, siteForm]), ["forms", "costPerForm", "ctr", "spend"]);
+assert.notDeepEqual(primaryKpiIds([instantForm, messages]).slice(0, 2), ["forms", "costPerForm"]);
+assert.notDeepEqual(primaryKpiIds([calls]).slice(0, 2), ["forms", "costPerForm"]);
+console.log("ok — only form campaigns: Formulários preenchidos and its cost lead the Visão geral; mixed or calls: not");
 
 console.log("LEAD RESULTS PASSED");
