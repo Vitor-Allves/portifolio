@@ -193,6 +193,21 @@ alcançada não é um clique.
   "Leads", o CRM e o resumo diário de leads. O log do Vercel mostra cada
   campanha de leads cujo Resultado é diferente da ação "lead"
   (`[meta-ads] lead campaign "…": Resultados N (tipo) · ação lead M`).
+- **Formulários preenchidos** (pedido do Vitor, dez/2026: "para ter
+  diferença ali o que é conversa iniciada, o que é formulário preenchido"):
+  indicador próprio, ao lado de "Conversa iniciada", com "Custo por
+  formulário" (`forms` e `costPerForm`; `campaignForms` em
+  `src/lib/objective-groups.ts`). Conta, em cada campanha de geração de
+  leads, o Resultado do Gerenciador (formulário da Meta ou do site, pelo
+  evento Lead ou por conversão personalizada) — menos as que contam
+  ligações —, e nas demais a ação "lead" da Meta; campanha de mensagens
+  nunca entra (o contato dela é a conversa). O custo divide só o
+  investimento das campanhas que trazem formulário. Aparece nos cartões da
+  Visão geral (em destaque quando só há campanhas de formulário), nas
+  colunas de Campanhas, na planilha (campanhas e resumo por conta), no PDF
+  (Técnico e Simplificado) e na lista de colunas que dá para esconder por
+  cliente. Não tem série por dia (vem do Resultado de cada campanha no
+  período), então não tem linha no gráfico de evolução.
 - **Onde aparece:** os cartões "Resultados por objetivo" da Visão geral, as
   colunas "Resultado principal" e "Custo por resultado" de Campanhas, a
   planilha de campanhas (colunas Finalidade, Resultado e Custo por

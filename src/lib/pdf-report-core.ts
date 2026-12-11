@@ -54,6 +54,9 @@ import {
   cpc,
   cpm,
   costPerConversation,
+  costPerForm,
+  costPerFormOfRow,
+  formsOfRow,
   costPerGoogleConversion,
   frequency,
   roas,
@@ -425,6 +428,8 @@ const METRIC_DEFS: Record<KpiId, MetricColDef> = {
   cpc: { id: "cpc", label: "CPC", format: formatCurrencyBRL, unavailableText: "—", value: (t) => cpc(t) },
   conversations: { id: "conversations", label: "Conversa iniciada", format: formatInteger, unavailableText: "Não disponível", value: (t) => t.conversations },
   costPerConversation: { id: "costPerConversation", label: "Custo/conversa", format: formatCurrencyBRL, unavailableText: "—", value: (t) => costPerConversation(t) },
+  forms: { id: "forms", label: "Formulários preenchidos", format: formatInteger, unavailableText: "Não disponível", value: (t) => formsOfRow(t) },
+  costPerForm: { id: "costPerForm", label: "Custo/formulário", format: formatCurrencyBRL, unavailableText: "—", value: (t) => costPerFormOfRow(t) },
   googleConversions: { id: "googleConversions", label: "Conversões (Google)", format: formatDecimalCount, unavailableText: "Não disponível", value: (t) => t.googleConversions ?? null },
   costPerGoogleConversion: { id: "costPerGoogleConversion", label: "Custo/conversão (Google)", format: formatCurrencyBRL, unavailableText: "—", value: (t) => costPerGoogleConversion(t) },
 };
@@ -449,6 +454,8 @@ function isAllowed(allowed: AllowedColumns, id: CampaignColumnId): boolean {
 const STRUCTURAL_GATE: Partial<Record<CampaignColumnId, (t: Totals) => boolean>> = {
   conversations: (t) => t.conversations !== null,
   costPerConversation: (t) => t.conversations !== null,
+  forms: (t) => (t.forms ?? null) !== null,
+  costPerForm: (t) => (t.forms ?? null) !== null,
   googleConversions: (t) => (t.googleConversions ?? null) !== null,
   costPerGoogleConversion: (t) => (t.googleConversions ?? null) !== null,
   purchases: (t) => t.purchases !== null,
@@ -505,6 +512,8 @@ const KPI_DEFS: KpiDef[] = [
   { id: "linkClicks", label: "Cliques no link", polarity: "higher-better", isPercent: false, value: (t) => t.linkClicks, format: formatInteger },
   { id: "conversations", label: "Conversa iniciada", polarity: "higher-better", isPercent: false, value: (t) => t.conversations, format: formatInteger },
   { id: "costPerConversation", label: "Custo por conversa", polarity: "lower-better", isPercent: false, value: (t) => costPerConversation(t), format: formatCurrencyBRL },
+  { id: "forms", label: "Formulários preenchidos", polarity: "higher-better", isPercent: false, value: (t) => t.forms ?? null, format: formatInteger },
+  { id: "costPerForm", label: "Custo por formulário", polarity: "lower-better", isPercent: false, value: (t) => costPerForm(t), format: formatCurrencyBRL },
   { id: "ctr", label: "CTR", polarity: "higher-better", isPercent: true, value: (t) => ctr(t), format: (n) => formatPercent(n) },
   { id: "cpc", label: "CPC", polarity: "lower-better", isPercent: false, value: (t) => cpc(t), format: formatCurrencyBRL },
   { id: "cpm", label: "CPM", polarity: "lower-better", isPercent: false, value: (t) => cpm(t), format: formatCurrencyBRL },
@@ -520,7 +529,7 @@ const EXTRA_CONVERSION_KPI_DEFS: KpiDef[] = [
   { id: "purchases", label: "Compras", polarity: "higher-better", isPercent: false, value: (t) => t.purchases, format: formatInteger },
   { id: "purchaseValue", label: "Valor de compra", polarity: "higher-better", isPercent: false, value: (t) => t.purchaseValue, format: formatCurrencyBRL },
   { id: "roas", label: "ROAS", polarity: "higher-better", isPercent: false, value: (t) => roas(t), format: (n) => `${n.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}x` },
-  { id: "leads", label: "Leads", polarity: "higher-better", isPercent: false, value: (t) => t.leads, format: formatInteger },
+  { id: "leads", label: "Leads (Pixel/CAPI)", polarity: "higher-better", isPercent: false, value: (t) => t.leads, format: formatInteger },
   { id: "addToCart", label: "Adicionar ao carrinho", polarity: "higher-better", isPercent: false, value: (t) => t.addToCart, format: formatInteger },
   { id: "completeRegistrations", label: "Cadastro completo", polarity: "higher-better", isPercent: false, value: (t) => t.completeRegistrations, format: formatInteger },
 ];
@@ -908,9 +917,15 @@ function derivedDailySeries(
         return d.googleConversions ?? 0;
       case "costPerGoogleConversion":
         return d.googleConversions && d.googleConversions > 0 ? d.spend / d.googleConversions : 0;
+      case "forms":
+      case "costPerForm":
+        return null; // read per campaign (Meta's "Resultados"), never per day
     }
   });
 }
+
+/** KPIs with no day-by-day series (derivedDailySeries gives only nulls): never the line of a trend chart. */
+const NO_DAILY_SERIES = new Set<KpiId>(["reach", "forms", "costPerForm"]);
 
 const KPI_LABEL: Record<KpiId, string> = {
   spend: "Investimento",
@@ -919,6 +934,8 @@ const KPI_LABEL: Record<KpiId, string> = {
   linkClicks: "Cliques no link",
   conversations: "Conversa iniciada",
   costPerConversation: "Custo por conversa",
+  forms: "Formulários preenchidos",
+  costPerForm: "Custo por formulário",
   ctr: "CTR",
   cpc: "CPC",
   cpm: "CPM",
@@ -934,6 +951,8 @@ const KPI_FORMAT: Record<KpiId, (n: number) => string> = {
   linkClicks: formatInteger,
   conversations: formatInteger,
   costPerConversation: formatCurrencyBRL,
+  forms: formatInteger,
+  costPerForm: formatCurrencyBRL,
   ctr: (n) => formatPercent(n),
   cpc: formatCurrencyBRL,
   cpm: formatCurrencyBRL,
@@ -1862,7 +1881,7 @@ function drawAdHighlightsSection(doc: jsPDF, ctx: Ctx, y: number, ads: AdInsight
 // and "aumentou/diminuiu ... — melhorou/piorou" instead of a bare ±%.
 // ---------------------------------------------------------------------------
 
-type SimpleMetricId = "spend" | "impressions" | "reach" | "clicks" | "linkClicks" | "ctr" | "cpc" | "cpm" | "conversations" | "costPerConversation" | "leads";
+type SimpleMetricId = "spend" | "impressions" | "reach" | "clicks" | "linkClicks" | "ctr" | "cpc" | "cpm" | "conversations" | "costPerConversation" | "forms" | "costPerForm" | "leads";
 
 const SIMPLE_LABEL: Record<SimpleMetricId, { label: string; explanation: string }> = {
   spend: { label: "Valor investido", explanation: "Quanto foi investido em anúncios no período." },
@@ -1875,11 +1894,13 @@ const SIMPLE_LABEL: Record<SimpleMetricId, { label: string; explanation: string 
   cpm: { label: "Custo para aparecer 1.000 vezes", explanation: "Quanto custou, em média, para o anúncio aparecer mil vezes." },
   conversations: { label: "Conversas iniciadas", explanation: "Quantas pessoas começaram uma conversa com você (WhatsApp, Direct ou Messenger) a partir do anúncio." },
   costPerConversation: { label: "Custo por conversa", explanation: "Quanto custou, em média, cada conversa iniciada." },
+  forms: { label: "Formulários preenchidos", explanation: "Quantas pessoas preencheram um formulário — o do anúncio ou o do seu site — com os dados de contato." },
+  costPerForm: { label: "Custo por formulário", explanation: "Quanto custou, em média, cada formulário preenchido." },
   leads: { label: "Contatos recebidos", explanation: "Quantas pessoas deixaram nome e contato no formulário do anúncio." },
 };
 
 /** "Melhorar" = subir for these; the cost-type ids below (not listed here) mean the opposite; spend is always neutral — see simpleDeltaColor. */
-const SIMPLE_HIGHER_IS_BETTER = new Set<SimpleMetricId>(["impressions", "reach", "clicks", "linkClicks", "ctr", "conversations", "leads"]);
+const SIMPLE_HIGHER_IS_BETTER = new Set<SimpleMetricId>(["impressions", "reach", "clicks", "linkClicks", "ctr", "conversations", "forms", "leads"]);
 
 function simpleDeltaColor(id: SimpleMetricId, delta: number): [number, number, number] {
   if (id === "spend" || Math.abs(delta) < 0.5) return TEXT_MUTED;
@@ -1925,6 +1946,7 @@ function formatSimpleValue(id: SimpleMetricId, n: number | null): string {
     case "cpc":
     case "cpm":
     case "costPerConversation":
+    case "costPerForm":
       return formatSimpleCurrency(n);
     case "ctr":
       return `${simplePercentReading(n)} vezes`;
@@ -2061,7 +2083,8 @@ function buildSimplifiedBody(
   const headline = simplifiedHeadline(input.campaigns, (id) => isAllowed(allowed, id));
   const simpleIdFor = (id: KpiId | null): SimpleMetricId | null => (id && id in SIMPLE_LABEL ? (id as SimpleMetricId) : null);
   const resultId = simpleIdFor(headline.result);
-  const costId: SimpleMetricId | null = resultId === "conversations" ? "costPerConversation" : resultId === "clicks" || resultId === "linkClicks" ? "cpc" : null;
+  const costId: SimpleMetricId | null =
+    resultId === "conversations" ? "costPerConversation" : resultId === "forms" ? "costPerForm" : resultId === "clicks" || resultId === "linkClicks" ? "cpc" : null;
 
   // ---- a) Página 1 — "O resumo do período" ----
   doc.setFont(fonts.heading, "bold");
@@ -2082,8 +2105,19 @@ function buildSimplifiedBody(
   let resultCount: number | null = null;
   let resultCost: number | null = null;
   if (resultId) {
-    resultCount = resultId === "clicks" ? totals.clicks : resultId === "linkClicks" ? totals.linkClicks : resultId === "conversations" ? totals.conversations : resultId === "reach" ? totalReach : null;
-    resultCost = costId === "costPerConversation" ? costPerConversation(totals) : costId === "cpc" ? cpc(totals) : null;
+    resultCount =
+      resultId === "clicks"
+        ? totals.clicks
+        : resultId === "linkClicks"
+          ? totals.linkClicks
+          : resultId === "conversations"
+            ? totals.conversations
+            : resultId === "forms"
+              ? (totals.forms ?? null)
+              : resultId === "reach"
+                ? totalReach
+                : null;
+    resultCost = costId === "costPerConversation" ? costPerConversation(totals) : costId === "costPerForm" ? costPerForm(totals) : costId === "cpc" ? cpc(totals) : null;
     if (resultCount !== null) {
       const resultLabel = SIMPLE_LABEL[resultId].label.toLowerCase();
       sentences.push(
@@ -2099,8 +2133,20 @@ function buildSimplifiedBody(
     }
   }
   if (showComparison && comparisonTotals && resultId && resultCount !== null) {
-    const prevCount = resultId === "clicks" ? comparisonTotals.clicks : resultId === "linkClicks" ? comparisonTotals.linkClicks : resultId === "conversations" ? comparisonTotals.conversations : resultId === "reach" ? comparisonReach : null;
-    const prevCost = costId === "costPerConversation" ? costPerConversation(comparisonTotals) : costId === "cpc" ? cpc(comparisonTotals) : null;
+    const prevCount =
+      resultId === "clicks"
+        ? comparisonTotals.clicks
+        : resultId === "linkClicks"
+          ? comparisonTotals.linkClicks
+          : resultId === "conversations"
+            ? comparisonTotals.conversations
+            : resultId === "forms"
+              ? (comparisonTotals.forms ?? null)
+              : resultId === "reach"
+                ? comparisonReach
+                : null;
+    const prevCost =
+      costId === "costPerConversation" ? costPerConversation(comparisonTotals) : costId === "costPerForm" ? costPerForm(comparisonTotals) : costId === "cpc" ? cpc(comparisonTotals) : null;
     const countDelta = prevCount !== null && prevCount !== 0 ? pctChange(resultCount, prevCount) : null;
     const costDelta = resultCost !== null && prevCost !== null && prevCost !== 0 ? pctChange(resultCost, prevCost) : null;
     if (countDelta !== null) {
@@ -2131,6 +2177,11 @@ function buildSimplifiedBody(
   if (headline.conversations) {
     pushCard("conversations", headline.conversations.value, null);
     if (headline.conversations.cost !== null) pushCard("costPerConversation", headline.conversations.cost, null);
+  }
+  // …and the form campaigns' forms and their own cost (dez/2026).
+  if (headline.forms) {
+    pushCard("forms", headline.forms.value, null);
+    if (headline.forms.cost !== null) pushCard("costPerForm", headline.forms.cost, null);
   }
   if (isAllowed(allowed, "reach") && totalReach !== null && !cardIds.some((c) => c.id === "reach")) pushCard("reach", totalReach, comparisonReach);
 
@@ -3000,7 +3051,7 @@ export function buildReportPdf(input: ReportPdfInput, assets: ReportAssets): jsP
   // With several objectives no single result is everyone's: the second chart shows clicks.
   const nonSpendPrimary = mixedObjectives
     ? (["clicks", "impressions"] as KpiId[]).find((id) => isAllowed(permitted, id))
-    : (primaryKpiIds(input.campaigns).find((id) => id !== "spend" && isAllowed(permitted, id)) ??
+    : (primaryKpiIds(input.campaigns).find((id) => id !== "spend" && !NO_DAILY_SERIES.has(id) && isAllowed(permitted, id)) ??
       [...METRIC_GROUP_B, ...METRIC_GROUP_A].find((id) => isAllowed(permitted, id)));
   const hasEvolutionSection = showEvolution && (isAllowed(permitted, "spend") || nonSpendPrimary !== undefined);
 

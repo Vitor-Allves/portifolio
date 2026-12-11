@@ -6,7 +6,7 @@ import type { CampaignColumnId } from "@/lib/client-permissions";
 import { objectiveLabel, statusLabel, ctaLabel, qualityRankingLabel } from "@/lib/campaign-labels";
 import { formatCurrencyBRL, formatDecimalCount, formatInteger, formatPercent, formatSignedPercent } from "@/lib/format";
 import { ctr, cpc, cpm, costPerConversation, costPerGoogleConversion, roas, pctChange } from "@/lib/metrics";
-import { groupResult, objectiveGroupOf, resultPhrase } from "@/lib/objective-groups";
+import { campaignForms, groupResult, objectiveGroupOf, resultPhrase } from "@/lib/objective-groups";
 import { PLATFORM_LABEL, platformOfAccount } from "@/lib/ad-platforms";
 import GoogleCampaignDetail from "./GoogleCampaignDetail";
 import { downloadCsv } from "@/lib/csv";
@@ -31,6 +31,11 @@ type Column = {
 
 const isGoogleRow = (c: CampaignInsight) => platformOfAccount(c.accountId) === "google";
 const campaignResult = (c: CampaignInsight) => groupResult(objectiveGroupOf(c), [c]);
+/** One campaign's cost per form: its own spend over its forms. */
+const formCost = (c: CampaignInsight) => {
+  const forms = campaignForms(c);
+  return forms !== null && forms > 0 ? c.spend / forms : null;
+};
 
 // Shown only while a Google Ads campaign is among the rows (a Meta-only
 // table never grows empty Google columns).
@@ -51,6 +56,8 @@ const META_COLUMN_IDS = new Set<ColumnId>([
   "linkClicks",
   "conversations",
   "costPerConversation",
+  "forms",
+  "costPerForm",
   "reach",
   "purchases",
   "purchaseValue",
@@ -163,6 +170,29 @@ const COLUMNS: Column[] = [
     value: (c) => costPerConversation(c),
     render: (c) => {
       const v = costPerConversation(c);
+      return v === null ? "—" : formatCurrencyBRL(v);
+    },
+  },
+  // Formulários preenchidos, apart from the conversations (dez/2026; objective-groups.ts, campaignForms).
+  {
+    id: "forms",
+    label: "Formulários preenchidos",
+    numeric: true,
+    defaultVisible: true,
+    value: (c) => campaignForms(c),
+    render: (c) => {
+      const v = campaignForms(c);
+      return v === null ? "Não disponível" : formatInteger(v);
+    },
+  },
+  {
+    id: "costPerForm",
+    label: "Custo por formulário",
+    numeric: true,
+    defaultVisible: true,
+    value: (c) => formCost(c),
+    render: (c) => {
+      const v = formCost(c);
       return v === null ? "—" : formatCurrencyBRL(v);
     },
   },

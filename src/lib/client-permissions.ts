@@ -28,6 +28,8 @@ export type CampaignColumnId =
   | "linkClicks"
   | "conversations"
   | "costPerConversation"
+  | "forms"
+  | "costPerForm"
   | "ctr"
   | "cpc"
   | "cpm"
@@ -69,6 +71,8 @@ export const CAMPAIGN_COLUMN_OPTIONS: { id: CampaignColumnId; label: string }[] 
   { id: "linkClicks", label: "Cliques no link" },
   { id: "conversations", label: "Conversa iniciada" },
   { id: "costPerConversation", label: "Custo por conversa iniciada" },
+  { id: "forms", label: "Formulários preenchidos" },
+  { id: "costPerForm", label: "Custo por formulário" },
   { id: "ctr", label: "CTR" },
   { id: "cpc", label: "CPC" },
   { id: "cpm", label: "CPM" },
