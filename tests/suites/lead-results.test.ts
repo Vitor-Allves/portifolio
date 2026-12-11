@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { campaignForms, campaignLeads, groupResult, resultsByObjectiveGroup } from "../../src/lib/objective-groups";
 import { costPerForm, costPerFormOfRow, formsOfRow, sumTotals } from "../../src/lib/metrics";
 import { primaryKpiIds } from "../../src/lib/kpi-hierarchy";
+import { presetCacheHeaders } from "../../src/lib/meta-ads";
 
 const base = {
   campaignName: "x", accountId: "act_1", accountName: "Conta", status: "ACTIVE", spend: 0, impressions: 1000, clicks: 50, linkClicks: 30, reach: 500,
@@ -96,5 +97,16 @@ assert.deepEqual(primaryKpiIds([instantForm, siteForm]), ["forms", "costPerForm"
 assert.notDeepEqual(primaryKpiIds([instantForm, messages]).slice(0, 2), ["forms", "costPerForm"]);
 assert.notDeepEqual(primaryKpiIds([calls]).slice(0, 2), ["forms", "costPerForm"]);
 console.log("ok — only form campaigns: Formulários preenchidos and its cost lead the Visão geral; mixed or calls: not");
+
+// ---- "Ontem" read from another day (asked by Vitor, dez/2026: "ontem tivemos 2 leads na conta do Renan, só está
+// mostrando um"): a named period's cached answer is kept per day of Brasília, never reused the next day ----
+const dec11 = new Date("2026-12-11T18:00:00Z");
+const dec12early = new Date("2026-12-12T02:30:00Z"); // 23:30 of the 11th in Brasília
+const dec12 = new Date("2026-12-12T03:30:00Z"); // 00:30 of the 12th in Brasília
+assert.deepEqual(presetCacheHeaders({ date_preset: "yesterday" }, dec11), { "x-legado-period-day": "2026-12-11" });
+assert.deepEqual(presetCacheHeaders({ date_preset: "yesterday" }, dec12early), { "x-legado-period-day": "2026-12-11" });
+assert.deepEqual(presetCacheHeaders({ date_preset: "yesterday" }, dec12), { "x-legado-period-day": "2026-12-12" });
+assert.deepEqual(presetCacheHeaders({ time_range: JSON.stringify({ since: "2026-12-10", until: "2026-12-10" }) }, dec11), {});
+console.log("ok — \"Ontem\"/\"Hoje\" cached per day of Brasília (a new day is a new read); a range with dates needs nothing");
 
 console.log("LEAD RESULTS PASSED");

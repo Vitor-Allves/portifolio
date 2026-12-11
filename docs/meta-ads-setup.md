@@ -159,6 +159,17 @@ período de carência, pendente de acerto, etc.) é considerado.
   clientes da agência. Nunca cole o token em código, commits, ou mensagens —
   apenas nas variáveis de ambiente da Vercel.
 
+## Cache dos períodos com nome ("Hoje", "Ontem", "Últimos 7 dias"…)
+
+O Next guarda cada resposta da Meta pela URL e pelos cabeçalhos, e entrega a
+resposta guardada na hora, mesmo vencida, atualizando por trás. Com só
+`date_preset=yesterday` na URL, o primeiro "Ontem" de um dia vinha do dia em
+que foi lido por último (o anteontem) — pedido do Vitor, dez/2026: "ontem
+tivemos 2 leads na conta do Renan, só está mostrando um". Desde então todo
+pedido com período com nome leva o dia de Brasília num cabeçalho
+(`x-legado-period-day`, `presetCacheHeaders` em `src/lib/meta-ads.ts`): dia
+novo, leitura nova. A Meta ignora o cabeçalho; período com datas não precisa.
+
 ## Resultados por objetivo
 
 Pedido do João e do Vitor (dez/2026): campanhas com objetivos diferentes

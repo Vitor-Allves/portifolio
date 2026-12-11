@@ -39,6 +39,20 @@ function revalidateFor(params: Record<string, string>): number {
   return REVALIDATE_CURRENT_SECONDS;
 }
 
+/**
+ * The day a named period ("today", "yesterday", "last_7d"…) means, in the
+ * cache key: Next keeps an answer by its URL and headers, and serves it at
+ * once even when stale (refreshing in the background). With only
+ * `date_preset=yesterday` in the URL, the first "Ontem" of a day came from
+ * whatever day it was last read — the day before yesterday's numbers (asked
+ * by Vitor, dez/2026: "ontem tivemos 2 leads na conta do Renan, só está
+ * mostrando um"). Meta ignores the header; a range with dates needs none.
+ */
+export function presetCacheHeaders(params: Record<string, string>, now: Date = new Date()): Record<string, string> {
+  if (!params.date_preset) return {};
+  return { "x-legado-period-day": new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" }).format(now) };
+}
+
 import type {
   DatePreset,
   Period,
@@ -375,7 +389,7 @@ async function graphGet<T>(path: string, params: Record<string, string>, accessT
 
   let res: Response;
   try {
-    res = await fetch(url, opts.fresh ? { cache: "no-store" } : { next: { revalidate: revalidateFor(params) } });
+    res = await fetch(url, opts.fresh ? { cache: "no-store" } : { next: { revalidate: revalidateFor(params) }, headers: presetCacheHeaders(params) });
   } catch (err) {
     throw new MetaApiError("Network error calling the Meta Graph API", err);
   }
