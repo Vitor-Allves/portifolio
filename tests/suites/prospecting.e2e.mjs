@@ -78,6 +78,16 @@ await g.getByRole("button", { name: "← Todas as campanhas" }).click().catch(()
 
 // ---- each contact's own image: pick the folder, see the matches, send to Meta ----
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64");
+// Before any template with an image is chosen (approved): the images can already go up.
+await go(g, "Campanhas");
+await g.getByRole("button", { name: "Nova campanha" }).click();
+await g.getByRole("button", { name: "Subir as imagens dos contatos (para modelos com imagem)" }).click();
+await g.getByLabel("Imagens dos contatos", { exact: true }).last().setInputFiles([{ name: "0001 - Nina Costa.png", mimeType: "image/png", buffer: PNG }]);
+await g.getByText(/1\s*imagem encontrou o contato/).waitFor();
+await g.getByRole("button", { name: "Enviar 1 imagem" }).click();
+await g.getByText(/Enviadas\s*1\s*de 1/).waitFor();
+ok(true, "images go up before choosing a template");
+await g.getByRole("button", { name: "← Todas as campanhas" }).click();
 await go(g, "Campanhas");
 await g.getByRole("button", { name: "Nova campanha" }).click();
 await g.getByPlaceholder(/Condição de novembro/).fill("Prospecção BNI · imagens prontas");
