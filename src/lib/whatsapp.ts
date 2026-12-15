@@ -9,6 +9,7 @@
 
 import { createHmac, timingSafeEqual } from "crypto";
 import type { CrmAdReferral, CrmTemplate } from "./crm-types";
+import { isOptOutText } from "./crm-campaign-rules";
 
 // Overridable without a code change — Meta retires each Graph API version
 // about two years after release.
@@ -113,8 +114,22 @@ export async function sendText(to: string, body: string): Promise<string> {
   return sentId(res);
 }
 
-export async function sendTemplate(to: string, name: string, language: string, bodyParams: string[]): Promise<string> {
+/**
+ * Sends an approved template. A template with an image on top needs the
+ * image in every send (`headerImageUrl`, a public https link Meta fetches);
+ * without it Meta rejects the message.
+ */
+export async function sendTemplate(
+  to: string,
+  name: string,
+  language: string,
+  bodyParams: string[],
+  opts: { headerImageUrl?: string } = {}
+): Promise<string> {
   const { phoneNumberId } = getConfig();
+  const components: unknown[] = [];
+  if (opts.headerImageUrl) components.push({ type: "header", parameters: [{ type: "image", image: { link: opts.headerImageUrl } }] });
+  if (bodyParams.length > 0) components.push({ type: "body", parameters: bodyParams.map((text) => ({ type: "text", text })) });
   const res = await graph<SendResponse>(`${phoneNumberId}/messages`, {
     method: "POST",
     body: {
@@ -122,13 +137,7 @@ export async function sendTemplate(to: string, name: string, language: string, b
       recipient_type: "individual",
       to,
       type: "template",
-      template: {
-        name,
-        language: { code: language },
-        ...(bodyParams.length > 0
-          ? { components: [{ type: "body", parameters: bodyParams.map((text) => ({ type: "text", text })) }] }
-          : {}),
-      },
+      template: { name, language: { code: language }, ...(components.length > 0 ? { components } : {}) },
     },
   });
   return sentId(res);
@@ -139,8 +148,29 @@ type TemplateNode = {
   language?: string;
   status?: string;
   category?: string;
-  components?: { type?: string; text?: string }[];
+  components?: { type?: string; text?: string; format?: string; buttons?: { type?: string; text?: string }[] }[];
 };
+
+/**
+ * What sits on top of the template: nothing or a fixed text (nothing to
+ * fill), an image (the CRM must send one each time), or something the CRM
+ * can't fill yet (video, document, location, a text with a variable).
+ */
+export function templateHeaderKind(components: TemplateNode["components"]): CrmTemplate["header"] {
+  const h = components?.find((c) => c.type === "HEADER");
+  if (!h) return "none";
+  const format = (h.format ?? "TEXT").toUpperCase();
+  if (format === "TEXT") return /\{\{\d+\}\}/.test(h.text ?? "") ? "other" : "text";
+  return format === "IMAGE" ? "image" : "other";
+}
+
+/** Whether one of the quick-reply buttons unsubscribes ("Não quero receber", "Sair"…), the way the webhook understands it. */
+export function templateHasOptOutButton(components: TemplateNode["components"]): boolean {
+  return (components ?? [])
+    .filter((c) => c.type === "BUTTONS")
+    .flatMap((c) => c.buttons ?? [])
+    .some((b) => (b.type ?? "").toUpperCase() === "QUICK_REPLY" && isOptOutText(b.text));
+}
 
 /** Approved templates only — a pending or rejected one can't be sent anyway. Empty when the business account id isn't configured. */
 export async function listApprovedTemplates(): Promise<CrmTemplate[]> {
@@ -154,7 +184,15 @@ export async function listApprovedTemplates(): Promise<CrmTemplate[]> {
     .map((t) => {
       const bodyText = t.components?.find((c) => c.type === "BODY")?.text ?? null;
       const placeholders = new Set(bodyText?.match(/\{\{\d+\}\}/g) ?? []);
-      return { name: t.name!, language: t.language!, category: t.category ?? "", bodyText, bodyParamCount: placeholders.size };
+      return {
+        name: t.name!,
+        language: t.language!,
+        category: t.category ?? "",
+        bodyText,
+        bodyParamCount: placeholders.size,
+        header: templateHeaderKind(t.components),
+        optOutButton: templateHasOptOutButton(t.components),
+      };
     })
     .sort((a, b) => a.name.localeCompare(b.name));
 }

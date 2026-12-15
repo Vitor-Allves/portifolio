@@ -99,7 +99,7 @@ export const CRM_SECTIONS: { id: CrmView; group: CrmGroup; label: string; hint: 
     id: "campaigns",
     label: "Campanhas",
     hint: "Mensagens para uma lista",
-    description: "Um modelo aprovado do WhatsApp enviado para um público filtrado, só para quem aceitou contato, com o resultado de cada envio.",
+    description: "Um modelo aprovado do WhatsApp enviado para um público filtrado, com o resultado de cada envio.",
     tip: "Quem responder SAIR é descadastrado na hora e não recebe as próximas. A Meta cobra cada mensagem de modelo enviada.",
     mascot: "legacyHello",
   },

@@ -160,6 +160,27 @@ const TEMPLATES = [
   },
   { name: "boas_vindas", language: "pt_BR", status: "APPROVED", category: "UTILITY", components: [{ type: "BODY", text: "Oi! Obrigado pelo contato." }] },
   { name: "pendente", language: "pt_BR", status: "PENDING", category: "MARKETING", components: [] },
+  // Prospecção fria: an image on top (the per-contact "Estudo exclusivo") and the unsubscribe button.
+  {
+    name: "prospeccao_estudo_img",
+    language: "pt_BR",
+    status: "APPROVED",
+    category: "MARKETING",
+    components: [
+      { type: "HEADER", format: "IMAGE", example: { header_handle: ["https://example.invalid/sample.png"] } },
+      { type: "BODY", text: "Olá, tudo bem? Aqui é {{1}}, da Legado Enterprise. Preparamos um estudo rápido sobre o potencial da sua empresa para 2027." },
+      { type: "FOOTER", text: "Legado Enterprise" },
+      {
+        type: "BUTTONS",
+        buttons: [
+          { type: "QUICK_REPLY", text: "Quero entender" },
+          { type: "QUICK_REPLY", text: "Agora não" },
+          { type: "QUICK_REPLY", text: "Não quero receber" },
+        ],
+      },
+    ],
+  },
+  { name: "video_topo", language: "pt_BR", status: "APPROVED", category: "MARKETING", components: [{ type: "HEADER", format: "VIDEO" }, { type: "BODY", text: "Veja o vídeo." }] },
 ];
 
 // WhatsApp media a lead "sent" (GET /vX/<id> → its URL and type, then the bytes):
@@ -432,7 +453,8 @@ http
           to: b.to,
           type: b.type,
           template: b.template?.name,
-          params: b.template?.components?.[0]?.parameters?.map((p) => p.text) ?? [],
+          params: b.template?.components?.find((c) => c.type === "body")?.parameters?.map((p) => p.text) ?? [],
+          headerImage: b.template?.components?.find((c) => c.type === "header")?.parameters?.[0]?.image?.link,
           text: b.text?.body,
         };
         fs.appendFileSync(path.join(DIR, "sent.jsonl"), JSON.stringify(entry) + "\n");

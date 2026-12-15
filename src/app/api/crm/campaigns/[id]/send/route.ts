@@ -33,12 +33,18 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
           targetType: "crm_campaign",
           targetId: id,
           targetLabel: started.name,
-          metadata: { recipients: started.recipients, skipped: started.skipped },
+          metadata: {
+            recipients: started.recipients,
+            skipped: started.skipped,
+            ...(started.coldOutreach ? { prospeccaoFria: true } : {}),
+            ...(started.headerImage ? { imagem: started.headerImage } : {}),
+          },
         });
         return NextResponse.json({ ok: true, ...started });
       }
       case "batch":
-        return NextResponse.json(await sendBatch(id, actor));
+        // The per-contact images are fetched by Meta from the address the CRM is open on.
+        return NextResponse.json(await sendBatch(id, actor, 5000, req.nextUrl.origin));
       case "pause":
         await pauseCampaign(id);
         break;

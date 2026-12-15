@@ -991,7 +991,20 @@ export type CrmTemplate = {
   bodyText: string | null;
   /** How many {{1}}, {{2}}, … placeholders the body has — the CRM asks for that many values before sending. */
   bodyParamCount: number;
+  /**
+   * What's on top of the message: "image" needs an image in every send (only
+   * campaigns send one — the "Estudo exclusivo"); "other" (video, document,
+   * a text with a variable) the CRM can't send yet.
+   */
+  header: "none" | "text" | "image" | "other";
+  /** Has a quick-reply button that unsubscribes ("Não quero receber"). Required for a cold prospecting campaign. */
+  optOutButton: boolean;
 };
+
+/** A template the conversation screen, automations and scheduled messages can send as they are (no image to attach). */
+export function isPlainTemplate(t: Pick<CrmTemplate, "header">): boolean {
+  return t.header === "none" || t.header === "text";
+}
 
 // WhatsApp only lets a business send free-form messages within 24h of the
 // contact's own last message; after that, only an approved template.

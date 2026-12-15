@@ -6,7 +6,7 @@
 // in the history below. Automations never send messages.
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { CRM_TEMPERATURES, TASK_REMINDERS_TIMED, type CrmLeadWhatsAppStatus, type CrmPage, type CrmTeamMember, type CrmTemplate } from "@/lib/crm-types";
+import { CRM_TEMPERATURES, TASK_REMINDERS_TIMED, isPlainTemplate, type CrmLeadWhatsAppStatus, type CrmPage, type CrmTeamMember, type CrmTemplate } from "@/lib/crm-types";
 import {
   AUTOMATION_DEFS,
   AUTOMATION_STATUSES,
@@ -156,7 +156,7 @@ function ConfigForm({
     let cancelled = false;
     fetch("/api/crm/templates/")
       .then((r) => (r.ok ? r.json() : { templates: [] }))
-      .then((b: { templates?: CrmTemplate[] }) => !cancelled && setTemplates(b.templates ?? []))
+      .then((b: { templates?: CrmTemplate[] }) => !cancelled && setTemplates((b.templates ?? []).filter(isPlainTemplate)))
       .catch(() => !cancelled && setTemplates([]));
     return () => {
       cancelled = true;

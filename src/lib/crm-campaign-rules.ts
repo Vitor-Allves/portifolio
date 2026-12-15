@@ -172,10 +172,25 @@ export type CampaignCounts = {
   interested: number;
 };
 
+/** The image a campaign can put on top of a template that has one. "estudo" = the "Estudo exclusivo" card, drawn for each contact. */
+export const CAMPAIGN_HEADER_IMAGES = [{ id: "estudo", label: "Estudo exclusivo (uma imagem para cada contato)" }] as const;
+export type CampaignHeaderImage = (typeof CAMPAIGN_HEADER_IMAGES)[number]["id"];
+
+export function isCampaignHeaderImage(v: unknown): v is CampaignHeaderImage {
+  return CAMPAIGN_HEADER_IMAGES.some((h) => h.id === v);
+}
+
 export type CampaignSummary = {
   id: string;
   name: string;
   status: CampaignStatus;
+  /**
+   * Prospecção fria: also reaches contacts with no consent on record (never
+   * who opted out, archived or without a phone). Only Administrador/Gestor
+   * turn it on, and the template must have the unsubscribe button.
+   */
+  coldOutreach: boolean;
+  headerImage: CampaignHeaderImage | null;
   templateName: string | null;
   createdByName: string | null;
   startedByName: string | null;
@@ -213,5 +228,5 @@ export type AudiencePreview = {
   /** Would receive it, but were taken out by hand. */
   excludedByHand: number;
   excluded: { reason: SkipReason; label: string; count: number }[];
-  sample: { name: string; message: string | null }[];
+  sample: { contactId: string; name: string; message: string | null }[];
 };

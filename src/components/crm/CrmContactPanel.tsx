@@ -7,6 +7,7 @@ import {
   formatBRL,
   formatPhone,
   isClosedStage,
+  isPlainTemplate,
   serviceWindowRemainingMs,
   stageLabel,
   type CrmContactDetail,
@@ -249,7 +250,8 @@ function TemplatePicker({
     fetch("/api/crm/templates/")
       .then(async (res) => {
         if (!res.ok) throw new Error(await errorFrom(res, "Não foi possível carregar os modelos."));
-        return ((await res.json()) as { templates: CrmTemplate[] }).templates;
+        // A template with an image on top only goes out through Campanhas (the image is attached there).
+        return ((await res.json()) as { templates: CrmTemplate[] }).templates.filter(isPlainTemplate);
       })
       .then((list) => !cancelled && setTemplates(list))
       .catch((err: Error) => !cancelled && setLoadError(err.message));

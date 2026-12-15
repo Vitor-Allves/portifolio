@@ -372,7 +372,10 @@ WhatsApp está em [`whatsapp-crm-setup.md`](./whatsapp-crm-setup.md).
   mensagem inteira) é descadastrado na hora e recebe uma confirmação; fica no
   histórico como automático. Descadastrados não recebem campanhas.
 - **Campanhas só para quem pode receber:** recebe quem aceitou contato, não se
-  descadastrou, não está arquivado e tem WhatsApp. A regra é aplicada quando o
+  descadastrou, não está arquivado e tem WhatsApp. Numa campanha marcada como
+  **prospecção fria** (só Administrador e Gestor marcam, e o modelo precisa do
+  botão "Não quero receber") cai apenas a exigência de consentimento; o resto
+  vale igual. A regra é aplicada quando o
   envio começa **e de novo antes de cada mensagem** (quem pediu para sair no
   meio do envio é pulado). Cada contato recebe a mesma campanha no máximo uma
   vez, mesmo com dois envios ao mesmo tempo. Um envio interrompido no meio
@@ -600,6 +603,43 @@ WhatsApp está em [`whatsapp-crm-setup.md`](./whatsapp-crm-setup.md).
    trabalhados ficam e são informados.
 
 ## Registro de alterações
+
+### Prospecção fria e "Estudo exclusivo" nas campanhas (schema v34)
+
+Pedido do Vitor (dez/2026): disparar para uma base de prospecção (contatos sem
+consentimento registrado) e mandar junto uma imagem no padrão dos estudos que o
+time fazia à mão.
+
+- **Prospecção fria** (`crm_campaigns.cold_outreach`): opção na etapa 1 da
+  campanha. Só Administrador e Gestor marcam ou desmarcam (para os outros
+  perfis o valor fica como estava). Ela tira só a condição de consentimento da
+  regra de quem recebe (`skipSql(cold)` em `crm-campaigns.ts`): quem pediu para
+  sair, os arquivados e quem não tem telefone continuam de fora, no início e
+  antes de cada mensagem. O envio só começa se o modelo tiver um botão de
+  resposta rápida que descadastra ("Não quero receber"), conferido na Meta no
+  início; a auditoria do disparo registra `prospeccaoFria: true`.
+- **Modelos com imagem no topo:** a lista de modelos diz o que há no topo
+  (`header`: nada, texto, imagem ou algo que o CRM ainda não envia) e se há o
+  botão de descadastro (`optOutButton`). Modelo com imagem só sai por
+  Campanhas; Conversas, automações e mensagens agendadas mostram só os modelos
+  sem imagem. Vídeo, documento ou texto com variável no topo: o início recusa
+  com o motivo.
+- **"Estudo exclusivo"** (`crm_campaigns.header_image = 'estudo'`): a imagem
+  é desenhada para cada contato (`src/lib/crm-prospect-card.tsx`, 1080×1350)
+  com o nome curto da empresa, o segmento ("O potencial da sua marcenaria") e
+  a cidade; os números (estimativa de 28 a 66 conversas com R$ 1.000, o case de
+  R$ 5,08 por conversa e o painel) e a condição de dezembro são iguais para
+  todos, com as fontes no rodapé. Nunca diz onde a Legado fica nem como o
+  contato foi encontrado.
+- **Como a Meta pega a imagem:** cada envio leva o link
+  `/api/whatsapp/estudo/<campanha>/<contato>/?t=<chave>`, fora do login (como
+  o webhook). A chave é aleatória, criada no início da campanha
+  (`image_token`), e só serve para os contatos daquela campanha; qualquer
+  outra combinação responde 404. Na tela, "Como chega" mostra a imagem de cada
+  contato de exemplo (rota com login, `/api/crm/campaigns/estudo/<contato>/`).
+- **Banco (v34):** `crm_campaigns` ganha `cold_outreach`, `header_image` e
+  `image_token`. Só acrescenta.
+- **Testes:** `prospecting-api` e `prospecting-e2e`.
 
 ### Aviso "Chegou lead — cliente" e Intelligence mais fresco (schema v33)
 

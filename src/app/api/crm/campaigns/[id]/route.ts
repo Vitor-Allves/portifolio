@@ -27,7 +27,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   if (!body) return NextResponse.json({ error: "Requisição inválida." }, { status: 400 });
   try {
     requireCap(actor, "editCampaigns");
-    await updateCampaign(id, body);
+    await updateCampaign(id, body, actor.caps.sendCampaigns);
     return NextResponse.json({ ok: true });
   } catch (err) {
     return crmErrorResponse(err, "api/crm/campaigns/[id] PATCH");

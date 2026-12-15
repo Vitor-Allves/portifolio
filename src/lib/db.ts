@@ -54,7 +54,7 @@ export function withExplicitSslMode(connectionString: string): string {
 // — on Vercel Hobby's 10s function timeout, running the whole sequence on
 // every cold start was enough by itself to time out requests (observed in
 // production as 504s on GET /analise/, no code involved past getDb()).
-const SCHEMA_VERSION = 33;
+const SCHEMA_VERSION = 34;
 
 /**
  * Whether this deployment may change the database structure. Vercel preview
@@ -1656,6 +1656,19 @@ async function ensureSchema(): Promise<void> {
        ON CONFLICT (id) DO UPDATE SET status = 'ativa' WHERE crm_automations.updated_by IS NULL AND crm_automations.status = 'desativada'`
     );
     await done(33);
+  }
+
+  if (current < 34) {
+    // v34 — Prospecção fria (asked by Vitor, dez/2026): a campaign an
+    // Administrador/Gestor marks as cold prospecting also reaches contacts
+    // with no consent on record (still never who opted out, archived or has
+    // no phone); and a campaign can put the "Estudo exclusivo" image on top
+    // of a template, drawn for each contact. image_token lets Meta fetch
+    // those images without a session. Only adds; nothing existing changes.
+    await db.query(`ALTER TABLE crm_campaigns ADD COLUMN IF NOT EXISTS cold_outreach BOOLEAN NOT NULL DEFAULT false`);
+    await db.query(`ALTER TABLE crm_campaigns ADD COLUMN IF NOT EXISTS header_image TEXT`);
+    await db.query(`ALTER TABLE crm_campaigns ADD COLUMN IF NOT EXISTS image_token TEXT`);
+    await done(34);
   }
 }
 

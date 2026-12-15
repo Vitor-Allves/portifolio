@@ -16,6 +16,71 @@ termina com uma variável, as variáveis são numeradas em ordem e cada uma tem
 um exemplo. A Meta pode mudar a categoria na análise (por exemplo, de
 Utilidade para Marketing); isso só muda o preço por mensagem.
 
+**Regras de texto da Legado (Vitor, dez/2026):** nenhuma mensagem diz onde a
+Legado fica (nada de "agência de Sorocaba") nem como encontramos o contato
+(nada de "vi vocês no Google/Maps"). Também não dizemos que já atendemos um
+segmento quando não atendemos: "a gente cria anúncios para marcenarias", e
+não "ajudamos marcenarias".
+
+## Prospecção fria (Campanhas → "Prospecção fria")
+
+Para contatos de prospecção, sem consentimento registrado. O CRM só dispara se
+o modelo tiver o botão de resposta rápida **`Não quero receber`**, escrito
+exatamente assim: quem toca nele é descadastrado na hora. Comece com um grupo
+pequeno e acompanhe a qualidade do número no WhatsApp Manager antes de mandar
+o resto.
+
+### `prospeccao_estudo_img` · Marketing · com imagem
+
+- **Cabeçalho:** Mídia → Imagem (exemplo: a versão neutra do "Estudo
+  exclusivo"). No envio, a campanha troca pela imagem de cada contato: escolha
+  **Imagem do topo → Estudo exclusivo**.
+
+> Olá, tudo bem? Aqui é {{1}}, da Legado Enterprise.
+>
+> Preparamos um estudo rápido sobre o potencial da sua empresa para 2027:
+> quantas conversas no WhatsApp dá para gerar por mês com anúncios no
+> Instagram e no Google, e quanto custa cada uma.
+>
+> Posso te explicar os números numa conversa rápida?
+
+- Rodapé: `Legado Enterprise`
+- Botões de resposta rápida: `Quero entender` · `Agora não` · `Não quero receber`
+- Exemplo: {{1}} `Vitor` · Na campanha: {{1}} = **Texto fixo** `Vitor`
+
+### `prospeccao_fria_b` · Marketing · sem imagem
+
+> Olá, tudo bem? Aqui é {{1}}, da Legado Enterprise.
+>
+> Uma pergunta rápida: hoje os clientes novos da sua empresa chegam mais por
+> indicação ou por anúncio?
+>
+> Pergunto porque a gente cria anúncios no Instagram e no Google para {{2}}
+> atraírem novos clientes pelo WhatsApp.
+
+- Rodapé: `Legado Enterprise`
+- Botões de resposta rápida: `Mais por indicação` · `Mais por anúncio` · `Não quero receber`
+- Exemplos: {{1}} `Vitor` · {{2}} `marcenarias`
+- Na campanha (uma por segmento): {{1}} = **Texto fixo** `Vitor`; {{2}} =
+  **Texto fixo** com o segmento no plural (`marcenarias`, `lojas de móveis
+  planejados`, `escritórios de arquitetura e interiores`, `estéticas
+  automotivas`, `vidraçarias e empresas de esquadrias`, `empresas de energia
+  solar`, `clínicas odontológicas`, `clínicas de estética`).
+
+### `prospeccao_fria_a2` · Marketing · sem imagem
+
+> Olá, tudo bem? Aqui é {{1}}, da Legado Enterprise.
+>
+> A gente cria anúncios no Instagram e no Google para {{2}} receberem novos
+> clientes direto no WhatsApp. E você acompanha tudo num painel: quanto
+> investiu e quantas pessoas chamaram.
+>
+> Faz sentido eu te mostrar como isso funcionaria para vocês?
+
+- Rodapé: `Legado Enterprise`
+- Botões de resposta rápida: `Quero ver` · `Agora não` · `Não quero receber`
+- Exemplos e campos: os mesmos do `prospeccao_fria_b`.
+
 ## 1. `mensagem_inicial` · Marketing
 
 O primeiro contato com quem ainda não falou com a Legado.
@@ -91,8 +156,8 @@ Para acompanhar uma proposta que o lead pediu e ainda não respondeu.
 
 ## Depois de aprovados
 
-- Só envie modelo de Marketing para quem aceitou ser contatado (campo
-  "Consentimento" do contato). Denúncias derrubam a qualidade do número e o
+- Fora da prospecção fria, só envie modelo de Marketing para quem aceitou ser
+  contatado (campo "Consentimento" do contato). Denúncias derrubam a qualidade do número e o
   limite diário de conversas.
 - Quem responde "SAIR" (ou toca em "Não quero receber") é descadastrado
   sozinho e deixa de receber campanhas e mensagens programadas.
