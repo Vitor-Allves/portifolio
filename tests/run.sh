@@ -46,7 +46,7 @@ reset_db() {
 # Fresh app server (the login rate limit lives in memory, so each suite gets its own).
 start_server() {
   stop
-  rm -f "$FAKE_GRAPH_DIR"/sent.jsonl "$FAKE_GRAPH_DIR"/ratelimit "$FAKE_GRAPH_DIR"/ai.jsonl "$FAKE_GRAPH_DIR"/ai-error "$FAKE_GRAPH_DIR"/gads.jsonl "$FAKE_GRAPH_DIR"/gads-error "$FAKE_GRAPH_DIR"/today-leads.json
+  rm -f "$FAKE_GRAPH_DIR"/sent.jsonl "$FAKE_GRAPH_DIR"/uploads.jsonl "$FAKE_GRAPH_DIR"/media-error "$FAKE_GRAPH_DIR"/ratelimit "$FAKE_GRAPH_DIR"/ai.jsonl "$FAKE_GRAPH_DIR"/ai-error "$FAKE_GRAPH_DIR"/gads.jsonl "$FAKE_GRAPH_DIR"/gads-error "$FAKE_GRAPH_DIR"/today-leads.json
   # Meta Ads answers are cached by URL across runs; start from the fake's current ones.
   rm -rf .next/cache/fetch-cache
   node tests/fixtures/fake-graph.mjs > "$LOGS/fake-graph.log" 2>&1 &
