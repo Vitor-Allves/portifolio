@@ -267,14 +267,15 @@ function CampaignEditor({
   }, [initialId, templatesConfigured]);
 
   // Live count of who receives it, refreshed a moment after the filters or the message change.
-  const previewKey = JSON.stringify({ audience, params, body: template?.body ?? null, coldOutreach });
+  const [imagesVersion, setImagesVersion] = useState(0);
+  const previewKey = JSON.stringify({ audience, params, body: template?.body ?? null, coldOutreach, headerImage, imagesVersion });
   useEffect(() => {
     if (!loaded) return;
     let cancelled = false;
     const timer = setTimeout(() => {
       api<{ preview: AudiencePreview }>("/api/crm/campaigns/preview/", {
         method: "POST",
-        body: { audience, params, templateBody: template?.body ?? null, coldOutreach },
+        body: { audience, params, templateBody: template?.body ?? null, coldOutreach, headerImage },
       })
         .then((d) => !cancelled && setPreview({ key: previewKey, data: d.preview }))
         .catch((e: Error) => !cancelled && setError(e.message));
@@ -283,7 +284,7 @@ function CampaignEditor({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [previewKey, loaded, audience, params, template, coldOutreach]);
+  }, [previewKey, loaded, audience, params, template, coldOutreach, headerImage]);
 
   const paramCount = placeholdersOf(template?.body);
   /** What Meta says about the chosen template now (image on top, unsubscribe button); null until the list loads. */
@@ -540,7 +541,7 @@ function CampaignEditor({
                 {audienceMsg.text}
               </p>
             )}
-            <AudienceMembers audience={audience} coldOutreach={coldOutreach} onExclude={setExcluded} />
+            <AudienceMembers audience={audience} coldOutreach={coldOutreach} headerImage={needsImage ? headerImage : null} onExclude={setExcluded} />
             {(canSend || coldOutreach) && (
               <div className={`mt-4 rounded-xl border px-3 py-2.5 ${coldOutreach ? "border-crm-amber/40 bg-crm-amber/[0.07]" : "border-crm-line"}`}>
                 <label className="flex items-start gap-2 text-[13px]">
@@ -617,10 +618,14 @@ function CampaignEditor({
                       ))}
                     </select>
                     <span className="mt-1 block text-[11.5px] text-crm-faint">
-                      Cada contato recebe o estudo com o nome da empresa, o segmento e a cidade dele. A prévia aparece em “Como chega”.
+                      {headerImage === "contato"
+                        ? "Cada contato recebe a imagem que você enviou para ele. Quem não tiver imagem fica de fora."
+                        : "Cada contato recebe o estudo com o nome da empresa, o segmento e a cidade dele."}{" "}
+                      A prévia aparece em “Como chega”.
                     </span>
                   </label>
                 )}
+                {needsImage && headerImage === "contato" && <ContactImagesUploader onUploaded={() => setImagesVersion((v) => v + 1)} />}
                 {paramCount > 0 && (
                   <div className="mt-3 space-y-2">
                     <p className="text-[12px] text-crm-dim">O que vai em cada campo do modelo:</p>
@@ -766,10 +771,14 @@ function CampaignEditor({
                     <p className="text-[11px] text-crm-faint">Para {s.name}</p>
                     <div className="mt-0.5 rounded-xl rounded-tr-sm bg-crm-accent/[0.09] px-3 py-2 text-[12.5px]">
                       {needsImage && headerImage && (
-                        // eslint-disable-next-line @next/next/no-img-element -- drawn per contact by the CRM
+                        // eslint-disable-next-line @next/next/no-img-element -- drawn per contact by the CRM, or the one uploaded for them
                         <img
-                          src={`/api/crm/campaigns/estudo/${encodeURIComponent(s.contactId)}/`}
-                          alt={`Estudo exclusivo de ${s.name}`}
+                          src={
+                            headerImage === "contato"
+                              ? `/api/crm/contacts/${encodeURIComponent(s.contactId)}/campaign-image/?v=${imagesVersion}`
+                              : `/api/crm/campaigns/estudo/${encodeURIComponent(s.contactId)}/`
+                          }
+                          alt={headerImage === "contato" ? `Imagem de ${s.name}` : `Estudo exclusivo de ${s.name}`}
                           loading="lazy"
                           className="mb-2 w-full rounded-lg border border-crm-line"
                         />
@@ -794,6 +803,185 @@ function CampaignEditor({
   );
 }
 
+type ImageMatchRow = { file: string; contactId: string; contactName: string; hadImage: boolean };
+
+/**
+ * "Imagem de cada contato": pick the folder of ready-made images ("0001 -
+ * Empresa.png"), see which contact each belongs to, then send them to Meta,
+ * four at a time, with the page open. Files that match nobody are listed.
+ */
+function ContactImagesUploader({ onUploaded }: { onUploaded: () => void }) {
+  const [files, setFiles] = useState<Map<string, File> | null>(null);
+  const [plan, setPlan] = useState<{ matches: ImageMatchRow[]; unmatched: string[] } | null>(null);
+  const [progress, setProgress] = useState<{ done: number; total: number; failed: { file: string; error: string }[] } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const filesInput = useRef<HTMLInputElement>(null);
+  const folderInput = useRef<HTMLInputElement>(null);
+  const cancelled = useRef(false);
+
+  async function choose(list: FileList | null) {
+    if (!list || list.length === 0) return;
+    const images = [...list].filter((f) => /\.(jpe?g|png)$/i.test(f.name));
+    if (images.length === 0) return setError("Nenhuma imagem JPG ou PNG nessa seleção.");
+    setError(null);
+    setPlan(null);
+    setProgress(null);
+    setBusy(true);
+    try {
+      const byName = new Map(images.map((f) => [f.name, f]));
+      setFiles(byName);
+      setPlan(await api<{ matches: ImageMatchRow[]; unmatched: string[] }>("/api/crm/campaigns/images/match/", { method: "POST", body: { files: [...byName.keys()] } }));
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function upload() {
+    if (!plan || !files) return;
+    cancelled.current = false;
+    const queue = [...plan.matches];
+    const total = queue.length;
+    let done = 0;
+    const failed: { file: string; error: string }[] = [];
+    setProgress({ done, total, failed });
+    setBusy(true);
+    const worker = async () => {
+      for (let m = queue.shift(); m && !cancelled.current; m = queue.shift()) {
+        const file = files.get(m.file);
+        if (file) {
+          if (file.size > 4 * 1024 * 1024) failed.push({ file: m.file, error: "Grande demais (limite de 4 MB)." });
+          else {
+            const form = new FormData();
+            form.set("file", file);
+            const res = await fetch(`/api/crm/contacts/${encodeURIComponent(m.contactId)}/campaign-image/`, { method: "POST", body: form }).catch(() => null);
+            if (!res?.ok) {
+              const body = (await res?.json().catch(() => null)) as { error?: string } | null;
+              failed.push({ file: m.file, error: body?.error ?? "Não foi possível enviar." });
+            }
+          }
+        }
+        done += 1;
+        setProgress({ done, total, failed: [...failed] });
+      }
+    };
+    await Promise.all([worker(), worker(), worker(), worker()]);
+    setBusy(false);
+    onUploaded();
+  }
+
+  const uploading = busy && progress !== null && progress.done < progress.total;
+  return (
+    <div className="mt-3 rounded-xl border border-crm-line px-3 py-3 space-y-2" aria-label="Imagens dos contatos">
+      <p className="text-[12.5px] text-crm-dim leading-relaxed">
+        Escolha a pasta com as imagens prontas (JPG ou PNG, até 4 MB). Cada arquivo é ligado ao contato pelo nome da empresa no nome do arquivo, como
+        “0001 - Nome da Empresa.png”. As imagens vão direto para a Meta, que as guarda por 30 dias.
+      </p>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" disabled={busy} onClick={() => folderInput.current?.click()} className={CRM_BTN_OUTLINE}>
+          Escolher a pasta
+        </button>
+        <button type="button" disabled={busy} onClick={() => filesInput.current?.click()} className={CRM_BTN_OUTLINE}>
+          Escolher imagens
+        </button>
+        <input
+          ref={folderInput}
+          type="file"
+          className="hidden"
+          aria-label="Pasta de imagens"
+          {...({ webkitdirectory: "", directory: "" } as Record<string, string>)}
+          onChange={(e) => {
+            void choose(e.target.files);
+            e.target.value = "";
+          }}
+        />
+        <input
+          ref={filesInput}
+          type="file"
+          multiple
+          accept=".jpg,.jpeg,.png"
+          className="hidden"
+          aria-label="Imagens dos contatos"
+          onChange={(e) => {
+            void choose(e.target.files);
+            e.target.value = "";
+          }}
+        />
+      </div>
+      {error && (
+        <p className={CRM_ALERT} role="alert">
+          {error}
+        </p>
+      )}
+      {busy && !progress && <p className="text-[12px] text-crm-dim">Conferindo os nomes dos arquivos...</p>}
+      {plan && !progress && (
+        <div className="space-y-2" role="status">
+          <p className="text-[13px]">
+            <strong>{plan.matches.length}</strong> {plan.matches.length === 1 ? "imagem encontrou o contato" : "imagens encontraram o contato"}
+            {plan.unmatched.length > 0 && (
+              <>
+                {" "}
+                · <strong className="text-crm-amber">{plan.unmatched.length}</strong> sem contato
+              </>
+            )}
+            {plan.matches.some((m) => m.hadImage) && (
+              <span className="text-crm-dim"> · {plan.matches.filter((m) => m.hadImage).length} já tinham imagem e vão ser trocadas</span>
+            )}
+          </p>
+          {plan.unmatched.length > 0 && (
+            <details className="text-[12px] text-crm-dim">
+              <summary className="cursor-pointer">Ver as que não encontraram contato</summary>
+              <ul className="mt-1 max-h-40 overflow-y-auto list-disc pl-5">
+                {plan.unmatched.slice(0, 200).map((f) => (
+                  <li key={f} className="break-all">
+                    {f}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+          {plan.matches.length > 0 && (
+            <button type="button" onClick={() => void upload()} className={CRM_BTN_PRIMARY}>
+              Enviar {plan.matches.length} {plan.matches.length === 1 ? "imagem" : "imagens"}
+            </button>
+          )}
+        </div>
+      )}
+      {progress && (
+        <div className="space-y-1.5" role="status" aria-live="polite">
+          <p className="text-[13px]">
+            {uploading ? "Enviando" : "Enviadas"} <strong>{progress.done - progress.failed.length}</strong> de {progress.total}
+            {progress.failed.length > 0 && <span className="text-crm-red"> · {progress.failed.length} com erro</span>}
+            {uploading && <span className="text-crm-dim"> · deixe esta página aberta</span>}
+          </p>
+          <div className="h-2 rounded-full bg-crm-sunken overflow-hidden" role="progressbar" aria-label="Envio das imagens" aria-valuemin={0} aria-valuemax={progress.total} aria-valuenow={progress.done}>
+            <div className="h-full rounded-full bg-crm-accent transition-[width] duration-300" style={{ width: `${progress.total ? (progress.done / progress.total) * 100 : 0}%` }} />
+          </div>
+          {uploading && (
+            <button type="button" onClick={() => (cancelled.current = true)} className={CRM_LINK_BTN}>
+              Parar
+            </button>
+          )}
+          {progress.failed.length > 0 && !uploading && (
+            <details className="text-[12px] text-crm-dim" open>
+              <summary className="cursor-pointer">Ver os erros</summary>
+              <ul className="mt-1 max-h-40 overflow-y-auto list-disc pl-5">
+                {progress.failed.slice(0, 200).map((f) => (
+                  <li key={f.file} className="break-all">
+                    {f.file}: {f.error}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /**
  * "Quem vai receber": everyone the filters would send to, searchable, with a
  * way to take someone out of this campaign (and bring them back). Opens on
@@ -802,10 +990,12 @@ function CampaignEditor({
 function AudienceMembers({
   audience,
   coldOutreach,
+  headerImage,
   onExclude,
 }: {
   audience: CampaignAudience;
   coldOutreach: boolean;
+  headerImage: CampaignHeaderImage | null;
   onExclude: (contactIds: string[], out: boolean) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -814,16 +1004,16 @@ function AudienceMembers({
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const excluded = useMemo(() => new Set(audience.exclude ?? []), [audience.exclude]);
-  const key = JSON.stringify({ filters: filtersOf(audience), q: q.trim(), coldOutreach });
+  const key = JSON.stringify({ filters: filtersOf(audience), q: q.trim(), coldOutreach, headerImage });
 
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
-    const { filters, q: search, coldOutreach: cold } = JSON.parse(key) as { filters: CampaignAudience; q: string; coldOutreach: boolean };
+    const { filters, q: search, coldOutreach: cold, headerImage: img } = JSON.parse(key) as { filters: CampaignAudience; q: string; coldOutreach: boolean; headerImage: string | null };
     const timer = setTimeout(() => {
       api<{ rows: AudienceMember[]; total: number; page: number; pageSize: number }>("/api/crm/campaigns/preview/list/", {
         method: "POST",
-        body: { audience: filters, q: search, page: 1, coldOutreach: cold },
+        body: { audience: filters, q: search, page: 1, coldOutreach: cold, headerImage: img },
       })
         .then((d) => {
           if (cancelled) return;
@@ -842,10 +1032,10 @@ function AudienceMembers({
     if (!data) return;
     setLoadingMore(true);
     try {
-      const { filters, q: search, coldOutreach: cold } = JSON.parse(data.key) as { filters: CampaignAudience; q: string; coldOutreach: boolean };
+      const { filters, q: search, coldOutreach: cold, headerImage: img } = JSON.parse(data.key) as { filters: CampaignAudience; q: string; coldOutreach: boolean; headerImage: string | null };
       const d = await api<{ rows: AudienceMember[]; total: number; page: number; pageSize: number }>("/api/crm/campaigns/preview/list/", {
         method: "POST",
-        body: { audience: filters, q: search, page: data.page + 1, coldOutreach: cold },
+        body: { audience: filters, q: search, page: data.page + 1, coldOutreach: cold, headerImage: img },
       });
       setData((prev) => (prev && prev.key === data.key ? { ...prev, rows: [...prev.rows, ...d.rows], page: d.page, total: d.total } : prev));
     } catch (e) {
@@ -1137,7 +1327,7 @@ function CampaignResults({
         <div className="rounded-2xl border border-crm-line bg-crm-card shadow-[var(--crm-shadow)] p-4">
           <p className={CRM_LABEL}>
             Mensagem · modelo {campaign.templateName}
-            {campaign.headerImage ? " · com o Estudo exclusivo no topo" : ""}
+            {campaign.headerImage === "contato" ? " · com a imagem de cada contato no topo" : campaign.headerImage ? " · com o Estudo exclusivo no topo" : ""}
           </p>
           <p className="mt-1.5 text-[12.5px] text-crm-dim whitespace-pre-wrap">{campaign.templateBody}</p>
         </div>

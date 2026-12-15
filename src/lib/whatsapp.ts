@@ -116,19 +116,21 @@ export async function sendText(to: string, body: string): Promise<string> {
 
 /**
  * Sends an approved template. A template with an image on top needs the
- * image in every send (`headerImageUrl`, a public https link Meta fetches);
- * without it Meta rejects the message.
+ * image in every send — a public https link Meta fetches (`headerImageUrl`)
+ * or an image already uploaded to Meta (`headerImageId`); without it Meta
+ * rejects the message.
  */
 export async function sendTemplate(
   to: string,
   name: string,
   language: string,
   bodyParams: string[],
-  opts: { headerImageUrl?: string } = {}
+  opts: { headerImageUrl?: string; headerImageId?: string } = {}
 ): Promise<string> {
   const { phoneNumberId } = getConfig();
   const components: unknown[] = [];
-  if (opts.headerImageUrl) components.push({ type: "header", parameters: [{ type: "image", image: { link: opts.headerImageUrl } }] });
+  if (opts.headerImageId) components.push({ type: "header", parameters: [{ type: "image", image: { id: opts.headerImageId } }] });
+  else if (opts.headerImageUrl) components.push({ type: "header", parameters: [{ type: "image", image: { link: opts.headerImageUrl } }] });
   if (bodyParams.length > 0) components.push({ type: "body", parameters: bodyParams.map((text) => ({ type: "text", text })) });
   const res = await graph<SendResponse>(`${phoneNumberId}/messages`, {
     method: "POST",
@@ -141,6 +143,30 @@ export async function sendTemplate(
     },
   });
   return sentId(res);
+}
+
+/**
+ * Uploads an image or document to Meta and returns its media id (Meta keeps
+ * it 30 days). Used for the images the team prepared for each contact.
+ */
+export async function uploadMedia(bytes: Buffer, mime: string, filename: string): Promise<string> {
+  const config = getConfig();
+  const form = new FormData();
+  form.append("messaging_product", "whatsapp");
+  form.append("type", mime);
+  form.append("file", new Blob([new Uint8Array(bytes)], { type: mime }), filename);
+  const res = await reachMeta(`${config.baseUrl}/${config.version}/${config.phoneNumberId}/media`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${config.token}` },
+    body: form,
+    cache: "no-store",
+  });
+  const body = (await res.json().catch(() => null)) as ({ id?: string } & GraphErrorBody) | null;
+  if (!res.ok || !body?.id) {
+    const err = body?.error;
+    throw new WhatsAppApiError(`WhatsApp ${res.status}: ${err?.error_data?.details ?? err?.message ?? "não foi possível enviar o arquivo"}`, err?.code ?? null);
+  }
+  return body.id;
 }
 
 type TemplateNode = {

@@ -604,6 +604,33 @@ WhatsApp está em [`whatsapp-crm-setup.md`](./whatsapp-crm-setup.md).
 
 ## Registro de alterações
 
+### Imagem de cada contato nas campanhas (schema v35)
+
+Pedido do Vitor (dez/2026): mandar, junto com o modelo, o estudo que o time já
+preparou para cada empresa (uma pasta com 2.000 imagens "0001 - Nome da
+Empresa.png").
+
+- **Na campanha**, com um modelo que tem imagem no topo, **Imagem do topo →
+  Imagem de cada contato (enviada por você)** (a opção que já vem escolhida;
+  o "Estudo exclusivo gerado pelo CRM" continua como alternativa).
+- **Escolher a pasta** (ou as imagens): o navegador manda só os nomes dos
+  arquivos e o CRM diz a qual contato cada um pertence, pelo nome da empresa
+  (sem o número do começo, a extensão, acentos, maiúsculas e símbolos; nome
+  cortado acha o único contato que começa com ele; nomes repetidos recebem as
+  imagens na ordem dos números). Mostra quantas acharam o contato e lista as
+  que sobraram, antes de enviar.
+- **Enviar N imagens**: quatro por vez, com a página aberta. Cada imagem vai
+  direto para a Meta (JPG ou PNG, até 4 MB, conferida pelo conteúdo), e o CRM
+  guarda só o id que a Meta devolve (`crm_contact_images`). A Meta guarda a
+  imagem por 30 dias; o CRM deixa de usar no 29º.
+- **No disparo**, cada mensagem leva a imagem do seu contato (pelo id da
+  Meta). Quem não tem imagem fica de fora como **"Sem imagem enviada"**, na
+  prévia, no início e de novo antes de cada mensagem.
+- **"Como chega"** mostra a imagem de cada contato de exemplo, buscada na Meta.
+- **Permissões:** quem monta campanhas (Administrador, Gestor, Marketing)
+  envia as imagens; o disparo continua só com Administrador e Gestor.
+- **Testes:** `contact-images-api`, `prospecting-unit` e `prospecting-e2e`.
+
 ### Prospecção fria e "Estudo exclusivo" nas campanhas (schema v34)
 
 Pedido do Vitor (dez/2026): disparar para uma base de prospecção (contatos sem

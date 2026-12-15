@@ -30,6 +30,7 @@ import {
   type CampaignCounts,
   type CampaignHeaderImage,
   isCampaignHeaderImage,
+  CONTACT_IMAGE_DAYS,
   type CampaignDetail,
   type CampaignParam,
   type CampaignRecipient,
@@ -53,12 +54,18 @@ const DEAL_WINDOW = "30 days";
  * Why a contact can't receive a campaign right now (null = it can). Same rule
  * everywhere; a cold prospecting campaign only drops the consent condition.
  */
-function skipSql(cold: boolean): string {
+function skipSql(cold: boolean, needsContactImage = false): string {
   return `CASE
   WHEN c.archived_at IS NOT NULL THEN 'arquivado'
   WHEN c.opted_out_at IS NOT NULL THEN 'descadastrado'
   ${cold ? "" : "WHEN c.consent_status <> 'sim' THEN 'sem_consentimento'"}
   WHEN c.phone IS NULL OR c.phone = '' THEN 'sem_telefone'
+  ${
+    needsContactImage
+      ? `WHEN NOT EXISTS (SELECT 1 FROM crm_contact_images ci WHERE ci.contact_id = c.id
+                        AND ci.uploaded_at > now() - interval '${CONTACT_IMAGE_DAYS} days') THEN 'sem_imagem'`
+      : ""
+  }
 END`;
 }
 
@@ -175,8 +182,14 @@ async function assertDraft(id: string): Promise<never> {
 // ---------- audience ----------
 
 /** How many the filters match, how many would receive it, why the others wouldn't, and a few filled-in samples. */
-export async function previewAudience(audienceRaw: unknown, paramsRaw: unknown, templateBody: unknown, cold = false): Promise<AudiencePreview> {
-  const SKIP_SQL = skipSql(cold);
+export async function previewAudience(
+  audienceRaw: unknown,
+  paramsRaw: unknown,
+  templateBody: unknown,
+  cold = false,
+  headerImage: CampaignHeaderImage | null = null
+): Promise<AudiencePreview> {
+  const SKIP_SQL = skipSql(cold, headerImage === "contato");
   const audience = cleanAudience(audienceRaw);
   const params = cleanParams(paramsRaw);
   const body = typeof templateBody === "string" ? templateBody : null;
@@ -236,9 +249,10 @@ export async function listAudienceMembers(
   q: unknown,
   page: number,
   visibleTo: string | null,
-  cold = false
+  cold = false,
+  headerImage: CampaignHeaderImage | null = null
 ): Promise<{ rows: AudienceMember[]; total: number; page: number; pageSize: number }> {
-  const SKIP_SQL = skipSql(cold);
+  const SKIP_SQL = skipSql(cold, headerImage === "contato");
   const audience = cleanAudience(audienceRaw);
   const search = typeof q === "string" ? q.trim().slice(0, 100) : "";
   const { sql, values } = audienceFilters(audience, { exclude: false, q: search || undefined, visibleTo });
@@ -364,7 +378,7 @@ export async function startCampaign(
       throw new CrmInputError("Preencha os textos dos campos do modelo (inclusive o texto para quando o dado faltar).");
     }
 
-    const SKIP_SQL = skipSql(k.cold_outreach);
+    const SKIP_SQL = skipSql(k.cold_outreach, headerImage === "contato");
     const { sql, values } = audienceFilters(cleanAudience(k.audience));
     const n = values.length;
     const inserted = await client.query<{ status: string; n: string }>(
@@ -386,7 +400,7 @@ export async function startCampaign(
       `UPDATE crm_campaigns SET status = 'enviando', template_body = $2, params = $3, started_at = now(), started_by_name = $4, pause_reason = NULL,
          header_image = $5, image_token = $6, updated_at = now()
        WHERE id = $1`,
-      [id, body, JSON.stringify(params.slice(0, paramCount)), actor.userName, headerImage, headerImage ? randomBytes(24).toString("base64url") : null]
+      [id, body, JSON.stringify(params.slice(0, paramCount)), actor.userName, headerImage, headerImage === "estudo" ? randomBytes(24).toString("base64url") : null]
     );
     return { name: k.name, recipients, skipped: count("pulada"), coldOutreach: k.cold_outreach, headerImage };
   });
@@ -422,9 +436,18 @@ export async function cancelCampaign(id: string): Promise<string> {
   });
 }
 
-type Claimed = { contact_id: string; name: string; phone: string | null; company: string | null; owner_name: string | null; city: string | null; reason: string | null };
+type Claimed = {
+  contact_id: string;
+  name: string;
+  phone: string | null;
+  company: string | null;
+  owner_name: string | null;
+  city: string | null;
+  reason: string | null;
+  image_media_id?: string | null;
+};
 
-async function claimOne(client: PoolClient, id: string, cold: boolean): Promise<Claimed | null> {
+async function claimOne(client: PoolClient, id: string, cold: boolean, needsContactImage: boolean): Promise<Claimed | null> {
   const { rows } = await client.query<{ contact_id: string }>(
     `UPDATE crm_campaign_recipients r SET status = 'enviando', claimed_at = now()
      FROM (
@@ -440,7 +463,8 @@ async function claimOne(client: PoolClient, id: string, cold: boolean): Promise<
   if (!rows[0]) return null;
   const c = await client.query<Claimed>(
     `SELECT c.id AS contact_id, c.name, c.phone, COALESCE(co.name, c.company) AS company, u.name AS owner_name, COALESCE(c.city, co.city) AS city,
-            ${skipSql(cold)} AS reason
+            ${skipSql(cold, needsContactImage)} AS reason,
+            (SELECT ci.media_id FROM crm_contact_images ci WHERE ci.contact_id = c.id) AS image_media_id
      FROM crm_contacts c LEFT JOIN crm_companies co ON co.id = c.company_id LEFT JOIN internal_users u ON u.id = c.owner_id
      WHERE c.id = $1`,
     [rows[0].contact_id]
@@ -485,7 +509,7 @@ export async function estudoImageContact(
      JOIN crm_campaign_recipients r ON r.campaign_id = k.id AND r.contact_id = $2
      JOIN crm_contacts c ON c.id = r.contact_id
      LEFT JOIN crm_companies co ON co.id = c.company_id
-     WHERE k.id = $1 AND k.header_image IS NOT NULL`,
+     WHERE k.id = $1 AND k.header_image = 'estudo'`,
     [campaignId, contactId]
   );
   const r = rows[0];
@@ -533,8 +557,11 @@ export async function sendBatch(id: string, actor: NonNullable<CrmActor>, budget
   const k = rows[0];
   if (!k) throw new CrmNotFoundError("Campanha não encontrada.");
   // Meta fetches each contact's image from this server, so it needs the public address it was called on.
-  const imageBase = k.header_image && k.image_token ? estudoImageBase(origin, id) : null;
-  if (k.header_image && k.status === "enviando" && !imageBase) throw new CrmInputError("Não deu para montar o endereço das imagens da campanha. Atualize a página e tente de novo.");
+  const imageBase = k.header_image === "estudo" && k.image_token ? estudoImageBase(origin, id) : null;
+  if (k.header_image === "estudo" && k.status === "enviando" && !imageBase) {
+    throw new CrmInputError("Não deu para montar o endereço das imagens da campanha. Atualize a página e tente de novo.");
+  }
+  const contactImages = k.header_image === "contato";
 
   // Abandoned mid-send: maybe it went out, maybe not — a person checks; never resent.
   await db.query(
@@ -545,7 +572,7 @@ export async function sendBatch(id: string, actor: NonNullable<CrmActor>, budget
 
   let sentNow = 0;
   while (k.status === "enviando" && Date.now() - startedAt < budgetMs) {
-    const target = await withTransaction((client) => claimOne(client, id, k.cold_outreach));
+    const target = await withTransaction((client) => claimOne(client, id, k.cold_outreach, contactImages));
     if (!target) break;
 
     // Re-checked at send time: whoever unsubscribed after the start is skipped.
@@ -561,7 +588,8 @@ export async function sendBatch(id: string, actor: NonNullable<CrmActor>, budget
     const values = resolveParams(k.params ?? [], { name: target.name, company: target.company, ownerName: target.owner_name, city: target.city });
     try {
       const headerImageUrl = imageBase && k.image_token ? `${imageBase}/${encodeURIComponent(target.contact_id)}/?t=${encodeURIComponent(k.image_token)}` : undefined;
-      const waMessageId = await sendTemplate(target.phone, k.template_name, k.template_language, values, { headerImageUrl });
+      const headerImageId = contactImages ? (target.image_media_id ?? undefined) : undefined;
+      const waMessageId = await sendTemplate(target.phone, k.template_name, k.template_language, values, { headerImageUrl, headerImageId });
       await db.query(
         `UPDATE crm_campaign_recipients SET status = 'enviada', wa_message_id = $3, sent_at = now(), error = NULL WHERE campaign_id = $1 AND contact_id = $2`,
         [id, target.contact_id, waMessageId]

@@ -52,7 +52,9 @@ ok(await g.getByRole("button", { name: "Enviar agora" }).isDisabled(), "send dis
 const option = g.getByLabel("Modelo aprovado pela Meta").locator("option", { hasText: "prospeccao_estudo_img" });
 ok(/com imagem/.test(await option.textContent()), "the list says which templates have an image");
 await g.getByLabel("Modelo aprovado pela Meta").selectOption("prospeccao_estudo_img|pt_BR");
-ok((await g.getByLabel("Imagem do topo").inputValue()) === "estudo", "Estudo exclusivo picked by itself");
+ok((await g.getByLabel("Imagem do topo").inputValue()) === "contato", "each contact's own image picked by itself");
+await g.getByRole("button", { name: "Escolher a pasta" }).waitFor();
+await g.getByLabel("Imagem do topo").selectOption("estudo");
 await g.getByLabel("Campo 1: de onde vem").selectOption("text");
 await g.getByLabel("Campo 1: texto").fill("Vitor");
 const img = aside.getByRole("img", { name: /^Estudo exclusivo de / }).first();
@@ -73,6 +75,34 @@ await g.getByText("Prospecção fria", { exact: true }).first().waitFor();
 await g.getByText(/com o Estudo exclusivo no topo/).waitFor();
 ok(true, "detail shows the cold badge and the image");
 await g.getByRole("button", { name: "← Todas as campanhas" }).click().catch(() => {});
+
+// ---- each contact's own image: pick the folder, see the matches, send to Meta ----
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64");
+await go(g, "Campanhas");
+await g.getByRole("button", { name: "Nova campanha" }).click();
+await g.getByPlaceholder(/Condição de novembro/).fill("Prospecção BNI · imagens prontas");
+await g.getByLabel("Origem").selectOption("bni");
+await g.getByLabel("Modelo aprovado pela Meta").selectOption("prospeccao_estudo_img|pt_BR");
+await g.getByLabel("Campo 1: de onde vem").selectOption("text");
+await g.getByLabel("Campo 1: texto").fill("Vitor");
+ok((await g.getByLabel("Imagem do topo").inputValue()) === "contato", "the image picker starts on each contact's own image");
+await g.getByLabel("Imagens dos contatos", { exact: true }).last().setInputFiles([
+  { name: "0001 - Gabriela Mota.png", mimeType: "image/png", buffer: PNG },
+  { name: "0002 - Jonas Pires.png", mimeType: "image/png", buffer: PNG },
+  { name: "0003 - Empresa que não existe.png", mimeType: "image/png", buffer: PNG },
+]);
+await g.getByText(/2\s*imagens encontraram o contato/).waitFor();
+ok(await g.getByText(/1\s*sem contato/).isVisible(), "the file that matches nobody is counted");
+await shot(g, "imagens-contatos-conferencia");
+await g.getByRole("button", { name: "Enviar 2 imagens" }).click();
+await g.getByText(/Enviadas\s*2\s*de 2/).waitFor();
+ok(true, "both images sent to Meta");
+await g.waitForFunction(() => {
+  const el = document.querySelector('aside[aria-label="Quem vai receber"] img');
+  return el instanceof HTMLImageElement && el.complete && el.naturalWidth === 1;
+});
+ok(true, "“Como chega” shows the contact's own image");
+await shot(g, "imagens-contatos-enviadas");
 
 // ---- Marketing: sees the option, can't change it ----
 const m = await open("maria");

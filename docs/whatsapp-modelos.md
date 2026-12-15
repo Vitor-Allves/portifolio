@@ -48,6 +48,9 @@ o resto.
 - Botões de resposta rápida: `Pode enviar` · `Agora não` · `Não quero receber`
 - Exemplo: {{1}} `Marcenaria Exemplo`
 - Na campanha: {{1}} = **Nome curto da empresa** (texto se faltar: `tudo bem`).
+- **Imagem do topo:** "Imagem de cada contato (enviada por você)" → **Escolher
+  a pasta** com os estudos prontos ("0001 - Nome da Empresa.png") → conferir
+  quantas acharam o contato → **Enviar**. Quem ficar sem imagem não recebe.
 
 ### `prospeccao_posicionamento` · Marketing · sem imagem
 

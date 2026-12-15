@@ -54,7 +54,7 @@ async function structure(name) {
   const cons = await query(name, `SELECT conname, pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE connamespace = 'public'::regnamespace ORDER BY 1`);
   return JSON.stringify({ cols, idx, cons });
 }
-const LATEST = 34;
+const LATEST = 35;
 
 // The task types v9 seeded (the rest of DEFAULT_OPTIONS.task_kind came with v13).
 const V9_TASK_KINDS = ["ligacao", "reuniao", "whatsapp", "email", "tarefa"];
@@ -63,8 +63,14 @@ const V9_TASK_KINDS = ["ligacao", "reuniao", "whatsapp", "email", "tarefa"];
 const V21_REASONS = ["preco", "desistencia", "sem_interesse", "contato_invalido", "desqualificado", "duplicado", "retornar", "aguardando_decisao", "aguardando_orcamento", "retomar_data"];
 const V9_REASON_LABELS = { sem_orcamento: "Sem orçamento", concorrente: "Escolheu outra empresa", sem_resposta: "Parou de responder", sem_perfil: "Sem perfil para o serviço", adiou: "Adiou o projeto", outro: "Outro" };
 
-// Back to v33: undo exactly what v34 (prospecção fria e "Estudo exclusivo") added.
+// Back to v34: undo exactly what v35 (imagem de cada contato) added.
+async function downgradeToV34(name) {
+  await query(name, `DROP TABLE crm_contact_images; DELETE FROM schema_migrations WHERE version = 35;`);
+}
+
+// Back to v33: undo exactly what v35 and v34 (prospecção fria e "Estudo exclusivo") added.
 async function downgradeToV33(name) {
+  await downgradeToV34(name);
   await query(name, `ALTER TABLE crm_campaigns DROP COLUMN cold_outreach, DROP COLUMN header_image, DROP COLUMN image_token; DELETE FROM schema_migrations WHERE version = 34;`);
 }
 
@@ -578,8 +584,12 @@ await query(db25, `INSERT INTO crm_campaigns (id, name) VALUES ('k-v33', 'Antes 
 ok(migrate(db25, { VERCEL_ENV: "production" }).version === LATEST, "production upgrades v33 → v34");
 const k34 = (await query(db25, `SELECT cold_outreach, header_image, image_token FROM crm_campaigns WHERE id = 'k-v33'`))[0];
 ok(k34?.cold_outreach === false && k34.header_image === null && k34.image_token === null, "v34: an older campaign is not cold and has no image");
-await query(db25, `DELETE FROM schema_migrations WHERE version = 34;`);
+await query(db25, `DELETE FROM schema_migrations WHERE version >= 34;`);
 ok(migrate(db25, { VERCEL_ENV: "production" }).version === LATEST, "v34 runs again without error");
+// v35: the table of each contact's image, empty; running it again changes nothing.
+ok((await query(db25, `SELECT count(*)::int AS n FROM crm_contact_images`))[0]?.n === 0, "v35: contact images start empty");
+await query(db25, `DELETE FROM schema_migrations WHERE version = 35;`);
+ok(migrate(db25, { VERCEL_ENV: "production" }).version === LATEST, "v35 runs again without error");
 await admin(`DROP DATABASE IF EXISTS ${db25} WITH (FORCE)`);
 
 await admin(`DROP DATABASE IF EXISTS ${A} WITH (FORCE)`);
