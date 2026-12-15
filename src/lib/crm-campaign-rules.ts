@@ -24,9 +24,31 @@ export const PARAM_SOURCES = [
   { id: "first_name", label: "Primeiro nome do contato" },
   { id: "name", label: "Nome completo do contato" },
   { id: "company", label: "Empresa do contato" },
+  { id: "company_short", label: "Nome curto da empresa" },
+  { id: "city", label: "Cidade do contato" },
   { id: "owner", label: "Nome do responsável" },
   { id: "text", label: "Texto fixo" },
 ] as const;
+
+/**
+ * A Google Maps business name is often a whole ad ("City Car - Estética
+ * Automotiva - Martelinho de Ouro - PPF…"): keep the part before the first
+ * separator and cut at a word boundary, never ending on a connector — a
+ * name, not a list. Used by "Nome curto da empresa" and the "Estudo
+ * exclusivo" image, so both say the same.
+ */
+export function shortCompanyName(raw: string, max = 32): string {
+  const full = raw.replace(/\s+/g, " ").trim();
+  const first = full.split(/\s+[-–—|·•]\s+|\s*\|\s*|\s*\(/)[0]?.trim() ?? "";
+  let name = first.length >= 3 ? first : full;
+  if (name.length > max) {
+    const cut = name.slice(0, max + 1);
+    const space = cut.lastIndexOf(" ");
+    name = space > max * 0.5 ? cut.slice(0, space) : cut.slice(0, max);
+    name = name.replace(/(\s+(e|de|da|do|das|dos|em|para|&))+$/i, "");
+  }
+  return name.replace(/[\s,.;:–—-]+$/, "");
+}
 
 export type ParamSource = (typeof PARAM_SOURCES)[number]["id"];
 
@@ -36,14 +58,28 @@ export function isParamSource(v: unknown): v is ParamSource {
   return PARAM_SOURCES.some((p) => p.id === v);
 }
 
-export type ParamContact = { name: string; company: string | null; ownerName: string | null };
+export type ParamContact = { name: string; company: string | null; ownerName: string | null; city?: string | null };
 
 /** The value of each {{n}} for one contact. Empty field → the fallback text. */
 export function resolveParams(params: CampaignParam[], c: ParamContact): string[] {
   return params.map((p) => {
     const first = c.name.trim().split(/\s+/)[0] ?? "";
     const value =
-      p.source === "first_name" ? first : p.source === "name" ? c.name.trim() : p.source === "company" ? c.company?.trim() : p.source === "owner" ? c.ownerName?.trim() : "";
+      p.source === "first_name"
+        ? first
+        : p.source === "name"
+          ? c.name.trim()
+          : p.source === "company"
+            ? c.company?.trim()
+            : p.source === "company_short"
+              ? c.company?.trim()
+                ? shortCompanyName(c.company)
+                : ""
+              : p.source === "city"
+                ? c.city?.trim()
+                : p.source === "owner"
+                  ? c.ownerName?.trim()
+                  : "";
     return (value || p.text).trim();
   });
 }
@@ -60,7 +96,76 @@ export const SKIP_REASONS = {
   sem_telefone: "Sem WhatsApp cadastrado",
   arquivado: "Arquivado",
   cancelada: "Campanha cancelada antes do envio",
+  sem_imagem: "Sem imagem enviada",
 } as const;
+
+/** Meta keeps an uploaded image 30 days; the CRM stops using it a day before. */
+export const CONTACT_IMAGE_DAYS = 29;
+
+function imageKeyFold(s: string): string {
+  return s
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "");
+}
+
+/** "0001 - CYMAZ Energia Solar Fotovoltaica.png" → "cymazenergiasolarfotovoltaica" (number, extension, accents, case and symbols out). */
+export function imageFileKey(fileName: string): string {
+  const base = fileName.replace(/^.*[\\/]/, "").replace(/\.[a-z0-9]{2,5}$/i, "");
+  return imageKeyFold(base.replace(/^\s*\d+\s*[-–—_.)]?\s*/, ""));
+}
+
+/** The order the files were numbered in ("0001 - …" → 1), to hand out images of repeated names in order. */
+export function imageFileNumber(fileName: string): number {
+  const m = fileName.replace(/^.*[\\/]/, "").match(/^\s*(\d+)/);
+  return m ? Number(m[1]) : Number.MAX_SAFE_INTEGER;
+}
+
+export function contactImageKey(name: string): string {
+  return imageKeyFold(name);
+}
+
+export type ImageMatch = { file: string; contactId: string };
+
+/**
+ * Which contact each image file belongs to, by the company name in the file
+ * name: the same name (ignoring accents, case and symbols), or — when the
+ * file name was cut short — the only contact whose name starts with it.
+ * Contacts sharing a name get that name's files in number order; a contact
+ * gets one file at most. Each contact is listed with its name keys (its own
+ * name and its company's), in the order they should receive repeated files.
+ */
+export function matchImageFiles(
+  files: string[],
+  contacts: { id: string; keys: string[] }[]
+): { matches: ImageMatch[]; unmatched: string[] } {
+  const byKey = new Map<string, string[]>();
+  for (const c of contacts) {
+    for (const k of new Set(c.keys.filter((k) => k.length > 0))) byKey.set(k, [...(byKey.get(k) ?? []), c.id]);
+  }
+  const allKeys = [...byKey.keys()];
+  const taken = new Set<string>();
+  const matches: ImageMatch[] = [];
+  const unmatched: string[] = [];
+  const ordered = [...files].sort((a, b) => imageFileNumber(a) - imageFileNumber(b) || a.localeCompare(b));
+  for (const file of ordered) {
+    const key = imageFileKey(file);
+    let ids = key ? byKey.get(key) : undefined;
+    if (!ids && key.length >= 12) {
+      const starts = allKeys.filter((k) => k.startsWith(key));
+      if (starts.length === 1) ids = byKey.get(starts[0]);
+    }
+    const id = ids?.find((x) => !taken.has(x));
+    if (!id) {
+      unmatched.push(file);
+      continue;
+    }
+    taken.add(id);
+    matches.push({ file, contactId: id });
+  }
+  return { matches, unmatched };
+}
 
 export type SkipReason = keyof typeof SKIP_REASONS;
 
@@ -172,10 +277,32 @@ export type CampaignCounts = {
   interested: number;
 };
 
+/**
+ * The image a campaign can put on top of a template that has one: "estudo" =
+ * the "Estudo exclusivo" card the CRM draws for each contact; "contato" = the
+ * image the team uploaded for each contact (a folder of ready-made studies).
+ */
+export const CAMPAIGN_HEADER_IMAGES = [
+  { id: "contato", label: "Imagem de cada contato (enviada por você)" },
+  { id: "estudo", label: "Estudo exclusivo gerado pelo CRM" },
+] as const;
+export type CampaignHeaderImage = (typeof CAMPAIGN_HEADER_IMAGES)[number]["id"];
+
+export function isCampaignHeaderImage(v: unknown): v is CampaignHeaderImage {
+  return CAMPAIGN_HEADER_IMAGES.some((h) => h.id === v);
+}
+
 export type CampaignSummary = {
   id: string;
   name: string;
   status: CampaignStatus;
+  /**
+   * Prospecção fria: also reaches contacts with no consent on record (never
+   * who opted out, archived or without a phone). Only Administrador/Gestor
+   * turn it on, and the template must have the unsubscribe button.
+   */
+  coldOutreach: boolean;
+  headerImage: CampaignHeaderImage | null;
   templateName: string | null;
   createdByName: string | null;
   startedByName: string | null;
@@ -213,5 +340,5 @@ export type AudiencePreview = {
   /** Would receive it, but were taken out by hand. */
   excludedByHand: number;
   excluded: { reason: SkipReason; label: string; count: number }[];
-  sample: { name: string; message: string | null }[];
+  sample: { contactId: string; name: string; message: string | null }[];
 };

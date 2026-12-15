@@ -372,7 +372,10 @@ WhatsApp está em [`whatsapp-crm-setup.md`](./whatsapp-crm-setup.md).
   mensagem inteira) é descadastrado na hora e recebe uma confirmação; fica no
   histórico como automático. Descadastrados não recebem campanhas.
 - **Campanhas só para quem pode receber:** recebe quem aceitou contato, não se
-  descadastrou, não está arquivado e tem WhatsApp. A regra é aplicada quando o
+  descadastrou, não está arquivado e tem WhatsApp. Numa campanha marcada como
+  **prospecção fria** (só Administrador e Gestor marcam, e o modelo precisa do
+  botão "Não quero receber") cai apenas a exigência de consentimento; o resto
+  vale igual. A regra é aplicada quando o
   envio começa **e de novo antes de cada mensagem** (quem pediu para sair no
   meio do envio é pulado). Cada contato recebe a mesma campanha no máximo uma
   vez, mesmo com dois envios ao mesmo tempo. Um envio interrompido no meio
@@ -600,6 +603,79 @@ WhatsApp está em [`whatsapp-crm-setup.md`](./whatsapp-crm-setup.md).
    trabalhados ficam e são informados.
 
 ## Registro de alterações
+
+### Imagem de cada contato nas campanhas (schema v35)
+
+Pedido do Vitor (dez/2026): mandar, junto com o modelo, o estudo que o time já
+preparou para cada empresa (uma pasta com 2.000 imagens "0001 - Nome da
+Empresa.png").
+
+- **Na campanha**, com um modelo que tem imagem no topo, **Imagem do topo →
+  Imagem de cada contato (enviada por você)** (a opção que já vem escolhida;
+  o "Estudo exclusivo gerado pelo CRM" continua como alternativa).
+- **Escolher a pasta** (ou as imagens): o navegador manda só os nomes dos
+  arquivos e o CRM diz a qual contato cada um pertence, pelo nome da empresa
+  (sem o número do começo, a extensão, acentos, maiúsculas e símbolos; nome
+  cortado acha o único contato que começa com ele; nomes repetidos recebem as
+  imagens na ordem dos números). Mostra quantas acharam o contato e lista as
+  que sobraram, antes de enviar.
+- **Enviar N imagens**: quatro por vez, com a página aberta. Cada imagem vai
+  direto para a Meta (JPG ou PNG, até 4 MB, conferida pelo conteúdo), e o CRM
+  guarda só o id que a Meta devolve (`crm_contact_images`). A Meta guarda a
+  imagem por 30 dias; o CRM deixa de usar no 29º.
+- **No disparo**, cada mensagem leva a imagem do seu contato (pelo id da
+  Meta). Quem não tem imagem fica de fora como **"Sem imagem enviada"**, na
+  prévia, no início e de novo antes de cada mensagem.
+- **"Como chega"** mostra a imagem de cada contato de exemplo, buscada na Meta.
+- **Permissões:** quem monta campanhas (Administrador, Gestor, Marketing)
+  envia as imagens; o disparo continua só com Administrador e Gestor.
+- **Testes:** `contact-images-api`, `prospecting-unit` e `prospecting-e2e`.
+
+### Prospecção fria e "Estudo exclusivo" nas campanhas (schema v34)
+
+Pedido do Vitor (dez/2026): disparar para uma base de prospecção (contatos sem
+consentimento registrado) e mandar junto uma imagem no padrão dos estudos que o
+time fazia à mão.
+
+- **Prospecção fria** (`crm_campaigns.cold_outreach`): opção na etapa 1 da
+  campanha. Só Administrador e Gestor marcam ou desmarcam (para os outros
+  perfis o valor fica como estava). Ela tira só a condição de consentimento da
+  regra de quem recebe (`skipSql(cold)` em `crm-campaigns.ts`): quem pediu para
+  sair, os arquivados e quem não tem telefone continuam de fora, no início e
+  antes de cada mensagem. O envio só começa se o modelo tiver um botão de
+  resposta rápida que descadastra ("Não quero receber"), conferido na Meta no
+  início; a auditoria do disparo registra `prospeccaoFria: true`.
+- **Modelos com imagem no topo:** a lista de modelos diz o que há no topo
+  (`header`: nada, texto, imagem ou algo que o CRM ainda não envia) e se há o
+  botão de descadastro (`optOutButton`). Modelo com imagem só sai por
+  Campanhas; Conversas, automações e mensagens agendadas mostram só os modelos
+  sem imagem. Vídeo, documento ou texto com variável no topo: o início recusa
+  com o motivo.
+- **"Estudo exclusivo"** (`crm_campaigns.header_image = 'estudo'`): a imagem
+  é desenhada para cada contato (`src/lib/crm-prospect-card.tsx`, 1080×1350)
+  com o nome curto da empresa, o segmento ("O potencial da sua marcenaria") e
+  a cidade; os números (estimativa de 28 a 66 conversas com R$ 1.000, o case de
+  R$ 5,08 por conversa e o painel) e a condição de dezembro são iguais para
+  todos, com as fontes no rodapé. Nunca diz onde a Legado fica nem como o
+  contato foi encontrado.
+- **Como a Meta pega a imagem:** cada envio leva o link
+  `/api/whatsapp/estudo/<campanha>/<contato>/?t=<chave>`, fora do login (como
+  o webhook). A chave é aleatória, criada no início da campanha
+  (`image_token`), e só serve para os contatos daquela campanha; qualquer
+  outra combinação responde 404. Na tela, "Como chega" mostra a imagem de cada
+  contato de exemplo (rota com login, `/api/crm/campaigns/estudo/<contato>/`).
+- **Campos do modelo:** duas origens novas para as variáveis, **Nome curto
+  da empresa** (o nome do Google Maps cortado no primeiro separador, até 32
+  letras, igual ao da imagem) e **Cidade do contato**, cada uma com o texto
+  para quando o dado faltar.
+- **Conversas mais limpas:** quem só recebeu mensagem de campanha e nunca
+  respondeu não aparece na lista de Conversas; aparece quando responde (e
+  entra em "Aguardando"). Mensagem mandada por alguém da equipe (modelo pela
+  conversa, automação, agendada) continua listando o contato como antes. Quem
+  ficou de fora está no relatório da campanha e no cadastro do contato.
+- **Banco (v34):** `crm_campaigns` ganha `cold_outreach`, `header_image` e
+  `image_token`. Só acrescenta.
+- **Testes:** `prospecting-unit`, `prospecting-api` e `prospecting-e2e`.
 
 ### Aviso "Chegou lead — cliente" e Intelligence mais fresco (schema v33)
 

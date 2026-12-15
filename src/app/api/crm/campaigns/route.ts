@@ -17,7 +17,7 @@ export async function GET(req: NextRequest) {
   }
 }
 
-/** New draft: { name, templateName?, templateLanguage?, templateBody?, params?, audience? }. */
+/** New draft: { name, templateName?, templateLanguage?, templateBody?, params?, audience?, coldOutreach?, headerImage? }. */
 export async function POST(req: NextRequest) {
   const actor = await crmActorFromRequest(req);
   if (actor instanceof NextResponse) return actor;
@@ -25,7 +25,7 @@ export async function POST(req: NextRequest) {
   if (!body) return NextResponse.json({ error: "Requisição inválida." }, { status: 400 });
   try {
     requireCap(actor, "editCampaigns");
-    return NextResponse.json({ id: await createCampaign(body, actor) });
+    return NextResponse.json({ id: await createCampaign(body, actor, actor.caps.sendCampaigns) });
   } catch (err) {
     return crmErrorResponse(err, "api/crm/campaigns POST");
   }

@@ -160,6 +160,27 @@ const TEMPLATES = [
   },
   { name: "boas_vindas", language: "pt_BR", status: "APPROVED", category: "UTILITY", components: [{ type: "BODY", text: "Oi! Obrigado pelo contato." }] },
   { name: "pendente", language: "pt_BR", status: "PENDING", category: "MARKETING", components: [] },
+  // Prospecção fria: an image on top (the per-contact "Estudo exclusivo") and the unsubscribe button.
+  {
+    name: "prospeccao_estudo_img",
+    language: "pt_BR",
+    status: "APPROVED",
+    category: "MARKETING",
+    components: [
+      { type: "HEADER", format: "IMAGE", example: { header_handle: ["https://example.invalid/sample.png"] } },
+      { type: "BODY", text: "Olá, tudo bem? Aqui é {{1}}, da Legado Enterprise. Preparamos um estudo rápido sobre o potencial da sua empresa para 2027." },
+      { type: "FOOTER", text: "Legado Enterprise" },
+      {
+        type: "BUTTONS",
+        buttons: [
+          { type: "QUICK_REPLY", text: "Quero entender" },
+          { type: "QUICK_REPLY", text: "Agora não" },
+          { type: "QUICK_REPLY", text: "Não quero receber" },
+        ],
+      },
+    ],
+  },
+  { name: "video_topo", language: "pt_BR", status: "APPROVED", category: "MARKETING", components: [{ type: "HEADER", format: "VIDEO" }, { type: "BODY", text: "Veja o vídeo." }] },
 ];
 
 // WhatsApp media a lead "sent" (GET /vX/<id> → its URL and type, then the bytes):
@@ -380,11 +401,31 @@ function googleAds(req, body) {
   return [200, { results: [] }];
 }
 
+// Images the CRM uploads to WhatsApp (POST /<phone>/media): kept in memory, served back like the lead's media.
+const UPLOADS = new Map();
+function splitMultipart(buf, boundary) {
+  const sep = Buffer.from(`--${boundary}`);
+  const parts = [];
+  let start = buf.indexOf(sep);
+  while (start !== -1) {
+    const next = buf.indexOf(sep, start + sep.length);
+    if (next === -1) break;
+    const part = buf.subarray(start + sep.length + 2, next - 2);
+    const headEnd = part.indexOf("\r\n\r\n");
+    if (headEnd !== -1) parts.push({ headers: part.subarray(0, headEnd).toString(), data: part.subarray(headEnd + 4) });
+    start = next;
+  }
+  return parts;
+}
+
 http
   .createServer((req, res) => {
+    const chunks = [];
     let body = "";
-    req.on("data", (c) => (body += c));
+    req.on("data", (c) => chunks.push(c));
     req.on("end", () => {
+      const raw = Buffer.concat(chunks);
+      body = raw.toString();
       const json = (code, obj) => {
         res.writeHead(code, { "Content-Type": "application/json" });
         res.end(JSON.stringify(obj));
@@ -412,12 +453,26 @@ http
       }
       const gads = googleAds(req, body);
       if (gads) return json(...gads);
-      const mediaMeta = req.method === "GET" && req.url.match(/^\/v\d+\.\d+\/(media-[a-z]+)$/);
-      if (mediaMeta && MEDIA[mediaMeta[1]]) return json(200, { url: `http://localhost:${PORT}/media-file/${mediaMeta[1]}`, mime_type: MEDIA[mediaMeta[1]].mime });
-      const mediaFile = req.method === "GET" && req.url.match(/^\/media-file\/(media-[a-z]+)$/);
-      if (mediaFile && MEDIA[mediaFile[1]]) {
-        res.writeHead(200, { "Content-Type": MEDIA[mediaFile[1]].mime });
-        return res.end(MEDIA[mediaFile[1]].body);
+      if (req.method === "POST" && /\/media$/.test(req.url)) {
+        const boundary = ((req.headers["content-type"] ?? "").match(/boundary=(.+)$/) ?? [])[1];
+        const parts = boundary ? splitMultipart(raw, boundary) : [];
+        const type = parts.find((p) => /name="type"/.test(p.headers))?.data.toString() ?? "";
+        const file = parts.find((p) => /name="file"/.test(p.headers));
+        if (!file) return json(400, { error: { message: "no file", code: 100 } });
+        if (fs.existsSync(path.join(DIR, "media-error"))) return json(400, { error: { message: "Upload failed", code: 131053, error_data: { details: "Falha no envio da mídia" } } });
+        const id = `upl-${++n}`;
+        UPLOADS.set(id, { mime: type, body: Buffer.from(file.data) });
+        fs.appendFileSync(path.join(DIR, "uploads.jsonl"), JSON.stringify({ id, type, filename: (file.headers.match(/filename="([^"]*)"/) ?? [])[1], bytes: file.data.length }) + "\n");
+        return json(200, { id });
+      }
+      const mediaMeta = req.method === "GET" && req.url.match(/^\/v\d+\.\d+\/(media-[a-z]+|upl-\d+)$/);
+      const known = mediaMeta && (MEDIA[mediaMeta[1]] ?? UPLOADS.get(mediaMeta[1]));
+      if (known) return json(200, { url: `http://localhost:${PORT}/media-file/${mediaMeta[1]}`, mime_type: known.mime });
+      const mediaFile = req.method === "GET" && req.url.match(/^\/media-file\/(media-[a-z]+|upl-\d+)$/);
+      const served = mediaFile && (MEDIA[mediaFile[1]] ?? UPLOADS.get(mediaFile[1]));
+      if (served) {
+        res.writeHead(200, { "Content-Type": served.mime });
+        return res.end(served.body);
       }
       if (req.method === "GET" && req.url.includes("message_templates")) return json(200, { data: TEMPLATES });
       if (req.method === "GET") {
@@ -432,7 +487,9 @@ http
           to: b.to,
           type: b.type,
           template: b.template?.name,
-          params: b.template?.components?.[0]?.parameters?.map((p) => p.text) ?? [],
+          params: b.template?.components?.find((c) => c.type === "body")?.parameters?.map((p) => p.text) ?? [],
+          headerImage: b.template?.components?.find((c) => c.type === "header")?.parameters?.[0]?.image?.link,
+          headerImageId: b.template?.components?.find((c) => c.type === "header")?.parameters?.[0]?.image?.id,
           text: b.text?.body,
         };
         fs.appendFileSync(path.join(DIR, "sent.jsonl"), JSON.stringify(entry) + "\n");

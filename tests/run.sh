@@ -46,7 +46,7 @@ reset_db() {
 # Fresh app server (the login rate limit lives in memory, so each suite gets its own).
 start_server() {
   stop
-  rm -f "$FAKE_GRAPH_DIR"/sent.jsonl "$FAKE_GRAPH_DIR"/ratelimit "$FAKE_GRAPH_DIR"/ai.jsonl "$FAKE_GRAPH_DIR"/ai-error "$FAKE_GRAPH_DIR"/gads.jsonl "$FAKE_GRAPH_DIR"/gads-error "$FAKE_GRAPH_DIR"/today-leads.json
+  rm -f "$FAKE_GRAPH_DIR"/sent.jsonl "$FAKE_GRAPH_DIR"/uploads.jsonl "$FAKE_GRAPH_DIR"/media-error "$FAKE_GRAPH_DIR"/ratelimit "$FAKE_GRAPH_DIR"/ai.jsonl "$FAKE_GRAPH_DIR"/ai-error "$FAKE_GRAPH_DIR"/gads.jsonl "$FAKE_GRAPH_DIR"/gads-error "$FAKE_GRAPH_DIR"/today-leads.json
   # Meta Ads answers are cached by URL across runs; start from the fake's current ones.
   rm -rf .next/cache/fetch-cache
   node tests/fixtures/fake-graph.mjs > "$LOGS/fake-graph.log" 2>&1 &
@@ -91,8 +91,12 @@ run_suite() {
     dashboard-data) reset_db base && npx tsx tests/suites/dashboard-data.test.ts ;;
     report-simplified) npx tsx tests/suites/report-simplified.test.ts ;;
     lead-results) npx tsx tests/suites/lead-results.test.ts ;;
+    prospecting-unit) npx tsx tests/suites/prospecting.test.ts ;;
     dashboard-e2e) reset_db base && start_server && node tests/suites/dashboard.e2e.mjs ;;
     campaigns-api) reset_db base campaigns && start_server && node tests/suites/campaigns.api.mjs ;;
+    prospecting-api) reset_db base campaigns && start_server && node tests/suites/prospecting.api.mjs ;;
+    prospecting-e2e) reset_db base campaigns && start_server && node tests/suites/prospecting.e2e.mjs ;;
+    contact-images-api) reset_db base campaigns && start_server && node tests/suites/contact-images.api.mjs ;;
     campaigns-e2e) reset_db base campaigns && start_server && node tests/suites/campaigns.e2e.mjs ;;
     regression) reset_db base campaigns && start_server && node tests/suites/regression.e2e.mjs ;;
     catalog-api) reset_db base campaigns && start_server && node tests/suites/catalog.api.mjs ;;
@@ -160,7 +164,7 @@ run_suite() {
 }
 
 SUITES=("$@")
-[ ${#SUITES[@]} -eq 0 ] && SUITES=(schema dashboard-data report-simplified lead-results dashboard-e2e campaigns-api campaigns-e2e catalog-api catalog-e2e fields-api fields-e2e team-api team-e2e access-api access-e2e tasks-api tasks-e2e automations-api automations-e2e conversations-api conversations-e2e campaign-audience-api campaign-audience-e2e clients-api clients-e2e client-followup-api client-followup-e2e dashboard-reports-api dashboard-reports-e2e goals-api goals-e2e media-api media-e2e intelligence-import client-results client-leads google-ads-api ai-api ai-e2e funnel-api funnel-e2e transfers-api transfers-e2e cadastro-api cadastro-e2e proposals-api proposals-e2e operations-api operations-e2e finance-api finance-e2e payments alerts ending success-api automations-ev-api scheduled-messages-api scheduled-messages-e2e reports-api reports-e2e security-api security-e2e pentest-api regression)
+[ ${#SUITES[@]} -eq 0 ] && SUITES=(schema dashboard-data report-simplified lead-results prospecting-unit dashboard-e2e campaigns-api campaigns-e2e prospecting-api prospecting-e2e contact-images-api catalog-api catalog-e2e fields-api fields-e2e team-api team-e2e access-api access-e2e tasks-api tasks-e2e automations-api automations-e2e conversations-api conversations-e2e campaign-audience-api campaign-audience-e2e clients-api clients-e2e client-followup-api client-followup-e2e dashboard-reports-api dashboard-reports-e2e goals-api goals-e2e media-api media-e2e intelligence-import client-results client-leads google-ads-api ai-api ai-e2e funnel-api funnel-e2e transfers-api transfers-e2e cadastro-api cadastro-e2e proposals-api proposals-e2e operations-api operations-e2e finance-api finance-e2e payments alerts ending success-api automations-ev-api scheduled-messages-api scheduled-messages-e2e reports-api reports-e2e security-api security-e2e pentest-api regression)
 for s in "${SUITES[@]}"; do run_suite "$s"; done
 echo
 echo "ALL SUITES PASSED (${SUITES[*]})"

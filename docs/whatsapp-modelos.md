@@ -16,6 +16,64 @@ termina com uma variável, as variáveis são numeradas em ordem e cada uma tem
 um exemplo. A Meta pode mudar a categoria na análise (por exemplo, de
 Utilidade para Marketing); isso só muda o preço por mensagem.
 
+**Regras de texto da Legado (Vitor, dez/2026):** nenhuma mensagem diz onde a
+Legado fica (nada de "agência de Sorocaba") nem como encontramos o contato
+(nada de "vi vocês no Google/Maps"). Também não dizemos que já atendemos um
+segmento quando não atendemos: "a gente cria anúncios para marcenarias", e
+não "ajudamos marcenarias".
+
+## Prospecção fria (Campanhas → "Prospecção fria")
+
+Para contatos de prospecção, sem consentimento registrado. O CRM só dispara se
+o modelo tiver o botão de resposta rápida **`Não quero receber`**, escrito
+exatamente assim: quem toca nele é descadastrado na hora. Comece com um grupo
+pequeno e acompanhe a qualidade do número no WhatsApp Manager antes de mandar
+o resto.
+
+### `prospeccao_diagnostico_img` · Marketing · com imagem
+
+- **Cabeçalho:** Mídia → Imagem (exemplo: a versão neutra do "Estudo
+  exclusivo"). No envio, a campanha troca pela imagem de cada contato: escolha
+  **Imagem do topo → Estudo exclusivo**.
+
+> Olá, {{1}}! Aqui é o Vitor, da Legado Enterprise, empresa especializada em
+> tráfego pago.
+>
+> Preparei um diagnóstico gratuito mostrando onde a sua empresa pode atrair
+> mais clientes pelo Instagram e pelo Google em 2027.
+>
+> Posso te enviar por aqui?
+
+- Rodapé: `Legado Enterprise`
+- Botões de resposta rápida: `Pode enviar` · `Agora não` · `Não quero receber`
+- Exemplo: {{1}} `Marcenaria Exemplo`
+- Na campanha: {{1}} = **Nome curto da empresa** (texto se faltar: `tudo bem`).
+- **Imagem do topo:** "Imagem de cada contato (enviada por você)" → **Escolher
+  a pasta** com os estudos prontos ("0001 - Nome da Empresa.png") → conferir
+  quantas acharam o contato → **Enviar**. Quem ficar sem imagem não recebe.
+
+### `prospeccao_posicionamento` · Marketing · sem imagem
+
+> Olá, {{1}}! Uma pergunta direta: quando alguém em {{2}} procura o que você
+> vende no Instagram ou no Google, quem aparece primeiro, a sua empresa ou um
+> concorrente?
+>
+> Sou o Vitor, da Legado Enterprise, empresa especializada em tráfego pago.
+> Hoje é isso que nós fazemos: colocar empresas na frente de quem já está
+> procurando.
+>
+> Quer receber um diagnóstico rápido sobre o seu posicionamento digital?
+
+- Rodapé: `Legado Enterprise`
+- Botões de resposta rápida: `Quero receber` · `Agora não` · `Não quero receber`
+- Exemplos: {{1}} `Marcenaria Exemplo` · {{2}} `Campinas`
+- Na campanha: {{1}} = **Nome curto da empresa** (texto se faltar: `tudo bem`);
+  {{2}} = **Cidade do contato** (texto se faltar: `sua cidade`).
+
+"Nome curto da empresa" corta o nome que veio do Google Maps no primeiro
+separador e em até 32 letras ("City Car - Estética Automotiva - PPF…" vira
+"City Car"), o mesmo nome que aparece na imagem.
+
 ## 1. `mensagem_inicial` · Marketing
 
 O primeiro contato com quem ainda não falou com a Legado.
@@ -91,8 +149,8 @@ Para acompanhar uma proposta que o lead pediu e ainda não respondeu.
 
 ## Depois de aprovados
 
-- Só envie modelo de Marketing para quem aceitou ser contatado (campo
-  "Consentimento" do contato). Denúncias derrubam a qualidade do número e o
+- Fora da prospecção fria, só envie modelo de Marketing para quem aceitou ser
+  contatado (campo "Consentimento" do contato). Denúncias derrubam a qualidade do número e o
   limite diário de conversas.
 - Quem responde "SAIR" (ou toca em "Não quero receber") é descadastrado
   sozinho e deixa de receber campanhas e mensagens programadas.

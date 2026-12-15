@@ -11,6 +11,12 @@ const nextConfig: NextConfig = {
   images: {
     unoptimized: true,
   },
+  // The "Estudo exclusivo" image (crm-prospect-card.tsx) reads its fonts and
+  // logo from public/ at request time: make sure they ship with these routes.
+  outputFileTracingIncludes: {
+    "/api/whatsapp/estudo/*/*": ["./public/fonts/*.ttf", "./public/brand/logo-legado-white.png"],
+    "/api/crm/campaigns/estudo/*": ["./public/fonts/*.ttf", "./public/brand/logo-legado-white.png"],
+  },
   // Baseline hardening headers on every response. frame-ancestors 'none'
   // (plus the legacy X-Frame-Options fallback for older browsers) stops the
   // login page and admin panel from being embedded in a hidden iframe on an

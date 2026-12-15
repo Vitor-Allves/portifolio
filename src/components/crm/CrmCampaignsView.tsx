@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type CrmFacets, type CrmTeamMember, type CrmTemplate } from "@/lib/crm-types";
 import {
+  CAMPAIGN_HEADER_IMAGES,
   MAX_EXCLUDED,
   PARAM_SOURCES,
   campaignStatusLabel,
@@ -11,6 +12,7 @@ import {
   type CampaignAudience,
   type CampaignCounts,
   type CampaignDetail,
+  type CampaignHeaderImage,
   type CampaignParam,
   type CampaignStatus,
   type CampaignSummary,
@@ -41,6 +43,14 @@ const DELIVERY_LABEL: Record<string, string> = { sent: "Enviada", delivered: "En
 
 function StatusPill({ status }: { status: CampaignStatus }) {
   return <span className={`inline-block rounded-full border px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap ${STATUS_TONE[status]}`}>{campaignStatusLabel(status)}</span>;
+}
+
+function ColdBadge() {
+  return (
+    <span className="inline-block rounded-full border border-crm-amber/40 bg-crm-amber/[0.08] px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap text-crm-amber">
+      Prospecção fria
+    </span>
+  );
 }
 
 async function api<T>(url: string, init?: { method?: string; body?: unknown }): Promise<T> {
@@ -145,6 +155,7 @@ function CampaignList({ canSend, onNew, onOpen }: { canSend: boolean; onNew: () 
                   <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
                     <span className="font-semibold text-[14px] min-w-0 truncate">{c.name}</span>
                     <StatusPill status={c.status} />
+                    {c.coldOutreach && <ColdBadge />}
                     <span className="text-[11.5px] text-crm-faint ml-auto">
                       {c.startedAt ? `Enviada em ${dateTime(c.startedAt)}${c.startedByName ? ` por ${c.startedByName}` : ""}` : `Criada em ${dateTime(c.createdAt)}${c.createdByName ? ` por ${c.createdByName}` : ""}`}
                     </span>
@@ -212,6 +223,8 @@ function CampaignEditor({
   const [audience, setAudience] = useState<CampaignAudience>(EMPTY_AUDIENCE);
   const [template, setTemplate] = useState<{ name: string; language: string; body: string | null } | null>(null);
   const [params, setParams] = useState<CampaignParam[]>([]);
+  const [coldOutreach, setColdOutreach] = useState(false);
+  const [headerImage, setHeaderImage] = useState<CampaignHeaderImage | null>(null);
   const [templates, setTemplates] = useState<CrmTemplate[] | null>(null);
   const [templatesError, setTemplatesError] = useState<string | null>(null);
   const [facets, setFacets] = useState<CrmFacets>({ segments: [], cities: [] });
@@ -242,6 +255,8 @@ function CampaignEditor({
           setAudience(c.audience);
           setTemplate(c.templateName && c.templateLanguage ? { name: c.templateName, language: c.templateLanguage, body: c.templateBody } : null);
           setParams(c.params);
+          setColdOutreach(c.coldOutreach);
+          setHeaderImage(c.headerImage);
           setLoaded(true);
         })
         .catch((e: Error) => !cancelled && setError(e.message));
@@ -252,12 +267,16 @@ function CampaignEditor({
   }, [initialId, templatesConfigured]);
 
   // Live count of who receives it, refreshed a moment after the filters or the message change.
-  const previewKey = JSON.stringify({ audience, params, body: template?.body ?? null });
+  const [imagesVersion, setImagesVersion] = useState(0);
+  const previewKey = JSON.stringify({ audience, params, body: template?.body ?? null, coldOutreach, headerImage, imagesVersion });
   useEffect(() => {
     if (!loaded) return;
     let cancelled = false;
     const timer = setTimeout(() => {
-      api<{ preview: AudiencePreview }>("/api/crm/campaigns/preview/", { method: "POST", body: { audience, params, templateBody: template?.body ?? null } })
+      api<{ preview: AudiencePreview }>("/api/crm/campaigns/preview/", {
+        method: "POST",
+        body: { audience, params, templateBody: template?.body ?? null, coldOutreach, headerImage },
+      })
         .then((d) => !cancelled && setPreview({ key: previewKey, data: d.preview }))
         .catch((e: Error) => !cancelled && setError(e.message));
     }, 300);
@@ -265,15 +284,19 @@ function CampaignEditor({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [previewKey, loaded, audience, params, template]);
+  }, [previewKey, loaded, audience, params, template, coldOutreach, headerImage]);
 
   const paramCount = placeholdersOf(template?.body);
+  /** What Meta says about the chosen template now (image on top, unsubscribe button); null until the list loads. */
+  const meta = (template && templates?.find((t) => t.name === template.name && t.language === template.language)) || null;
+  const needsImage = meta?.header === "image";
   const pv = preview?.data ?? null;
   const previewStale = preview?.key !== previewKey;
 
   function pickTemplate(value: string) {
     const t = templates?.find((x) => `${x.name}|${x.language}` === value) ?? null;
     setTemplate(t ? { name: t.name, language: t.language, body: t.bodyText } : null);
+    setHeaderImage(t?.header === "image" ? CAMPAIGN_HEADER_IMAGES[0].id : null);
     const n = placeholdersOf(t?.bodyText);
     setParams((prev) => Array.from({ length: n }, (_, i) => prev[i] ?? { source: i === 0 ? "first_name" : "text", text: "" }));
   }
@@ -350,14 +373,26 @@ function CampaignEditor({
     if (!name.trim()) out.push("o nome");
     if (!template) out.push("o modelo");
     if (params.slice(0, paramCount).some((p) => p.source !== "first_name" && p.source !== "name" && !p.text.trim())) out.push("os textos dos campos");
+    if (needsImage && !headerImage) out.push("a imagem do topo");
+    if (meta?.header === "other") out.push("um modelo que o CRM consiga enviar");
+    if (coldOutreach && meta && !meta.optOutButton) out.push("um modelo com o botão “Não quero receber”");
     return out;
-  }, [name, template, params, paramCount]);
+  }, [name, template, params, paramCount, needsImage, headerImage, meta, coldOutreach]);
 
   async function save(): Promise<string | null> {
     setBusy(true);
     setError(null);
     setNotice(null);
-    const body = { name, templateName: template?.name ?? null, templateLanguage: template?.language ?? null, templateBody: template?.body ?? null, params, audience };
+    const body = {
+      name,
+      templateName: template?.name ?? null,
+      templateLanguage: template?.language ?? null,
+      templateBody: template?.body ?? null,
+      params,
+      audience,
+      coldOutreach,
+      headerImage: needsImage ? headerImage : null,
+    };
     try {
       if (id) await api(`/api/crm/campaigns/${id}/`, { method: "PATCH", body });
       else {
@@ -506,7 +541,28 @@ function CampaignEditor({
                 {audienceMsg.text}
               </p>
             )}
-            <AudienceMembers audience={audience} onExclude={setExcluded} />
+            <AudienceMembers audience={audience} coldOutreach={coldOutreach} headerImage={needsImage ? headerImage : null} onExclude={setExcluded} />
+            {(canSend || coldOutreach) && (
+              <div className={`mt-4 rounded-xl border px-3 py-2.5 ${coldOutreach ? "border-crm-amber/40 bg-crm-amber/[0.07]" : "border-crm-line"}`}>
+                <label className="flex items-start gap-2 text-[13px]">
+                  <input
+                    type="checkbox"
+                    checked={coldOutreach}
+                    disabled={!canSend}
+                    onChange={(e) => setColdOutreach(e.target.checked)}
+                    className="mt-0.5"
+                    aria-describedby="cold-outreach-help"
+                  />
+                  <span className="font-semibold">Prospecção fria</span>
+                </label>
+                <p id="cold-outreach-help" className="mt-1 text-[12px] text-crm-dim leading-relaxed">
+                  Envia também para quem não tem consentimento registrado (contatos de prospecção). Continua pulando quem pediu para sair, os arquivados e quem
+                  não tem telefone. O modelo precisa ter o botão <strong className="text-crm-text">“Não quero receber”</strong>, e quem tocar nele sai da lista na
+                  hora. Denúncias derrubam a qualidade do número: comece com um grupo pequeno.
+                  {!canSend && " Só Administrador e Gestor mudam esta opção."}
+                </p>
+              </div>
+            )}
           </Step>
 
           {/* 2. Mensagem */}
@@ -533,11 +589,43 @@ function CampaignEditor({
                       <option key={`${t.name}|${t.language}`} value={`${t.name}|${t.language}`}>
                         {t.name} · {t.language}
                         {t.category === "MARKETING" ? " · marketing" : t.category === "UTILITY" ? " · utilidade" : ""}
+                        {t.header === "image" ? " · com imagem" : t.header === "other" ? " · topo não suportado" : ""}
                       </option>
                     ))}
                   </select>
                 </label>
                 {template?.body && <p className="mt-2 rounded-lg bg-crm-sunken px-3 py-2 text-[12.5px] text-crm-dim whitespace-pre-wrap">{template.body}</p>}
+                {meta?.header === "other" && (
+                  <p className={`${CRM_ALERT} mt-2`}>Este modelo tem no topo um vídeo, documento ou texto com variável, que o CRM ainda não envia. Escolha outro modelo.</p>
+                )}
+                {coldOutreach && meta && !meta.optOutButton && (
+                  <p className={`${CRM_ALERT} mt-2`}>Na prospecção fria, o modelo precisa ter um botão de resposta rápida “Não quero receber”. Escolha outro modelo.</p>
+                )}
+                {needsImage && (
+                  <label className="mt-3 block">
+                    <span className={CRM_LABEL}>Imagem do topo</span>
+                    <select
+                      value={headerImage ?? ""}
+                      onChange={(e) => setHeaderImage((e.target.value || null) as CampaignHeaderImage | null)}
+                      className={`${CRM_INPUT} mt-1`}
+                      aria-label="Imagem do topo"
+                    >
+                      <option value="">Escolha a imagem</option>
+                      {CAMPAIGN_HEADER_IMAGES.map((h) => (
+                        <option key={h.id} value={h.id}>
+                          {h.label}
+                        </option>
+                      ))}
+                    </select>
+                    <span className="mt-1 block text-[11.5px] text-crm-faint">
+                      {headerImage === "contato"
+                        ? "Cada contato recebe a imagem que você enviou para ele. Quem não tiver imagem fica de fora."
+                        : "Cada contato recebe o estudo com o nome da empresa, o segmento e a cidade dele."}{" "}
+                      A prévia aparece em “Como chega”.
+                    </span>
+                  </label>
+                )}
+                {needsImage && headerImage === "contato" && <ContactImagesUploader onUploaded={() => setImagesVersion((v) => v + 1)} />}
                 {paramCount > 0 && (
                   <div className="mt-3 space-y-2">
                     <p className="text-[12px] text-crm-dim">O que vai em cada campo do modelo:</p>
@@ -603,6 +691,11 @@ function CampaignEditor({
                   Enviar “{template?.name}” para {pv?.eligible ?? "…"} {pv?.eligible === 1 ? "pessoa" : "pessoas"} agora?
                 </p>
                 <p className="text-[12px] text-crm-dim mt-0.5">Depois de começar, a mensagem e o público não mudam mais. Dá para pausar ou cancelar.</p>
+                {coldOutreach && (
+                  <p className="text-[12px] text-crm-amber mt-1">
+                    Prospecção fria: inclui contatos sem consentimento registrado. O disparo fica registrado na auditoria com o seu nome.
+                  </p>
+                )}
                 <div className="mt-2 flex flex-wrap gap-2">
                   <button type="button" disabled={busy} onClick={() => void start()} className={CRM_BTN_PRIMARY}>
                     {busy ? "Começando..." : "Confirmar e enviar"}
@@ -674,19 +767,218 @@ function CampaignEditor({
               <p className={CRM_LABEL}>Como chega</p>
               <ul className="mt-1.5 space-y-2">
                 {pv.sample.slice(0, 2).map((s) => (
-                  <li key={s.name}>
+                  <li key={s.contactId}>
                     <p className="text-[11px] text-crm-faint">Para {s.name}</p>
-                    <p className="mt-0.5 rounded-xl rounded-tr-sm bg-crm-accent/[0.09] px-3 py-2 text-[12.5px] whitespace-pre-wrap break-words">{s.message}</p>
+                    <div className="mt-0.5 rounded-xl rounded-tr-sm bg-crm-accent/[0.09] px-3 py-2 text-[12.5px]">
+                      {needsImage && headerImage && (
+                        // eslint-disable-next-line @next/next/no-img-element -- drawn per contact by the CRM, or the one uploaded for them
+                        <img
+                          src={
+                            headerImage === "contato"
+                              ? `/api/crm/contacts/${encodeURIComponent(s.contactId)}/campaign-image/?v=${imagesVersion}`
+                              : `/api/crm/campaigns/estudo/${encodeURIComponent(s.contactId)}/`
+                          }
+                          alt={headerImage === "contato" ? `Imagem de ${s.name}` : `Estudo exclusivo de ${s.name}`}
+                          loading="lazy"
+                          className="mb-2 w-full rounded-lg border border-crm-line"
+                        />
+                      )}
+                      <p className="whitespace-pre-wrap break-words">{s.message}</p>
+                    </div>
                   </li>
                 ))}
               </ul>
             </div>
           )}
-          {pv && pv.eligible === 0 && <p className="text-[12px] text-crm-amber">Ninguém deste filtro pode receber. Confira o consentimento dos contatos.</p>}
+          {pv && pv.eligible === 0 && (
+            <p className="text-[12px] text-crm-amber">
+              Ninguém deste filtro pode receber.{" "}
+              {coldOutreach ? "Confira quem pediu para sair ou está sem telefone." : "Confira o consentimento dos contatos (ou use a prospecção fria)."}
+            </p>
+          )}
           {!template && <p className="text-[12px] text-crm-faint">Escolha o modelo para ver como a mensagem chega.</p>}
         </aside>
       </div>
     </section>
+  );
+}
+
+type ImageMatchRow = { file: string; contactId: string; contactName: string; hadImage: boolean };
+
+/**
+ * "Imagem de cada contato": pick the folder of ready-made images ("0001 -
+ * Empresa.png"), see which contact each belongs to, then send them to Meta,
+ * four at a time, with the page open. Files that match nobody are listed.
+ */
+function ContactImagesUploader({ onUploaded }: { onUploaded: () => void }) {
+  const [files, setFiles] = useState<Map<string, File> | null>(null);
+  const [plan, setPlan] = useState<{ matches: ImageMatchRow[]; unmatched: string[] } | null>(null);
+  const [progress, setProgress] = useState<{ done: number; total: number; failed: { file: string; error: string }[] } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const filesInput = useRef<HTMLInputElement>(null);
+  const folderInput = useRef<HTMLInputElement>(null);
+  const cancelled = useRef(false);
+
+  async function choose(list: FileList | null) {
+    if (!list || list.length === 0) return;
+    const images = [...list].filter((f) => /\.(jpe?g|png)$/i.test(f.name));
+    if (images.length === 0) return setError("Nenhuma imagem JPG ou PNG nessa seleção.");
+    setError(null);
+    setPlan(null);
+    setProgress(null);
+    setBusy(true);
+    try {
+      const byName = new Map(images.map((f) => [f.name, f]));
+      setFiles(byName);
+      setPlan(await api<{ matches: ImageMatchRow[]; unmatched: string[] }>("/api/crm/campaigns/images/match/", { method: "POST", body: { files: [...byName.keys()] } }));
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function upload() {
+    if (!plan || !files) return;
+    cancelled.current = false;
+    const queue = [...plan.matches];
+    const total = queue.length;
+    let done = 0;
+    const failed: { file: string; error: string }[] = [];
+    setProgress({ done, total, failed });
+    setBusy(true);
+    const worker = async () => {
+      for (let m = queue.shift(); m && !cancelled.current; m = queue.shift()) {
+        const file = files.get(m.file);
+        if (file) {
+          if (file.size > 4 * 1024 * 1024) failed.push({ file: m.file, error: "Grande demais (limite de 4 MB)." });
+          else {
+            const form = new FormData();
+            form.set("file", file);
+            const res = await fetch(`/api/crm/contacts/${encodeURIComponent(m.contactId)}/campaign-image/`, { method: "POST", body: form }).catch(() => null);
+            if (!res?.ok) {
+              const body = (await res?.json().catch(() => null)) as { error?: string } | null;
+              failed.push({ file: m.file, error: body?.error ?? "Não foi possível enviar." });
+            }
+          }
+        }
+        done += 1;
+        setProgress({ done, total, failed: [...failed] });
+      }
+    };
+    await Promise.all([worker(), worker(), worker(), worker()]);
+    setBusy(false);
+    onUploaded();
+  }
+
+  const uploading = busy && progress !== null && progress.done < progress.total;
+  return (
+    <div className="mt-3 rounded-xl border border-crm-line px-3 py-3 space-y-2" aria-label="Imagens dos contatos">
+      <p className="text-[12.5px] text-crm-dim leading-relaxed">
+        Escolha a pasta com as imagens prontas (JPG ou PNG, até 4 MB). Cada arquivo é ligado ao contato pelo nome da empresa no nome do arquivo, como
+        “0001 - Nome da Empresa.png”. As imagens vão direto para a Meta, que as guarda por 30 dias.
+      </p>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" disabled={busy} onClick={() => folderInput.current?.click()} className={CRM_BTN_OUTLINE}>
+          Escolher a pasta
+        </button>
+        <button type="button" disabled={busy} onClick={() => filesInput.current?.click()} className={CRM_BTN_OUTLINE}>
+          Escolher imagens
+        </button>
+        <input
+          ref={folderInput}
+          type="file"
+          className="hidden"
+          aria-label="Pasta de imagens"
+          {...({ webkitdirectory: "", directory: "" } as Record<string, string>)}
+          onChange={(e) => {
+            void choose(e.target.files);
+            e.target.value = "";
+          }}
+        />
+        <input
+          ref={filesInput}
+          type="file"
+          multiple
+          accept=".jpg,.jpeg,.png"
+          className="hidden"
+          aria-label="Imagens dos contatos"
+          onChange={(e) => {
+            void choose(e.target.files);
+            e.target.value = "";
+          }}
+        />
+      </div>
+      {error && (
+        <p className={CRM_ALERT} role="alert">
+          {error}
+        </p>
+      )}
+      {busy && !progress && <p className="text-[12px] text-crm-dim">Conferindo os nomes dos arquivos...</p>}
+      {plan && !progress && (
+        <div className="space-y-2" role="status">
+          <p className="text-[13px]">
+            <strong>{plan.matches.length}</strong> {plan.matches.length === 1 ? "imagem encontrou o contato" : "imagens encontraram o contato"}
+            {plan.unmatched.length > 0 && (
+              <>
+                {" "}
+                · <strong className="text-crm-amber">{plan.unmatched.length}</strong> sem contato
+              </>
+            )}
+            {plan.matches.some((m) => m.hadImage) && (
+              <span className="text-crm-dim"> · {plan.matches.filter((m) => m.hadImage).length} já tinham imagem e vão ser trocadas</span>
+            )}
+          </p>
+          {plan.unmatched.length > 0 && (
+            <details className="text-[12px] text-crm-dim">
+              <summary className="cursor-pointer">Ver as que não encontraram contato</summary>
+              <ul className="mt-1 max-h-40 overflow-y-auto list-disc pl-5">
+                {plan.unmatched.slice(0, 200).map((f) => (
+                  <li key={f} className="break-all">
+                    {f}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+          {plan.matches.length > 0 && (
+            <button type="button" onClick={() => void upload()} className={CRM_BTN_PRIMARY}>
+              Enviar {plan.matches.length} {plan.matches.length === 1 ? "imagem" : "imagens"}
+            </button>
+          )}
+        </div>
+      )}
+      {progress && (
+        <div className="space-y-1.5" role="status" aria-live="polite">
+          <p className="text-[13px]">
+            {uploading ? "Enviando" : "Enviadas"} <strong>{progress.done - progress.failed.length}</strong> de {progress.total}
+            {progress.failed.length > 0 && <span className="text-crm-red"> · {progress.failed.length} com erro</span>}
+            {uploading && <span className="text-crm-dim"> · deixe esta página aberta</span>}
+          </p>
+          <div className="h-2 rounded-full bg-crm-sunken overflow-hidden" role="progressbar" aria-label="Envio das imagens" aria-valuemin={0} aria-valuemax={progress.total} aria-valuenow={progress.done}>
+            <div className="h-full rounded-full bg-crm-accent transition-[width] duration-300" style={{ width: `${progress.total ? (progress.done / progress.total) * 100 : 0}%` }} />
+          </div>
+          {uploading && (
+            <button type="button" onClick={() => (cancelled.current = true)} className={CRM_LINK_BTN}>
+              Parar
+            </button>
+          )}
+          {progress.failed.length > 0 && !uploading && (
+            <details className="text-[12px] text-crm-dim" open>
+              <summary className="cursor-pointer">Ver os erros</summary>
+              <ul className="mt-1 max-h-40 overflow-y-auto list-disc pl-5">
+                {progress.failed.slice(0, 200).map((f) => (
+                  <li key={f.file} className="break-all">
+                    {f.file}: {f.error}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -695,21 +987,34 @@ function CampaignEditor({
  * way to take someone out of this campaign (and bring them back). Opens on
  * demand; the list only reloads when the filters or the search change.
  */
-function AudienceMembers({ audience, onExclude }: { audience: CampaignAudience; onExclude: (contactIds: string[], out: boolean) => void }) {
+function AudienceMembers({
+  audience,
+  coldOutreach,
+  headerImage,
+  onExclude,
+}: {
+  audience: CampaignAudience;
+  coldOutreach: boolean;
+  headerImage: CampaignHeaderImage | null;
+  onExclude: (contactIds: string[], out: boolean) => void;
+}) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
   const [data, setData] = useState<{ key: string; rows: AudienceMember[]; total: number; page: number; pageSize: number } | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const excluded = useMemo(() => new Set(audience.exclude ?? []), [audience.exclude]);
-  const key = JSON.stringify({ filters: filtersOf(audience), q: q.trim() });
+  const key = JSON.stringify({ filters: filtersOf(audience), q: q.trim(), coldOutreach, headerImage });
 
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
-    const { filters, q: search } = JSON.parse(key) as { filters: CampaignAudience; q: string };
+    const { filters, q: search, coldOutreach: cold, headerImage: img } = JSON.parse(key) as { filters: CampaignAudience; q: string; coldOutreach: boolean; headerImage: string | null };
     const timer = setTimeout(() => {
-      api<{ rows: AudienceMember[]; total: number; page: number; pageSize: number }>("/api/crm/campaigns/preview/list/", { method: "POST", body: { audience: filters, q: search, page: 1 } })
+      api<{ rows: AudienceMember[]; total: number; page: number; pageSize: number }>("/api/crm/campaigns/preview/list/", {
+        method: "POST",
+        body: { audience: filters, q: search, page: 1, coldOutreach: cold, headerImage: img },
+      })
         .then((d) => {
           if (cancelled) return;
           setError(null);
@@ -727,10 +1032,10 @@ function AudienceMembers({ audience, onExclude }: { audience: CampaignAudience; 
     if (!data) return;
     setLoadingMore(true);
     try {
-      const { filters, q: search } = JSON.parse(data.key) as { filters: CampaignAudience; q: string };
+      const { filters, q: search, coldOutreach: cold, headerImage: img } = JSON.parse(data.key) as { filters: CampaignAudience; q: string; coldOutreach: boolean; headerImage: string | null };
       const d = await api<{ rows: AudienceMember[]; total: number; page: number; pageSize: number }>("/api/crm/campaigns/preview/list/", {
         method: "POST",
-        body: { audience: filters, q: search, page: data.page + 1 },
+        body: { audience: filters, q: search, page: data.page + 1, coldOutreach: cold, headerImage: img },
       });
       setData((prev) => (prev && prev.key === data.key ? { ...prev, rows: [...prev.rows, ...d.rows], page: d.page, total: d.total } : prev));
     } catch (e) {
@@ -943,6 +1248,7 @@ function CampaignResults({
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <h2 className="crm-display text-[18px] min-w-0 break-words">{campaign.name}</h2>
           <StatusPill status={campaign.status} />
+          {campaign.coldOutreach && <ColdBadge />}
           <span className="text-[11.5px] text-crm-faint sm:ml-auto">
             {campaign.startedAt && `Enviada em ${dateTime(campaign.startedAt)}${campaign.startedByName ? ` por ${campaign.startedByName}` : ""}`}
           </span>
@@ -1019,7 +1325,10 @@ function CampaignResults({
 
       {campaign.templateBody && (
         <div className="rounded-2xl border border-crm-line bg-crm-card shadow-[var(--crm-shadow)] p-4">
-          <p className={CRM_LABEL}>Mensagem · modelo {campaign.templateName}</p>
+          <p className={CRM_LABEL}>
+            Mensagem · modelo {campaign.templateName}
+            {campaign.headerImage === "contato" ? " · com a imagem de cada contato no topo" : campaign.headerImage ? " · com o Estudo exclusivo no topo" : ""}
+          </p>
           <p className="mt-1.5 text-[12.5px] text-crm-dim whitespace-pre-wrap">{campaign.templateBody}</p>
         </div>
       )}

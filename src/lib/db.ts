@@ -54,7 +54,7 @@ export function withExplicitSslMode(connectionString: string): string {
 // — on Vercel Hobby's 10s function timeout, running the whole sequence on
 // every cold start was enough by itself to time out requests (observed in
 // production as 504s on GET /analise/, no code involved past getDb()).
-const SCHEMA_VERSION = 33;
+const SCHEMA_VERSION = 35;
 
 /**
  * Whether this deployment may change the database structure. Vercel preview
@@ -1656,6 +1656,39 @@ async function ensureSchema(): Promise<void> {
        ON CONFLICT (id) DO UPDATE SET status = 'ativa' WHERE crm_automations.updated_by IS NULL AND crm_automations.status = 'desativada'`
     );
     await done(33);
+  }
+
+  if (current < 34) {
+    // v34 — Prospecção fria (asked by Vitor, dez/2026): a campaign an
+    // Administrador/Gestor marks as cold prospecting also reaches contacts
+    // with no consent on record (still never who opted out, archived or has
+    // no phone); and a campaign can put the "Estudo exclusivo" image on top
+    // of a template, drawn for each contact. image_token lets Meta fetch
+    // those images without a session. Only adds; nothing existing changes.
+    await db.query(`ALTER TABLE crm_campaigns ADD COLUMN IF NOT EXISTS cold_outreach BOOLEAN NOT NULL DEFAULT false`);
+    await db.query(`ALTER TABLE crm_campaigns ADD COLUMN IF NOT EXISTS header_image TEXT`);
+    await db.query(`ALTER TABLE crm_campaigns ADD COLUMN IF NOT EXISTS image_token TEXT`);
+    await done(34);
+  }
+
+  if (current < 35) {
+    // v35 — Imagem de cada contato (asked by Vitor, dez/2026): the ready-made
+    // studies (one image per company) go to Meta when uploaded; the CRM keeps
+    // only Meta's media id (valid 30 days) per contact, for the campaigns
+    // whose template has an image on top. Only adds; nothing existing changes.
+    await db.query(`
+      CREATE TABLE IF NOT EXISTS crm_contact_images (
+        contact_id TEXT PRIMARY KEY REFERENCES crm_contacts (id) ON DELETE CASCADE,
+        media_id TEXT NOT NULL,
+        file_name TEXT NOT NULL,
+        mime TEXT NOT NULL,
+        size_bytes INTEGER NOT NULL,
+        uploaded_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        uploaded_by TEXT REFERENCES internal_users (id) ON DELETE SET NULL,
+        uploaded_by_name TEXT
+      )
+    `);
+    await done(35);
   }
 }
 

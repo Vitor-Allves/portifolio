@@ -167,7 +167,7 @@ inclusive valores e etapas das oportunidades.
 | Dado | Finalidade | Base legal provável |
 | --- | --- | --- |
 | Leads e contatos de empresas (nome, cargo, telefone, e-mail) | Prospecção e relacionamento comercial B2B | Legítimo interesse (art. 7º, IX), com descadastro sempre disponível |
-| Mensagens e campanhas de WhatsApp | Comunicação comercial | Consentimento registrado no contato (`consent_status`, origem e data); "SAIR" descadastra na hora |
+| Mensagens e campanhas de WhatsApp | Comunicação comercial | Consentimento registrado no contato (`consent_status`, origem e data); "SAIR" descadastra na hora. Prospecção fria (contatos sem consentimento): decisão de Administrador/Gestor registrada na auditoria, sempre com o botão "Não quero receber", e nunca para quem pediu para sair |
 | Clientes ativos e contratos (Fase 5 nova) | Execução do contrato | Execução de contrato (art. 7º, V) |
 | Usuários da equipe | Acesso e auditoria | Execução de contrato / legítimo interesse |
 
