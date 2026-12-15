@@ -268,6 +268,7 @@ function CampaignEditor({
 
   // Live count of who receives it, refreshed a moment after the filters or the message change.
   const [imagesVersion, setImagesVersion] = useState(0);
+  const [showImageUploader, setShowImageUploader] = useState(false);
   const previewKey = JSON.stringify({ audience, params, body: template?.body ?? null, coldOutreach, headerImage, imagesVersion });
   useEffect(() => {
     if (!loaded) return;
@@ -626,6 +627,15 @@ function CampaignEditor({
                   </label>
                 )}
                 {needsImage && headerImage === "contato" && <ContactImagesUploader onUploaded={() => setImagesVersion((v) => v + 1)} />}
+                {/* The images can go up before a template with an image is approved (they last 30 days at Meta). */}
+                {!needsImage &&
+                  (showImageUploader ? (
+                    <ContactImagesUploader onUploaded={() => setImagesVersion((v) => v + 1)} />
+                  ) : (
+                    <button type="button" onClick={() => setShowImageUploader(true)} className={`${CRM_LINK_BTN} mt-3`}>
+                      Subir as imagens dos contatos (para modelos com imagem)
+                    </button>
+                  ))}
                 {paramCount > 0 && (
                   <div className="mt-3 space-y-2">
                     <p className="text-[12px] text-crm-dim">O que vai em cada campo do modelo:</p>
