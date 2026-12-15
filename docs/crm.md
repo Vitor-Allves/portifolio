@@ -641,6 +641,11 @@ time fazia à mão.
   da empresa** (o nome do Google Maps cortado no primeiro separador, até 32
   letras, igual ao da imagem) e **Cidade do contato**, cada uma com o texto
   para quando o dado faltar.
+- **Conversas mais limpas:** quem só recebeu mensagem de campanha e nunca
+  respondeu não aparece na lista de Conversas; aparece quando responde (e
+  entra em "Aguardando"). Mensagem mandada por alguém da equipe (modelo pela
+  conversa, automação, agendada) continua listando o contato como antes. Quem
+  ficou de fora está no relatório da campanha e no cadastro do contato.
 - **Banco (v34):** `crm_campaigns` ganha `cold_outreach`, `header_image` e
   `image_token`. Só acrescenta.
 - **Testes:** `prospecting-unit`, `prospecting-api` e `prospecting-e2e`.

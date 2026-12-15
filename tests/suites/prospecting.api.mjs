@@ -3,7 +3,7 @@
 // cold prospecting on, who it reaches (consent ignored, opt-out/archived/no
 // phone never), the unsubscribe-button rule, templates with an image on top,
 // and the per-contact image Meta fetches by link (key + recipient only).
-import { BASE, closeDb, fakeGraphSent as sent, launchBrowser, loginRequest, ok, sql } from "../lib/helpers.mjs";
+import { BASE, closeDb, fakeGraphSent as sent, inbound, launchBrowser, loginRequest, ok, sql } from "../lib/helpers.mjs";
 
 const browser = await launchBrowser();
 async function login(username) {
@@ -122,6 +122,15 @@ ok((await fetch(link.replace(/\?t=.*/, ""))).status === 404, "no key → 404");
 const nina = await sql(`SELECT id FROM crm_contacts WHERE name = 'Nina Costa'`);
 ok((await fetch(link.replace(`/${jonas}/`, `/${nina}/`))).status === 404, "a contact outside the campaign → 404, even with the key");
 ok((await fetch(`${BASE}/api/whatsapp/estudo/${m.body.id}/${jonas}/?t=${token}`)).status === 404, "another campaign's id with this key → 404");
+
+// ---- Conversas: a campaign alone doesn't list the contact; an answer does ----
+const convNames = async () => (await json(await gestor.get(`${BASE}/api/crm/conversations/`))).body.rows.map((r) => r.name);
+let names = await convNames();
+ok(!names.includes("Jonas Pires"), "Jonas only received the campaign: not in Conversas");
+ok((await inbound("5515990000014", "Quero entender")) === 200, "Jonas answers with the button");
+names = await convNames();
+ok(names[0] === "Jonas Pires", `…and shows up at the top of Conversas (${names.slice(0, 3).join(", ")})`);
+ok((await json(await gestor.get(`${BASE}/api/crm/conversations/?waiting=1`))).body.rows.some((r) => r.name === "Jonas Pires"), "…and in Aguardando");
 
 // ---- a normal campaign still asks for consent ----
 const warmRun = await json(await gestor.post(`${BASE}/api/crm/campaigns/`, { data: promo({ name: "Normal" }) }));

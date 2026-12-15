@@ -470,6 +470,12 @@ const WAITING_SINCE = `(SELECT min(m.created_at) FROM crm_messages m
  * WhatsApp conversations — active contacts with at least one message — newest
  * first, each with the stages of its opportunities. Keyset-paginated by
  * (last_message_at, id): pass the returned `next` back as `before`.
+ *
+ * A campaign alone doesn't open a conversation (asked by Vitor, dez/2026, for
+ * the cold prospecting): who only received campaign messages appears once
+ * they answer. A message someone on the team sent (a template from the
+ * conversation, an automation, a scheduled one) still lists it as before. The
+ * others stay in the campaign's report and on the contact.
  */
 export async function listConversations(
   f: ConversationFilters,
@@ -477,7 +483,11 @@ export async function listConversations(
 ): Promise<{ rows: CrmConversation[]; next: string | null; unreadTotal: number }> {
   const { sql, values } = contactWhere({ q: f.q, owner: f.owner, currentUserId: f.currentUserId, visibleTo: f.visibleTo, tag: f.tag, ended: f.ended ? "only" : undefined });
   const unreadScope = contactWhere({ visibleTo: f.visibleTo });
-  const extra = ["c.last_message_at IS NOT NULL"];
+  const extra = [
+    "c.last_message_at IS NOT NULL",
+    `(c.last_inbound_at IS NOT NULL OR EXISTS (
+       SELECT 1 FROM crm_messages om WHERE om.contact_id = c.id AND om.direction = 'out' AND om.campaign_id IS NULL))`,
+  ];
   if (f.unread) extra.push("c.unread_count > 0");
   if (f.attendant === "mine" && f.currentUserId) {
     values.push(f.currentUserId);
