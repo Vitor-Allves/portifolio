@@ -188,8 +188,8 @@ export async function previewAudience(audienceRaw: unknown, paramsRaw: unknown, 
       `SELECT ${SKIP_SQL} AS reason, count(*) AS n FROM crm_contacts c LEFT JOIN crm_companies co ON co.id = c.company_id ${sql} GROUP BY 1`,
       values
     ),
-    db.query<{ id: string; name: string; company: string | null; owner_name: string | null }>(
-      `SELECT c.id, c.name, COALESCE(co.name, c.company) AS company, u.name AS owner_name
+    db.query<{ id: string; name: string; company: string | null; owner_name: string | null; city: string | null }>(
+      `SELECT c.id, c.name, COALESCE(co.name, c.company) AS company, u.name AS owner_name, COALESCE(c.city, co.city) AS city
        FROM crm_contacts c LEFT JOIN crm_companies co ON co.id = c.company_id LEFT JOIN internal_users u ON u.id = c.owner_id
        ${sql} AND (${SKIP_SQL}) IS NULL ORDER BY lower(c.name), c.id LIMIT 3`,
       values
@@ -220,7 +220,7 @@ export async function previewAudience(audienceRaw: unknown, paramsRaw: unknown, 
     sample: sample.rows.map((s) => ({
       contactId: s.id,
       name: s.name,
-      message: body ? fillTemplate(body, resolveParams(params, { name: s.name, company: s.company, ownerName: s.owner_name })) : null,
+      message: body ? fillTemplate(body, resolveParams(params, { name: s.name, company: s.company, ownerName: s.owner_name, city: s.city })) : null,
     })),
   };
 }
@@ -422,7 +422,7 @@ export async function cancelCampaign(id: string): Promise<string> {
   });
 }
 
-type Claimed = { contact_id: string; name: string; phone: string | null; company: string | null; owner_name: string | null; reason: string | null };
+type Claimed = { contact_id: string; name: string; phone: string | null; company: string | null; owner_name: string | null; city: string | null; reason: string | null };
 
 async function claimOne(client: PoolClient, id: string, cold: boolean): Promise<Claimed | null> {
   const { rows } = await client.query<{ contact_id: string }>(
@@ -439,12 +439,13 @@ async function claimOne(client: PoolClient, id: string, cold: boolean): Promise<
   );
   if (!rows[0]) return null;
   const c = await client.query<Claimed>(
-    `SELECT c.id AS contact_id, c.name, c.phone, COALESCE(co.name, c.company) AS company, u.name AS owner_name, ${skipSql(cold)} AS reason
+    `SELECT c.id AS contact_id, c.name, c.phone, COALESCE(co.name, c.company) AS company, u.name AS owner_name, COALESCE(c.city, co.city) AS city,
+            ${skipSql(cold)} AS reason
      FROM crm_contacts c LEFT JOIN crm_companies co ON co.id = c.company_id LEFT JOIN internal_users u ON u.id = c.owner_id
      WHERE c.id = $1`,
     [rows[0].contact_id]
   );
-  return c.rows[0] ?? { contact_id: rows[0].contact_id, name: "", phone: null, company: null, owner_name: null, reason: "arquivado" };
+  return c.rows[0] ?? { contact_id: rows[0].contact_id, name: "", phone: null, company: null, owner_name: null, city: null, reason: "arquivado" };
 }
 
 /**
@@ -557,7 +558,7 @@ export async function sendBatch(id: string, actor: NonNullable<CrmActor>, budget
       continue;
     }
 
-    const values = resolveParams(k.params ?? [], { name: target.name, company: target.company, ownerName: target.owner_name });
+    const values = resolveParams(k.params ?? [], { name: target.name, company: target.company, ownerName: target.owner_name, city: target.city });
     try {
       const headerImageUrl = imageBase && k.image_token ? `${imageBase}/${encodeURIComponent(target.contact_id)}/?t=${encodeURIComponent(k.image_token)}` : undefined;
       const waMessageId = await sendTemplate(target.phone, k.template_name, k.template_language, values, { headerImageUrl });

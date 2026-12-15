@@ -11,6 +11,7 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { ImageResponse } from "next/og";
+import { shortCompanyName } from "./crm-campaign-rules";
 
 export const PROSPECT_CARD_SIZE = { width: 1080, height: 1350 } as const;
 
@@ -35,24 +36,7 @@ function fold(s: string): string {
     .trim();
 }
 
-/**
- * A Google Maps business name is often a whole ad ("City Car - Estética
- * Automotiva - Martelinho de Ouro - PPF…"): keep the part before the first
- * separator and cut at a word boundary, so the card shows a name, not a list.
- */
-export function shortCompanyName(raw: string, max = 32): string {
-  const full = raw.replace(/\s+/g, " ").trim();
-  const first = full.split(/\s+[-–—|·•]\s+|\s*\|\s*|\s*\(/)[0]?.trim() ?? "";
-  let name = first.length >= 3 ? first : full;
-  if (name.length > max) {
-    const cut = name.slice(0, max + 1);
-    const space = cut.lastIndexOf(" ");
-    name = space > max * 0.5 ? cut.slice(0, space) : cut.slice(0, max);
-    // never end on a connector: "Montador de móveis Jundiaí e" → "Montador de móveis Jundiaí"
-    name = name.replace(/(\s+(e|de|da|do|das|dos|em|para|&))+$/i, "");
-  }
-  return name.replace(/[\s,.;:–—-]+$/, "");
-}
+export { shortCompanyName };
 
 export type ProspectCardInput = { company: string | null; name: string; segment: string | null; city: string | null };
 

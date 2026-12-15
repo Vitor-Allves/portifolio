@@ -637,9 +637,13 @@ time fazia à mão.
   (`image_token`), e só serve para os contatos daquela campanha; qualquer
   outra combinação responde 404. Na tela, "Como chega" mostra a imagem de cada
   contato de exemplo (rota com login, `/api/crm/campaigns/estudo/<contato>/`).
+- **Campos do modelo:** duas origens novas para as variáveis, **Nome curto
+  da empresa** (o nome do Google Maps cortado no primeiro separador, até 32
+  letras, igual ao da imagem) e **Cidade do contato**, cada uma com o texto
+  para quando o dado faltar.
 - **Banco (v34):** `crm_campaigns` ganha `cold_outreach`, `header_image` e
   `image_token`. Só acrescenta.
-- **Testes:** `prospecting-api` e `prospecting-e2e`.
+- **Testes:** `prospecting-unit`, `prospecting-api` e `prospecting-e2e`.
 
 ### Aviso "Chegou lead — cliente" e Intelligence mais fresco (schema v33)
 

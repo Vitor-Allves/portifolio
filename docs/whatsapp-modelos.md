@@ -30,56 +30,46 @@ exatamente assim: quem toca nele é descadastrado na hora. Comece com um grupo
 pequeno e acompanhe a qualidade do número no WhatsApp Manager antes de mandar
 o resto.
 
-### `prospeccao_estudo_img` · Marketing · com imagem
+### `prospeccao_diagnostico_img` · Marketing · com imagem
 
 - **Cabeçalho:** Mídia → Imagem (exemplo: a versão neutra do "Estudo
   exclusivo"). No envio, a campanha troca pela imagem de cada contato: escolha
   **Imagem do topo → Estudo exclusivo**.
 
-> Olá, tudo bem? Aqui é {{1}}, da Legado Enterprise.
+> Olá, {{1}}! Aqui é o Vitor, da Legado Enterprise, empresa especializada em
+> tráfego pago.
 >
-> Preparamos um estudo rápido sobre o potencial da sua empresa para 2027:
-> quantas conversas no WhatsApp dá para gerar por mês com anúncios no
-> Instagram e no Google, e quanto custa cada uma.
+> Preparei um diagnóstico gratuito mostrando onde a sua empresa pode atrair
+> mais clientes pelo Instagram e pelo Google em 2027.
 >
-> Posso te explicar os números numa conversa rápida?
+> Posso te enviar por aqui?
 
 - Rodapé: `Legado Enterprise`
-- Botões de resposta rápida: `Quero entender` · `Agora não` · `Não quero receber`
-- Exemplo: {{1}} `Vitor` · Na campanha: {{1}} = **Texto fixo** `Vitor`
+- Botões de resposta rápida: `Pode enviar` · `Agora não` · `Não quero receber`
+- Exemplo: {{1}} `Marcenaria Exemplo`
+- Na campanha: {{1}} = **Nome curto da empresa** (texto se faltar: `tudo bem`).
 
-### `prospeccao_fria_b` · Marketing · sem imagem
+### `prospeccao_posicionamento` · Marketing · sem imagem
 
-> Olá, tudo bem? Aqui é {{1}}, da Legado Enterprise.
+> Olá, {{1}}! Uma pergunta direta: quando alguém em {{2}} procura o que você
+> vende no Instagram ou no Google, quem aparece primeiro, a sua empresa ou um
+> concorrente?
 >
-> Uma pergunta rápida: hoje os clientes novos da sua empresa chegam mais por
-> indicação ou por anúncio?
+> Sou o Vitor, da Legado Enterprise, empresa especializada em tráfego pago.
+> Hoje é isso que nós fazemos: colocar empresas na frente de quem já está
+> procurando.
 >
-> Pergunto porque a gente cria anúncios no Instagram e no Google para {{2}}
-> atraírem novos clientes pelo WhatsApp.
+> Quer receber um diagnóstico rápido sobre o seu posicionamento digital?
 
 - Rodapé: `Legado Enterprise`
-- Botões de resposta rápida: `Mais por indicação` · `Mais por anúncio` · `Não quero receber`
-- Exemplos: {{1}} `Vitor` · {{2}} `marcenarias`
-- Na campanha (uma por segmento): {{1}} = **Texto fixo** `Vitor`; {{2}} =
-  **Texto fixo** com o segmento no plural (`marcenarias`, `lojas de móveis
-  planejados`, `escritórios de arquitetura e interiores`, `estéticas
-  automotivas`, `vidraçarias e empresas de esquadrias`, `empresas de energia
-  solar`, `clínicas odontológicas`, `clínicas de estética`).
+- Botões de resposta rápida: `Quero receber` · `Agora não` · `Não quero receber`
+- Exemplos: {{1}} `Marcenaria Exemplo` · {{2}} `Campinas`
+- Na campanha: {{1}} = **Nome curto da empresa** (texto se faltar: `tudo bem`);
+  {{2}} = **Cidade do contato** (texto se faltar: `sua cidade`).
 
-### `prospeccao_fria_a2` · Marketing · sem imagem
-
-> Olá, tudo bem? Aqui é {{1}}, da Legado Enterprise.
->
-> A gente cria anúncios no Instagram e no Google para {{2}} receberem novos
-> clientes direto no WhatsApp. E você acompanha tudo num painel: quanto
-> investiu e quantas pessoas chamaram.
->
-> Faz sentido eu te mostrar como isso funcionaria para vocês?
-
-- Rodapé: `Legado Enterprise`
-- Botões de resposta rápida: `Quero ver` · `Agora não` · `Não quero receber`
-- Exemplos e campos: os mesmos do `prospeccao_fria_b`.
+"Nome curto da empresa" corta o nome que veio do Google Maps no primeiro
+separador e em até 32 letras ("City Car - Estética Automotiva - PPF…" vira
+"City Car"), o mesmo nome que aparece na imagem.
 
 ## 1. `mensagem_inicial` · Marketing
 

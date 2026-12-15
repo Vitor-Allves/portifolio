@@ -24,9 +24,31 @@ export const PARAM_SOURCES = [
   { id: "first_name", label: "Primeiro nome do contato" },
   { id: "name", label: "Nome completo do contato" },
   { id: "company", label: "Empresa do contato" },
+  { id: "company_short", label: "Nome curto da empresa" },
+  { id: "city", label: "Cidade do contato" },
   { id: "owner", label: "Nome do responsável" },
   { id: "text", label: "Texto fixo" },
 ] as const;
+
+/**
+ * A Google Maps business name is often a whole ad ("City Car - Estética
+ * Automotiva - Martelinho de Ouro - PPF…"): keep the part before the first
+ * separator and cut at a word boundary, never ending on a connector — a
+ * name, not a list. Used by "Nome curto da empresa" and the "Estudo
+ * exclusivo" image, so both say the same.
+ */
+export function shortCompanyName(raw: string, max = 32): string {
+  const full = raw.replace(/\s+/g, " ").trim();
+  const first = full.split(/\s+[-–—|·•]\s+|\s*\|\s*|\s*\(/)[0]?.trim() ?? "";
+  let name = first.length >= 3 ? first : full;
+  if (name.length > max) {
+    const cut = name.slice(0, max + 1);
+    const space = cut.lastIndexOf(" ");
+    name = space > max * 0.5 ? cut.slice(0, space) : cut.slice(0, max);
+    name = name.replace(/(\s+(e|de|da|do|das|dos|em|para|&))+$/i, "");
+  }
+  return name.replace(/[\s,.;:–—-]+$/, "");
+}
 
 export type ParamSource = (typeof PARAM_SOURCES)[number]["id"];
 
@@ -36,14 +58,28 @@ export function isParamSource(v: unknown): v is ParamSource {
   return PARAM_SOURCES.some((p) => p.id === v);
 }
 
-export type ParamContact = { name: string; company: string | null; ownerName: string | null };
+export type ParamContact = { name: string; company: string | null; ownerName: string | null; city?: string | null };
 
 /** The value of each {{n}} for one contact. Empty field → the fallback text. */
 export function resolveParams(params: CampaignParam[], c: ParamContact): string[] {
   return params.map((p) => {
     const first = c.name.trim().split(/\s+/)[0] ?? "";
     const value =
-      p.source === "first_name" ? first : p.source === "name" ? c.name.trim() : p.source === "company" ? c.company?.trim() : p.source === "owner" ? c.ownerName?.trim() : "";
+      p.source === "first_name"
+        ? first
+        : p.source === "name"
+          ? c.name.trim()
+          : p.source === "company"
+            ? c.company?.trim()
+            : p.source === "company_short"
+              ? c.company?.trim()
+                ? shortCompanyName(c.company)
+                : ""
+              : p.source === "city"
+                ? c.city?.trim()
+                : p.source === "owner"
+                  ? c.ownerName?.trim()
+                  : "";
     return (value || p.text).trim();
   });
 }
