@@ -27,8 +27,8 @@ const listed = async (who, qs = "") => (await json(await who.get(`${BASE}/api/cr
 const onBoard = async (who) => (await json(await who.get(`${BASE}/api/crm/deals/`))).body.deals.map((d) => d.contactId);
 const conversations = async (who, qs = "") => (await json(await who.get(`${BASE}/api/crm/conversations/?limit=200${qs}`))).body.rows.map((c) => c.id);
 
-// Carla (João's) has talked to us: she is in Conversas.
-await sql(`UPDATE crm_contacts SET last_message_at = now() - interval '1 hour', last_message_preview = 'Vou pensar' WHERE id = 'c3'`);
+// Carla (João's) has talked to us: she is in Conversas (she wrote, so a campaign isn't all there is).
+await sql(`UPDATE crm_contacts SET last_message_at = now() - interval '1 hour', last_inbound_at = now() - interval '1 hour', last_message_preview = 'Vou pensar' WHERE id = 'c3'`);
 
 // ---- closing with "Encerrar o contato" ----
 let r = await patchDeal(joao, "d3", { stage: "perdido", lostReason: "parou_apos_proposta", lostNote: "Mandei a proposta e sumiu", closeContact: true });
