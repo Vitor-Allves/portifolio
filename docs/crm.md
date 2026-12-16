@@ -604,6 +604,24 @@ WhatsApp está em [`whatsapp-crm-setup.md`](./whatsapp-crm-setup.md).
 
 ## Registro de alterações
 
+### Imagens de cada contato: pasta sem numeração, nomes longos e cópias do Windows
+
+A pasta real das 2.000 imagens deixou 22 arquivos sem contato. O que mudou na
+ligação arquivo → contato:
+
+- **Nome que começa com número** ("360 Estética Automotiva", "2i
+  Esquadrias"): o nome inteiro é tentado antes de tirar um "0001 - " do
+  começo. Só conta como numeração um número seguido de separador.
+- **Nome maior que 120 caracteres**: o CRM guarda 120. Agora um arquivo com o
+  nome completo acha o contato cujo nome cortado é o começo do nome do
+  arquivo, desde que esse começo tenha pelo menos 60 letras e números.
+- **Cópias do Windows** ("Nome (2).png", "Nome (3).png"): o número da cópia
+  diz qual contato com aquele nome recebe a imagem, na ordem da planilha. Isso
+  vale mesmo quando só parte dos arquivos é enviada de novo. A ordem da
+  planilha vem dos eventos "criado" da importação.
+- **Mesmo nome com maiúsculas diferentes** ("EKO ESQUADRIAS" / "Eko
+  Esquadrias"): a imagem vai para o contato escrito do mesmo jeito.
+
 ### Botão "Não quero" como saída na prospecção fria
 
 O modelo aprovado pela Meta para a prospecção (`prospeccao_15_12_imagem`) tem
