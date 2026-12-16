@@ -13,7 +13,7 @@ import {
   type CrmTask,
   type CrmTeamMember,
 } from "@/lib/crm-types";
-import { CRM_BTN_PRIMARY, CRM_INPUT, taskKindIcon } from "./crm-styles";
+import { CRM_BTN_PRIMARY, CRM_INPUT, CRM_SEGMENT_TRACK, crmSegment, taskKindIcon } from "./crm-styles";
 import { CRM_SIDEBAR_COOKIE, type CrmTheme } from "./crm-theme";
 import CrmWelcome from "./CrmWelcome";
 import { OwnerAvatar } from "./CrmOwnerAvatar";
@@ -21,6 +21,7 @@ import { Mascot } from "./crm-brand";
 import { TASK_STATE_TONE, relativeTime, shortDate, taskDueLabel, taskState, windowLabel } from "./crm-format";
 import CrmSidebar, { CRM_SECTIONS, CrmSectionIcon, type CrmView } from "./CrmSidebar";
 import CrmConversationsView from "./CrmConversationsView";
+import CrmAtendimentoView from "./CrmAtendimentoView";
 import CrmTeamView from "./CrmTeamView";
 import CrmCampaignsView from "./CrmCampaignsView";
 import CrmDashboardView from "./CrmDashboardView";
@@ -80,7 +81,7 @@ type CrmAppProps = {
 };
 
 type PanelTab = "conversa" | "negocio" | "detalhes";
-type Selection = { contactId: string; dealId?: string | null; tab?: PanelTab; fromConversation?: boolean };
+type Selection = { contactId: string; dealId?: string | null; tab?: PanelTab; fromConversation?: boolean; /** Opened from the Atendimento (answers). */ reply?: boolean };
 
 const BOARD_REFRESH_MS = 10_000;
 
@@ -295,7 +296,14 @@ function CrmAppInner({
   const [tasks, setTasks] = useState(initialTasks);
   const [inbox, setInbox] = useState(initialInbox);
   const [quickReplies, setQuickReplies] = useState(initialQuickReplies);
-  const [view, setView] = useState<CrmView>("dashboard");
+  // Who works only in the Atendimento opens straight into it (dez/2026).
+  const [view, setView] = useState<CrmView>(caps.useCentral ? "dashboard" : "atendimento");
+  /** The Central screen to go back to from the Atendimento. */
+  const [lastCentral, setLastCentral] = useState<CrmView>("dashboard");
+  const goTo = useCallback((next: CrmView) => {
+    setView(next);
+    if (next !== "atendimento") setLastCentral(next);
+  }, []);
   // A newer release went live while this tab was open: offer a reload (never forced: someone may be typing).
   const [newRelease, setNewRelease] = useState(false);
   useEffect(() => {
@@ -323,6 +331,8 @@ function CrmAppInner({
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   // The conversation open beside the Conversas list (wide screens only).
   const [conversationId, setConversationId] = useState<string | null>(null);
+  // The conversation open in the Atendimento, beside its list (wide screens only).
+  const [atendimentoId, setAtendimentoId] = useState<string | null>(null);
   /** Conversas (desktop): the contact's side panel stays open from one conversation to the next. */
   const [conversationSideOpen, setConversationSideOpen] = useState(false);
   const isWide = useSyncExternalStore(subscribeWide, () => window.matchMedia(WIDE_QUERY).matches, () => false);
@@ -369,7 +379,8 @@ function CrmAppInner({
   const refresh = useCallback(async () => {
     try {
       const [d, t, i] = await Promise.all([
-        getJson<{ deals: CrmDealCard[] }>("/api/crm/deals/"),
+        // Only the Atendimento: no funnel (its route is closed for them).
+        caps.useCentral ? getJson<{ deals: CrmDealCard[] }>("/api/crm/deals/") : Promise.resolve({ deals: [] as CrmDealCard[] }),
         getJson<{ tasks: CrmTask[] }>("/api/crm/tasks/?status=pending&owner=all"),
         getJson<{ contacts: CrmContactCard[] }>("/api/crm/inbox/"),
       ]);
@@ -382,7 +393,7 @@ function CrmAppInner({
       setError("Não foi possível atualizar o quadro agora.");
     }
     setNow(Date.now());
-  }, []);
+  }, [caps.useCentral]);
 
   // New WhatsApp messages land through the webhook, not this page — the
   // board polls so unread counts and new leads show up on their own.
@@ -391,16 +402,39 @@ function CrmAppInner({
     return () => clearInterval(timer);
   }, [refresh]);
 
-  const openContact = useCallback((contactId: string, tab?: PanelTab, dealId?: string | null) => {
-    setSelected({ contactId, tab, dealId });
-  }, []);
-
-  // A message pop-up (or the browser notification): straight to the conversation.
-  const openConversation = useCallback(
+  /** The Atendimento with this conversation open: where it is answered. */
+  const openAtendimento = useCallback(
     (contactId: string) => {
       setCompanyId(null);
       setClientId(null);
-      setView("conversations");
+      setProposalId(null);
+      setView("atendimento");
+      if (isWide) {
+        setSelected(null);
+        setAtendimentoId(contactId);
+      } else {
+        setSelected({ contactId, tab: "conversa", fromConversation: true, reply: true });
+      }
+    },
+    [isWide]
+  );
+
+  const openContact = useCallback(
+    (contactId: string, tab?: PanelTab, dealId?: string | null) => {
+      // Without the Central, a contact only opens in the Atendimento.
+      if (!caps.useCentral) return openAtendimento(contactId);
+      setSelected({ contactId, tab, dealId });
+    },
+    [caps.useCentral, openAtendimento]
+  );
+
+  // A message pop-up (or the browser notification): straight to the conversation — in the Atendimento, to answer it.
+  const openConversation = useCallback(
+    (contactId: string) => {
+      if (caps.sendWhatsApp) return openAtendimento(contactId);
+      setCompanyId(null);
+      setClientId(null);
+      goTo("conversations");
       if (isWide) {
         setSelected(null);
         setConversationId(contactId);
@@ -408,7 +442,7 @@ function CrmAppInner({
         setSelected({ contactId, tab: "conversa", fromConversation: true });
       }
     },
-    [isWide]
+    [isWide, caps.sendWhatsApp, openAtendimento, goTo]
   );
 
   const openClient = useCallback((id: string, opts: { tab?: ClientTab; month?: string } = {}) => {
@@ -524,20 +558,27 @@ function CrmAppInner({
   // In Conversas on a wide screen the chat opens beside the list; anywhere
   // else (and on phones) a contact opens in the slide-over panel.
   const conversationsBeside = view === "conversations" && isWide;
+  const atendimentoBeside = view === "atendimento" && isWide;
+  // Atendimento and Central: who answers has both; without the Central, only the Atendimento; without sending, only the Central.
+  const hasAtendimento = caps.sendWhatsApp;
 
   return (
     <div className="min-h-screen bg-crm-bg text-crm-text lg:flex">
       <CrmSidebar
         active={view}
-        onSelect={setView}
-        badges={{ conversations: unreadContacts, tasks: dueCount }}
+        onSelect={goTo}
+        badges={{ atendimento: unreadContacts, conversations: unreadContacts, tasks: dueCount }}
         collapsed={sidebarCollapsed}
         onToggleCollapsed={toggleSidebar}
         mobileOpen={mobileNavOpen}
         onCloseMobile={() => setMobileNavOpen(false)}
         currentUserName={currentUserName}
         roleLabel={crmAccessLabel(role)}
-        sections={[
+        sections={
+          !caps.useCentral
+            ? ["atendimento"]
+            : [
+          ...(hasAtendimento ? (["atendimento"] as const) : []),
           "dashboard",
           "board",
           "conversations",
@@ -553,7 +594,8 @@ function CrmAppInner({
           ...(caps.customize ? (["settings"] as const) : []),
           ...(caps.manageAutomations ? (["automations"] as const) : []),
           ...(caps.manageTeam ? (["team", "audit"] as const) : []),
-        ]}
+              ]
+        }
         whatsappConfigured={whatsappConfigured}
         initialTheme={initialTheme}
         showIntelligenceLink={showIntelligenceLink}
@@ -580,18 +622,47 @@ function CrmAppInner({
               <p className="hidden sm:block text-[12.5px] text-crm-dim truncate">{section.description}</p>
             </div>
             <div className="ml-auto flex items-center gap-2 shrink-0">
+              {caps.useCentral && hasAtendimento && (
+                <div className={CRM_SEGMENT_TRACK} role="group" aria-label="Tela do CRM">
+                  <button
+                    type="button"
+                    aria-pressed={view !== "atendimento"}
+                    onClick={() => view === "atendimento" && goTo(lastCentral)}
+                    title="Central: painel, funil, contatos, conversas para acompanhar, campanhas, clientes e relatórios"
+                    className={`${crmSegment(view !== "atendimento")} !px-3`}
+                  >
+                    Central
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={view === "atendimento"}
+                    onClick={() => goTo("atendimento")}
+                    title="Atendimento: responder os seus contatos e a fila"
+                    className={`${crmSegment(view === "atendimento")} !px-3`}
+                  >
+                    Atendimento
+                    {unreadContacts > 0 && view !== "atendimento" && (
+                      <span className="ml-1.5 inline-flex min-w-[18px] h-[18px] px-1 items-center justify-center rounded-full bg-crm-accent text-crm-on-accent text-[10.5px] font-semibold tabular-nums">
+                        {unreadContacts > 99 ? "99+" : unreadContacts}
+                      </span>
+                    )}
+                  </button>
+                </div>
+              )}
               <CrmReminderBell
                 version={dataVersion}
                 onOpenTask={openTask}
                 onOpenContact={(id) => openContact(id)}
                 onOpenClient={caps.viewClients ? (id) => openClient(id) : undefined}
-                onShowTasks={() => setView("tasks")}
+                onShowTasks={caps.useCentral ? () => goTo("tasks") : undefined}
                 settings={<CrmAlertSettings />}
               />
+              {caps.useCentral && (
               <button type="button" onClick={() => setNewOpen(true)} aria-label="Novo contato" className={`${CRM_BTN_PRIMARY} shrink-0 gap-1`}>
                 <span aria-hidden="true">+</span>
                 <span className="hidden sm:inline">Novo contato</span>
               </button>
+              )}
             </div>
           </div>
         </header>
@@ -726,12 +797,48 @@ function CrmAppInner({
             version={dataVersion}
             now={now}
             canExport={caps.exportReports}
-            onOpenGoals={() => setView("goals")}
+            onOpenGoals={() => goTo("goals")}
             onOpenContact={(id) => openContact(id, "negocio")}
             onOpenClient={caps.viewClients ? (id) => openClient(id) : undefined}
             onOpenTask={openTask}
           />
-        ) : view === "conversations" ? (
+        ) : view === "atendimento" && hasAtendimento ? (
+          <CrmAtendimentoView
+            version={dataVersion}
+            now={now}
+            currentUserId={currentUserId}
+            selectedId={atendimentoBeside ? atendimentoId : selected?.contactId ?? null}
+            onOpen={(id) => (atendimentoBeside ? setAtendimentoId(id) : setSelected({ contactId: id, tab: "conversa", fromConversation: true, reply: true }))}
+            whatsappConfigured={whatsappConfigured}
+            panel={
+              atendimentoBeside && atendimentoId ? (
+                <CrmContactPanel
+                  key={`a-${atendimentoId}`}
+                  embedded
+                  fromConversation
+                  mode="atendimento"
+                  sideOpen={conversationSideOpen}
+                  onSideOpenChange={setConversationSideOpen}
+                  contactId={atendimentoId}
+                  currentUserId={currentUserId}
+                  caps={caps}
+                  team={team}
+                  quickReplies={quickReplies}
+                  onQuickRepliesChange={setQuickReplies}
+                  whatsappConfigured={whatsappConfigured}
+                  templatesConfigured={templatesConfigured}
+                  onClose={() => setAtendimentoId(null)}
+                  onChanged={() => void refresh()}
+                  onWon={celebrate}
+                  onOpenTask={openTask}
+                  onNewTask={newTask}
+                  tasksVersion={tasksVersion}
+                  onOpenClient={caps.viewClients ? openClient : undefined}
+                />
+              ) : null
+            }
+          />
+        ) : !caps.useCentral ? null : view === "conversations" ? (
           <CrmConversationsView
             team={team}
             version={dataVersion}
@@ -757,6 +864,7 @@ function CrmAppInner({
                   whatsappConfigured={whatsappConfigured}
                   templatesConfigured={templatesConfigured}
                   onClose={() => setConversationId(null)}
+                  onReplyInAtendimento={hasAtendimento ? () => openAtendimento(conversationId) : undefined}
                   onChanged={() => void refresh()}
                   onWon={celebrate}
                   onOpenTask={openTask}
@@ -1039,6 +1147,8 @@ function CrmAppInner({
           initialDealId={selected.dealId ?? null}
           initialTab={selected.tab}
           fromConversation={selected.fromConversation}
+          mode={selected.reply ? "atendimento" : "central"}
+          onReplyInAtendimento={hasAtendimento && !selected.reply ? () => openAtendimento(selected.contactId) : undefined}
           currentUserId={currentUserId}
           caps={caps}
           team={team}
@@ -1106,7 +1216,7 @@ function CrmAppInner({
       )}
 
       <CrmMessageAlerts
-        openContactId={conversationsBeside ? conversationId : selected?.contactId ?? null}
+        openContactId={atendimentoBeside ? atendimentoId : conversationsBeside ? conversationId : selected?.contactId ?? null}
         unreadConversations={unreadContacts}
         onOpen={openConversation}
         onOpenClient={caps.viewClients ? (id) => openClient(id) : undefined}

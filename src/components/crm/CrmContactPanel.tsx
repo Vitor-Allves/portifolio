@@ -80,6 +80,14 @@ type CrmContactPanelProps = {
   /** Conversas: the side panel open (kept by the page while switching conversations). */
   sideOpen?: boolean;
   onSideOpenChange?: (open: boolean) => void;
+  /**
+   * Where the panel is (dez/2026): the Central follows the conversation
+   * without answering it (no composer, and reading it doesn't clear the
+   * unread count); the Atendimento is where messages are sent.
+   */
+  mode?: "central" | "atendimento";
+  /** Central: "Responder no Atendimento" — the same conversation, on the screen that answers it. */
+  onReplyInAtendimento?: () => void;
 };
 
 const PANEL_REFRESH_MS = 5_000;
@@ -291,7 +299,10 @@ export default function CrmContactPanel({
   onOpenProposal,
   sideOpen: sideOpenProp,
   onSideOpenChange,
+  mode = "central",
+  onReplyInAtendimento,
 }: CrmContactPanelProps) {
+  const replying = mode === "atendimento";
   const { label, tag: tagById, tagGroups, stages, stageDot } = useCatalog();
   const [newDealFromChat, setNewDealFromChat] = useState(false);
   const [busyAttendance, setBusyAttendance] = useState(false);
@@ -347,7 +358,7 @@ export default function CrmContactPanel({
   const readMarked = useRef<string | null>(null);
 
   const load = useCallback(async () => {
-    const res = await fetch(`/api/crm/contacts/${contactId}/`);
+    const res = await fetch(`/api/crm/contacts/${contactId}/${replying ? "" : "?peek=1"}`);
     if (!res.ok) {
       setLoadError(await errorFrom(res, "Não foi possível abrir o contato."));
       return;
@@ -356,7 +367,7 @@ export default function CrmContactPanel({
     setDetail(contact);
     setLoadError(null);
     setNow(Date.now());
-  }, [contactId]);
+  }, [contactId, replying]);
 
   useEffect(() => {
     let cancelled = false;
@@ -655,7 +666,7 @@ export default function CrmContactPanel({
 
   const attendedByOther = Boolean(detail?.attendantId && detail.attendantId !== currentUserId);
   const windowOpen = detail ? serviceWindowRemainingMs(detail.lastInboundAt, now) > 0 : false;
-  const canSendHere = Boolean(detail && caps.sendWhatsApp && detail.phone && whatsappConfigured && !detail.conversationHidden);
+  const canSendHere = Boolean(replying && detail && caps.sendWhatsApp && detail.phone && whatsappConfigured && !detail.conversationHidden);
 
   // Like WhatsApp Web with the chat open: the contact's new messages get the
   // blue ticks on their phone — only while this tab is in view, and only for
@@ -793,7 +804,8 @@ export default function CrmContactPanel({
       </>
     ) : null;
 
-  const summaryButton = mayAct ? (
+  // The lead summary (IA) lives with the Central's tools: not for who works only in the Atendimento.
+  const summaryButton = mayAct && caps.useCentral ? (
     <button
       type="button"
       onClick={() => setAnalysisOpen(true)}
@@ -880,7 +892,7 @@ export default function CrmContactPanel({
               }}
               aria-label="Etapa da oportunidade"
               title="Etapa da oportunidade"
-              disabled={!caps.editPipeline}
+              disabled={!caps.editPipeline || !caps.useCentral}
               className={select}
             >
               {stages(deal.stage).map((s) => (
@@ -897,7 +909,7 @@ export default function CrmContactPanel({
               onChange={(e) => void patchDeal({ ownerId: e.target.value || null })}
               aria-label="Responsável pela oportunidade"
               title="Responsável pela oportunidade"
-              disabled={!caps.editPipeline}
+              disabled={!caps.editPipeline || !caps.useCentral}
               className={select}
             >
               <option value="">Sem responsável</option>
@@ -1062,7 +1074,7 @@ export default function CrmContactPanel({
       target={{ contactId: detail.id }}
       canEdit={caps.editContacts}
       onSendWhatsApp={
-        caps.sendWhatsApp && detail.phone && whatsappConfigured && windowOpen
+        canSendHere && windowOpen
           ? async (fileId) => ((await sendFile({ fileId })) ? null : "Não foi possível enviar. Veja o aviso na conversa.")
           : undefined
       }
@@ -1139,201 +1151,224 @@ export default function CrmContactPanel({
           ))
         )}
       </div>
-      <div className="border-t border-crm-line px-5 py-2.5 space-y-2">
-        {!caps.sendWhatsApp ? (
-          <p className="text-[12px] text-crm-dim">Seu perfil acompanha as conversas, mas não envia mensagens pelo CRM.</p>
-        ) : !detail.phone ? (
-          <p className="text-[12px] text-crm-dim">
-            Este contato não tem WhatsApp cadastrado. Adicione o número em <strong>{fromConversation ? "Dados do contato, no painel do contato" : "Detalhes e histórico"}</strong> para conversar por aqui.
-          </p>
-        ) : !whatsappConfigured ? (
-          <p className="text-[12px] text-crm-dim">O WhatsApp ainda não está conectado — enviar mensagens começa quando o número for ligado ao CRM.</p>
-        ) : null}
-        {caps.sendWhatsApp && detail.phone && whatsappConfigured && (
-          <>
+      {!replying ? (
+        <div className="border-t border-crm-line px-5 py-2.5 space-y-2">
+          {caps.sendWhatsApp && detail.phone && whatsappConfigured && (
             <CrmScheduledMessages
               contactId={detail.id}
               refreshKey={`${scheduledVersion}:${detail.messages.length}:${detail.messages.at(-1)?.status ?? ""}`}
               canCancel={caps.sendWhatsApp}
               onChanged={() => void load()}
             />
-            {scheduleAt !== null && (
-              <div className="flex flex-wrap items-center gap-2 rounded-lg border border-crm-line bg-crm-sunken px-3 py-2">
-                <label htmlFor="crm-schedule-at" className="text-[12px] font-medium text-crm-text">
-                  Enviar em
-                </label>
-                <input
-                  id="crm-schedule-at"
-                  type="datetime-local"
-                  value={scheduleAt}
-                  onChange={(e) => setScheduleAt(e.target.value)}
-                  aria-label="Data e hora do envio"
-                  className={`${CRM_INPUT} w-auto max-w-full`}
-                />
-                <button type="button" onClick={() => setScheduleAt(null)} className="text-[12px] text-crm-dim hover:text-crm-text">
-                  Não agendar
-                </button>
-                {windowOpen && !showTemplates && scheduleAt && detail.lastInboundAt && Date.parse(scheduleAt) > Date.parse(detail.lastInboundAt) + 86_400_000 && (
-                  <p className="basis-full text-[11.5px] text-crm-amber">
-                    A janela de 24h fecha em {dateTime(new Date(Date.parse(detail.lastInboundAt) + 86_400_000).toISOString())}: se o contato não
-                    escrever de novo até lá, a mensagem livre não sai. Para depois disso, agende um modelo aprovado.
-                  </p>
-                )}
-              </div>
-            )}
-          </>
-        )}
-        {!caps.sendWhatsApp || !detail.phone || !whatsappConfigured ? null : windowOpen && !showTemplates ? (
-          <form onSubmit={sendText} className="space-y-2">
-            {replyingTo && <ReplyBar message={replyingTo} contactName={detail.name} onCancel={() => setReplyingTo(null)} />}
-            {pendingFiles.length > 0 && <PendingFiles files={pendingFiles} onRemove={(i) => setPendingFiles((cur) => cur.filter((_, j) => j !== i))} />}
-            {recording ? (
-              <VoiceRecorder sending={sending} onClose={() => setRecording(false)} onSend={(audio) => sendFile({ voice: audio })} />
-            ) : (
-              <textarea
-                value={text}
-                onChange={(e) => {
-                  setText(e.target.value);
-                  if (e.target.value.trim() && scheduleAt === null) showTyping();
-                }}
-                onPaste={(e) => {
-                  // A copied photo or print screen becomes an attachment, like WhatsApp Web. Text (even
-                  // from Excel or Word, which also put a picture in the clipboard) is pasted as text.
-                  const files = Array.from(e.clipboardData.files);
-                  if (files.length === 0 || e.clipboardData.getData("text/plain").trim()) return;
-                  e.preventDefault();
-                  void addFiles(files);
-                }}
-                onKeyDown={(e) => {
-                  // Enter sends, like WhatsApp Web; Shift+Enter breaks the line. Not while an
-                  // accent / IME composition is open, and not on a phone or tablet without a
-                  // mouse or touchpad (no Shift on a touch keyboard: its Enter keeps breaking
-                  // the line, and the Enviar button sends). A notebook with a touch screen
-                  // still has a touchpad, so Enter sends there.
-                  if (e.key === "Escape" && replyingTo) {
-                    setReplyingTo(null);
-                    return;
-                  }
-                  if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
-                  if (!e.ctrlKey && !e.metaKey && !window.matchMedia("(any-pointer: fine)").matches) return;
-                  e.preventDefault();
-                  // Taking over someone else's conversation stays a click on "Assumir e responder" — Enter points at it.
-                  if (attendedByOther) {
-                    setTakeoverHint(true);
-                    return;
-                  }
-                  if (!sending) void sendText();
-                }}
-                ref={composerRef}
-                rows={2}
-                placeholder={
-                  pendingFiles.length > 0
-                    ? "Legenda (opcional)"
-                    : "Escreva a resposta (Enter envia · Shift+Enter quebra a linha)"
-                }
-                aria-label="Mensagem"
-                className={`${CRM_INPUT} resize-none overflow-y-auto`}
-              />
-            )}
-            {attendedByOther && (
-              <p className={`text-[11.5px] text-crm-amber ${takeoverHint ? "font-semibold" : ""}`} role={takeoverHint ? "alert" : undefined}>
-                {detail.attendantName} está atendendo esta conversa.{" "}
-                {takeoverHint ? "Para responder, clique em “Assumir e responder”: o Enter não assume a conversa de outra pessoa." : "Ao enviar, você assume o atendimento (fica no histórico)."}
-              </p>
-            )}
-            {!recording && (
-              <div className="flex flex-wrap items-center gap-2">
-                <EmojiButton onPick={insertEmoji} disabled={sending} />
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  disabled={sending}
-                  aria-label="Anexar foto, vídeo ou documento"
-                  title="Foto, vídeo (MP4) ou documento (PDF, Word, Excel, PowerPoint, TXT, CSV), até 4 MB cada. Também dá para colar (Ctrl+V) ou arrastar para a conversa."
-                  className={CRM_BTN_OUTLINE}
-                >
-                  📎
-                </button>
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  multiple
-                  accept={CHAT_FILE_ACCEPT}
-                  className="hidden"
-                  aria-label="Escolher foto, vídeo ou documento"
-                  onChange={(e) => {
-                    const files = Array.from(e.target.files ?? []);
-                    e.target.value = "";
-                    void addFiles(files);
-                  }}
-                />
-                <QuickReplies quickReplies={quickReplies} onPick={(b) => setText((t) => (t ? `${t}\n${b}` : b))} onChange={onQuickRepliesChange} />
-                <button
-                  type="button"
-                  onClick={() => setShowTemplates(true)}
-                  className={CRM_BTN_OUTLINE}
-                >
-                  Enviar modelo
-                </button>
-                {scheduleAt === null && !detail.optedOutAt && (
-                  <button type="button" onClick={() => setScheduleAt(defaultScheduleValue())} className={CRM_BTN_OUTLINE}>
-                    Agendar
-                  </button>
-                )}
-                <span className="ml-auto flex items-center gap-2">
-                  {scheduleAt === null && pendingFiles.length === 0 && !text.trim() && canRecordVoice() && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActionError(null);
-                        setRecording(true);
-                      }}
-                      disabled={sending}
-                      aria-label="Gravar áudio"
-                      title="Gravar áudio (chega como mensagem de voz)"
-                      className={CRM_BTN_OUTLINE}
-                    >
-                      🎤
-                    </button>
-                  )}
-                  <button
-                    type="submit"
-                    disabled={sending || (!text.trim() && pendingFiles.length === 0)}
-                    className={CRM_BTN_PRIMARY}
-                  >
-                    {scheduleAt !== null ? (sending ? "Agendando..." : "Agendar envio") : sending ? "Enviando..." : attendedByOther ? "Assumir e responder" : "Enviar"}
-                  </button>
-                </span>
-              </div>
-            )}
-          </form>
-        ) : (
-          <div className="space-y-2">
-            {!windowOpen && (
-              <p className="text-[12px] font-medium text-crm-amber">
-                A janela de 24h está fechada: para falar com este contato, envie um modelo aprovado (cobrado por mensagem).
-              </p>
-            )}
-            <TemplatePicker
-              templatesConfigured={templatesConfigured}
-              actionLabel={scheduleAt !== null ? "Agendar modelo" : "Enviar modelo"}
-              onSend={async (t, params) => {
-                if (await send({ kind: "template", name: t.name, language: t.language, params })) setShowTemplates(false);
-              }}
-            />
-            {scheduleAt === null && !detail.optedOutAt && (
-              <button type="button" onClick={() => setScheduleAt(defaultScheduleValue())} className="text-[12px] text-crm-dim hover:text-crm-text">
-                Agendar o envio do modelo
-              </button>
-            )}
-            {windowOpen && (
-              <button type="button" onClick={() => setShowTemplates(false)} className="text-[12px] text-crm-dim hover:text-crm-text">
-                ← Voltar para mensagem livre
+          )}
+          <div role="note" aria-label="Responder" className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-crm-line bg-crm-sunken px-3 py-2.5 text-[12.5px]">
+            <span className="min-w-0 flex-1 basis-56 text-crm-dim">
+              {caps.sendWhatsApp ? "Aqui você acompanha a conversa. Para responder ao contato, use o Atendimento." : "Aqui você acompanha a conversa. Seu perfil não envia mensagens."}
+            </span>
+            {caps.sendWhatsApp && onReplyInAtendimento && detail.phone && !detail.conversationHidden && (
+              <button type="button" onClick={onReplyInAtendimento} className={CRM_BTN_PRIMARY}>
+                Responder no Atendimento
               </button>
             )}
           </div>
-        )}
-      </div>
+        </div>
+      ) : (
+        <div className="border-t border-crm-line px-5 py-2.5 space-y-2">
+          {!caps.sendWhatsApp ? (
+            <p className="text-[12px] text-crm-dim">Seu perfil acompanha as conversas, mas não envia mensagens pelo CRM.</p>
+          ) : !detail.phone ? (
+            <p className="text-[12px] text-crm-dim">
+              Este contato não tem WhatsApp cadastrado. Adicione o número em <strong>{fromConversation ? "Dados do contato, no painel do contato" : "Detalhes e histórico"}</strong> para conversar por aqui.
+            </p>
+          ) : !whatsappConfigured ? (
+            <p className="text-[12px] text-crm-dim">O WhatsApp ainda não está conectado — enviar mensagens começa quando o número for ligado ao CRM.</p>
+          ) : null}
+          {caps.sendWhatsApp && detail.phone && whatsappConfigured && (
+            <>
+              <CrmScheduledMessages
+                contactId={detail.id}
+                refreshKey={`${scheduledVersion}:${detail.messages.length}:${detail.messages.at(-1)?.status ?? ""}`}
+                canCancel={caps.sendWhatsApp}
+                onChanged={() => void load()}
+              />
+              {scheduleAt !== null && (
+                <div className="flex flex-wrap items-center gap-2 rounded-lg border border-crm-line bg-crm-sunken px-3 py-2">
+                  <label htmlFor="crm-schedule-at" className="text-[12px] font-medium text-crm-text">
+                    Enviar em
+                  </label>
+                  <input
+                    id="crm-schedule-at"
+                    type="datetime-local"
+                    value={scheduleAt}
+                    onChange={(e) => setScheduleAt(e.target.value)}
+                    aria-label="Data e hora do envio"
+                    className={`${CRM_INPUT} w-auto max-w-full`}
+                  />
+                  <button type="button" onClick={() => setScheduleAt(null)} className="text-[12px] text-crm-dim hover:text-crm-text">
+                    Não agendar
+                  </button>
+                  {windowOpen && !showTemplates && scheduleAt && detail.lastInboundAt && Date.parse(scheduleAt) > Date.parse(detail.lastInboundAt) + 86_400_000 && (
+                    <p className="basis-full text-[11.5px] text-crm-amber">
+                      A janela de 24h fecha em {dateTime(new Date(Date.parse(detail.lastInboundAt) + 86_400_000).toISOString())}: se o contato não
+                      escrever de novo até lá, a mensagem livre não sai. Para depois disso, agende um modelo aprovado.
+                    </p>
+                  )}
+                </div>
+              )}
+            </>
+          )}
+          {!caps.sendWhatsApp || !detail.phone || !whatsappConfigured ? null : windowOpen && !showTemplates ? (
+            <form onSubmit={sendText} className="space-y-2">
+              {replyingTo && <ReplyBar message={replyingTo} contactName={detail.name} onCancel={() => setReplyingTo(null)} />}
+              {pendingFiles.length > 0 && <PendingFiles files={pendingFiles} onRemove={(i) => setPendingFiles((cur) => cur.filter((_, j) => j !== i))} />}
+              {recording ? (
+                <VoiceRecorder sending={sending} onClose={() => setRecording(false)} onSend={(audio) => sendFile({ voice: audio })} />
+              ) : (
+                <textarea
+                  value={text}
+                  onChange={(e) => {
+                    setText(e.target.value);
+                    if (e.target.value.trim() && scheduleAt === null) showTyping();
+                  }}
+                  onPaste={(e) => {
+                    // A copied photo or print screen becomes an attachment, like WhatsApp Web. Text (even
+                    // from Excel or Word, which also put a picture in the clipboard) is pasted as text.
+                    const files = Array.from(e.clipboardData.files);
+                    if (files.length === 0 || e.clipboardData.getData("text/plain").trim()) return;
+                    e.preventDefault();
+                    void addFiles(files);
+                  }}
+                  onKeyDown={(e) => {
+                    // Enter sends, like WhatsApp Web; Shift+Enter breaks the line. Not while an
+                    // accent / IME composition is open, and not on a phone or tablet without a
+                    // mouse or touchpad (no Shift on a touch keyboard: its Enter keeps breaking
+                    // the line, and the Enviar button sends). A notebook with a touch screen
+                    // still has a touchpad, so Enter sends there.
+                    if (e.key === "Escape" && replyingTo) {
+                      setReplyingTo(null);
+                      return;
+                    }
+                    if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
+                    if (!e.ctrlKey && !e.metaKey && !window.matchMedia("(any-pointer: fine)").matches) return;
+                    e.preventDefault();
+                    // Taking over someone else's conversation stays a click on "Assumir e responder" — Enter points at it.
+                    if (attendedByOther) {
+                      setTakeoverHint(true);
+                      return;
+                    }
+                    if (!sending) void sendText();
+                  }}
+                  ref={composerRef}
+                  rows={2}
+                  placeholder={
+                    pendingFiles.length > 0
+                      ? "Legenda (opcional)"
+                      : "Escreva a resposta (Enter envia · Shift+Enter quebra a linha)"
+                  }
+                  aria-label="Mensagem"
+                  className={`${CRM_INPUT} resize-none overflow-y-auto`}
+                />
+              )}
+              {attendedByOther && (
+                <p className={`text-[11.5px] text-crm-amber ${takeoverHint ? "font-semibold" : ""}`} role={takeoverHint ? "alert" : undefined}>
+                  {detail.attendantName} está atendendo esta conversa.{" "}
+                  {takeoverHint ? "Para responder, clique em “Assumir e responder”: o Enter não assume a conversa de outra pessoa." : "Ao enviar, você assume o atendimento (fica no histórico)."}
+                </p>
+              )}
+              {!recording && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <EmojiButton onPick={insertEmoji} disabled={sending} />
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={sending}
+                    aria-label="Anexar foto, vídeo ou documento"
+                    title="Foto, vídeo (MP4) ou documento (PDF, Word, Excel, PowerPoint, TXT, CSV), até 4 MB cada. Também dá para colar (Ctrl+V) ou arrastar para a conversa."
+                    className={CRM_BTN_OUTLINE}
+                  >
+                    📎
+                  </button>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    multiple
+                    accept={CHAT_FILE_ACCEPT}
+                    className="hidden"
+                    aria-label="Escolher foto, vídeo ou documento"
+                    onChange={(e) => {
+                      const files = Array.from(e.target.files ?? []);
+                      e.target.value = "";
+                      void addFiles(files);
+                    }}
+                  />
+                  <QuickReplies quickReplies={quickReplies} onPick={(b) => setText((t) => (t ? `${t}\n${b}` : b))} onChange={onQuickRepliesChange} />
+                  <button
+                    type="button"
+                    onClick={() => setShowTemplates(true)}
+                    className={CRM_BTN_OUTLINE}
+                  >
+                    Enviar modelo
+                  </button>
+                  {scheduleAt === null && !detail.optedOutAt && (
+                    <button type="button" onClick={() => setScheduleAt(defaultScheduleValue())} className={CRM_BTN_OUTLINE}>
+                      Agendar
+                    </button>
+                  )}
+                  <span className="ml-auto flex items-center gap-2">
+                    {scheduleAt === null && pendingFiles.length === 0 && !text.trim() && canRecordVoice() && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActionError(null);
+                          setRecording(true);
+                        }}
+                        disabled={sending}
+                        aria-label="Gravar áudio"
+                        title="Gravar áudio (chega como mensagem de voz)"
+                        className={CRM_BTN_OUTLINE}
+                      >
+                        🎤
+                      </button>
+                    )}
+                    <button
+                      type="submit"
+                      disabled={sending || (!text.trim() && pendingFiles.length === 0)}
+                      className={CRM_BTN_PRIMARY}
+                    >
+                      {scheduleAt !== null ? (sending ? "Agendando..." : "Agendar envio") : sending ? "Enviando..." : attendedByOther ? "Assumir e responder" : "Enviar"}
+                    </button>
+                  </span>
+                </div>
+              )}
+            </form>
+          ) : (
+            <div className="space-y-2">
+              {!windowOpen && (
+                <p className="text-[12px] font-medium text-crm-amber">
+                  A janela de 24h está fechada: para falar com este contato, envie um modelo aprovado (cobrado por mensagem).
+                </p>
+              )}
+              <TemplatePicker
+                templatesConfigured={templatesConfigured}
+                actionLabel={scheduleAt !== null ? "Agendar modelo" : "Enviar modelo"}
+                onSend={async (t, params) => {
+                  if (await send({ kind: "template", name: t.name, language: t.language, params })) setShowTemplates(false);
+                }}
+              />
+              {scheduleAt === null && !detail.optedOutAt && (
+                <button type="button" onClick={() => setScheduleAt(defaultScheduleValue())} className="text-[12px] text-crm-dim hover:text-crm-text">
+                  Agendar o envio do modelo
+                </button>
+              )}
+              {windowOpen && (
+                <button type="button" onClick={() => setShowTemplates(false)} className="text-[12px] text-crm-dim hover:text-crm-text">
+                  ← Voltar para mensagem livre
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
     </>
   );
 
@@ -1563,11 +1598,16 @@ export default function CrmContactPanel({
           {(attendedByOther || !detail.attendantId) && !detail.conversationHidden && (
             <p className="px-4 py-1.5 border-b border-crm-line text-[12px] flex flex-wrap items-center gap-x-2">
               {attendanceText}
-              {caps.sendWhatsApp && (
-                <button type="button" onClick={() => toggleSide(true, "atendimento")} className={`${CRM_LINK_BTN} !text-[12px]`}>
-                  Assumir ou transferir
-                </button>
-              )}
+              {caps.sendWhatsApp &&
+                (replying ? (
+                  <button type="button" disabled={busyAttendance} onClick={() => void attendance({ action: "assume" })} className={`${CRM_LINK_BTN} !text-[12px]`}>
+                    Assumir
+                  </button>
+                ) : (
+                  <button type="button" onClick={() => toggleSide(true, "atendimento")} className={`${CRM_LINK_BTN} !text-[12px]`}>
+                    Assumir ou transferir
+                  </button>
+                ))}
             </p>
           )}
           {actionError && (

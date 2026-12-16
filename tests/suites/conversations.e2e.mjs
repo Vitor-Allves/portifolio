@@ -4,9 +4,13 @@
 // other person's bell; "Assumir e responder"; + Tarefa from the conversation
 // (no opportunities there); Enter sends (Shift+Enter breaks the line, never a
 // takeover); the atendimento filter; phone and dark theme.
-// Since dez/2026 everything but the chat is in the contact's side panel,
-// opened by the icon in the conversation header (beside the chat on a wide
-// screen, over it on a phone).
+// Since dez/2026:
+// - the Central only follows conversations (no composer; reading doesn't
+//   clear the unread; "Responder no Atendimento");
+// - answering happens in the Atendimento (Meus / Fila);
+// - everything but the chat is in the contact's side panel, opened by the
+//   icon in the conversation header (beside the chat on a wide screen, over it
+//   on a phone).
 import { go, inbound, launchBrowser, login, ok, shot, sql } from "../lib/helpers.mjs";
 
 const browser = await launchBrowser();
@@ -25,29 +29,54 @@ const evaRow = list.getByRole("button", { name: /Eva Prado/ });
 await evaRow.getByText(/Aguardando · \d+ min/).waitFor();
 ok(true, "Aguardando view with the waiting badge");
 
-// ---- answering takes the conversation ----
+// ---- the Central follows the conversation, doesn't answer it ----
 await evaRow.click();
-const panel = g.getByRole("region", { name: "Contato Eva Prado" });
-const side = panel.getByRole("region", { name: "Painel do contato" });
-const sideButton = panel.getByRole("button", { name: "Painel do contato", exact: true });
+const central = g.getByRole("region", { name: "Contato Eva Prado" });
+const note = central.getByRole("note", { name: "Responder" });
+await note.getByText(/Para responder ao contato, use o Atendimento/).waitFor();
+ok((await central.getByLabel("Mensagem", { exact: true }).count()) === 0, "the Central has no composer");
+await g.waitForTimeout(600);
+ok(Number(await sql(`SELECT unread_count FROM crm_contacts WHERE id = 'c5'`)) > 0, "following it in the Central doesn't clear the unread");
+const side = central.getByRole("region", { name: "Painel do contato" });
+const sideButton = central.getByRole("button", { name: "Painel do contato", exact: true });
 ok((await side.count()) === 0 && (await sideButton.getAttribute("aria-expanded")) === "false", "the side panel starts closed: the chat takes the room");
-ok((await panel.getByRole("tab").count()) === 0, "no tabs in Conversas: the side panel has the rest");
-await panel.getByText("Ninguém está atendendo.").waitFor(); // the line under the header
+ok((await central.getByRole("tab").count()) === 0, "no tabs in Conversas: the side panel has the rest");
+await central.getByText("Ninguém está atendendo.").waitFor(); // the line under the header
 await sideButton.click();
-const bar = side.getByRole("region", { name: "Atendimento" });
-await bar.getByText("Ninguém está atendendo.").waitFor();
+await side.getByRole("region", { name: "Atendimento" }).getByText("Ninguém está atendendo.").waitFor();
 const sideBox = await side.boundingBox();
-const chatBox = await panel.getByLabel("Mensagem", { exact: true }).boundingBox();
-ok(sideBox && chatBox && chatBox.x + chatBox.width <= sideBox.x + 1, "on a wide screen the side panel opens beside the chat, not over it");
+const noteBox = await note.boundingBox();
+ok(sideBox && noteBox && noteBox.x + noteBox.width <= sideBox.x + 1, "on a wide screen the side panel opens beside the chat, not over it");
 for (const name of ["Atendimento", "Encerramento", "Etiquetas", "Oportunidade no funil", "Dados do contato", "Notas e histórico"]) {
   ok(await side.getByRole("region", { name, exact: true }).or(side.getByRole("group", { name, exact: true })).isVisible(), `the side panel has ${name}`);
 }
 ok(await side.getByRole("button", { name: "Encerrar atendimento" }).isVisible(), "…and Encerrar atendimento");
 await shot(g, "conversa-painel-lateral");
+
+// ---- "Responder no Atendimento": the same conversation, where it's answered ----
+await note.getByRole("button", { name: "Responder no Atendimento" }).click();
+const screenSwitch = g.getByRole("group", { name: "Tela do CRM" });
+await g.getByRole("region", { name: "Tela de atendimento" }).waitFor();
+ok((await screenSwitch.getByRole("button", { name: "Atendimento" }).getAttribute("aria-pressed")) === "true", "the header switch says Atendimento");
+const at = g.getByRole("region", { name: "Tela de atendimento" });
+const panel = at.getByRole("region", { name: "Contato Eva Prado" });
+const sidePanel = panel.getByRole("region", { name: "Painel do contato" });
+const bar = sidePanel.getByRole("region", { name: "Atendimento" });
+await panel.getByLabel("Mensagem", { exact: true }).waitFor();
+await sidePanel.waitFor(); // kept open from the Central
+// Eva is nobody's and nobody attends her: she's in the queue, not in Meus.
+await at.getByRole("button", { name: /^Fila · \d+$/ }).click();
+await at.getByRole("button", { name: /Eva Prado/ }).waitFor();
+ok(true, "Eva (nobody's lead, nobody attending) waits in the Fila");
+await panel.getByRole("button", { name: "Assumir", exact: true }).first().waitFor(); // "Ninguém está atendendo. Assumir"
 await panel.getByLabel("Mensagem", { exact: true }).fill("Fazemos sim! Posso te ligar?");
 await panel.getByRole("button", { name: "Enviar", exact: true }).click();
 await bar.getByText(/Você está atendendo desde/).waitFor();
 ok(true, "answering takes the conversation");
+await at.getByRole("button", { name: /^Meus/ }).click();
+await at.getByRole("button", { name: /Eva Prado/ }).getByText("Atende: você").waitFor();
+ok(true, "…and it moves to Meus");
+await shot(g, "atendimento");
 
 // ---- Enter sends, Shift+Enter breaks the line ----
 const box = panel.getByLabel("Mensagem", { exact: true });
@@ -62,50 +91,59 @@ await panel.getByText("amanhã às 10h").waitFor();
 await g.waitForFunction(() => document.querySelector('textarea[aria-label="Mensagem"]')?.value === ""); // cleared once sent
 ok(Number(await outbound()) === Number(sentBefore) + 1, "Enter sends the message (one message, with both lines)");
 // Every tag in one place; the Atendimento group comes first.
-const tagSelect = side.getByRole("region", { name: "Etiquetas" }).getByLabel("Adicionar etiqueta");
+const tags = sidePanel.getByRole("region", { name: "Etiquetas" });
+const tagSelect = tags.getByLabel("Adicionar etiqueta");
 ok((await tagSelect.locator("optgroup").first().getAttribute("label")) === "Atendimento", "Atendimento tags first in the list");
 await tagSelect.selectOption({ label: "Dúvida" });
-await side.getByRole("region", { name: "Etiquetas" }).getByText("Dúvida", { exact: true }).waitFor();
+await tags.getByText("Dúvida", { exact: true }).waitFor();
+await go(g, "Conversas");
 await list.getByRole("button", { name: "Todas", exact: true }).click();
 await list.getByRole("button", { name: /Eva Prado/ }).getByText("Atende: você").waitFor();
-ok(await list.getByRole("button", { name: /Eva Prado/ }).getByText("Dúvida").isVisible(), "the list shows who attends and the Atendimento tag");
+ok(await list.getByRole("button", { name: /Eva Prado/ }).getByText("Dúvida").isVisible(), "the Central's list shows who attends and the Atendimento tag");
 await shot(g, "f4e1-conversa-atendimento");
 
 // ---- transfer to João: he gets a notice ----
-await bar.getByLabel("Transferir atendimento").selectOption({ label: "João" });
-await bar.getByText(/João está atendendo desde/).waitFor();
-ok(true, "transferred to João");
+await list.getByRole("button", { name: /Eva Prado/ }).click();
+await side.getByRole("region", { name: "Atendimento" }).getByLabel("Transferir atendimento").selectOption({ label: "João" });
+await side.getByRole("region", { name: "Atendimento" }).getByText(/João está atendendo desde/).waitFor();
+ok(true, "transferred to João (from the Central's side panel)");
 const { page: j } = await login(browser, "joao", { errors });
 await j.getByRole("button", { name: /^Lembretes: \d+ novos?$/ }).click();
 await j.getByRole("dialog", { name: "Lembretes" }).getByText("Conversa transferida para você: Eva Prado").click();
 const jp = j.getByRole("dialog", { name: "Contato Eva Prado" });
 await jp.getByRole("region", { name: "Atendimento" }).getByText(/Você está atendendo desde/).waitFor();
 ok(true, "João opens it from the bell and sees it's his");
+await jp.getByRole("button", { name: "Responder no Atendimento" }).click();
+await j.getByRole("region", { name: "Tela de atendimento" }).getByRole("region", { name: "Contato Eva Prado" }).getByLabel("Mensagem", { exact: true }).waitFor();
+ok(await j.getByRole("region", { name: "Tela de atendimento" }).getByRole("button", { name: /Eva Prado/ }).isVisible(), "…and it's in his Meus, ready to answer");
 
 // ---- Vitor answers João's conversation: explicit takeover ----
 await g.reload();
+await go(g, "Atendimento");
+await at.getByText("Carregando conversas...").waitFor({ state: "detached" });
+ok((await at.getByRole("button", { name: /Eva Prado/ }).count()) === 0, "João's now: out of Vitor's Meus");
 await go(g, "Conversas");
-await g.getByRole("region", { name: "Conversas" }).getByRole("button", { name: /Eva Prado/ }).click();
+await list.getByRole("button", { name: /Eva Prado/ }).click();
+await central.getByRole("button", { name: "Responder no Atendimento" }).click();
 await panel.getByText(/João está atendendo esta conversa\. Ao enviar, você assume/).waitFor();
 await panel.getByLabel("Mensagem", { exact: true }).fill("Oi Eva, aqui é o Vitor, gestor da conta");
 await panel.getByLabel("Mensagem", { exact: true }).press("Enter");
 ok(
   (await panel.getByLabel("Mensagem", { exact: true }).inputValue()) === "Oi Eva, aqui é o Vitor, gestor da conta",
-  "Enter doesn't take over someone else's conversation: that stays a click",
+  "Enter doesn't take over someone else's conversation: that stays a click"
 );
 await panel.getByRole("alert").getByText(/Para responder, clique em “Assumir e responder”/).waitFor();
 ok(true, "…and Enter says how to take it over");
-await panel.getByText(/João está atendendo/).first().waitFor(); // the line under the header too
 await panel.getByRole("button", { name: "Assumir e responder" }).click();
-await panel.getByRole("button", { name: "Assumir ou transferir" }).waitFor({ state: "detached" }); // attending: the line goes away
+await panel.getByRole("button", { name: "Assumir", exact: true }).first().waitFor({ state: "detached" }); // attending: the line goes away
 await panel.getByRole("button", { name: "Painel do contato", exact: true }).click();
 await bar.getByText(/Você está atendendo desde/).waitFor();
 ok(true, "\"Assumir e responder\" takes it over");
-await side.getByRole("region", { name: "Notas e histórico" }).getByText("Vitor assumiu o atendimento no lugar de João").waitFor();
+await sidePanel.getByRole("region", { name: "Notas e histórico" }).getByText("Vitor assumiu o atendimento no lugar de João").waitFor();
 ok(true, "…and the history (in the side panel) says so");
 
-// ---- shortcuts: + Tarefa, + Oportunidade ----
-await side.getByRole("button", { name: "+ Tarefa", exact: true }).click();
+// ---- shortcuts: + Tarefa; no + Oportunidade ----
+await sidePanel.getByRole("button", { name: "+ Tarefa", exact: true }).click();
 const dlg = g.getByRole("dialog", { name: "Nova tarefa" });
 ok(await dlg.getByText("Eva Prado").isVisible(), "+ Tarefa opens the task form on this contact");
 await dlg.getByLabel("Título", { exact: true }).fill("Ligar para a Eva");
@@ -113,20 +151,19 @@ await dlg.getByRole("button", { name: "Criar tarefa" }).click();
 await dlg.waitFor({ state: "detached" });
 // No opportunities in the conversation (Vitor, dez/2026): only tasks.
 ok((await panel.getByRole("button", { name: /Oportunidade$/ }).count()) === 0, "no + Oportunidade in the conversation");
-await side.getByRole("button", { name: "Detalhes: Ligar para a Eva" }).waitFor();
+await sidePanel.getByRole("button", { name: "Detalhes: Ligar para a Eva" }).waitFor();
 ok((await panel.getByLabel("Título da nova oportunidade").count()) === 0, "the side panel lists the new task, no opportunity form");
 // The section buttons jump inside the panel; it stays open from one conversation to the next.
-await side.getByRole("navigation", { name: "Seções do painel" }).getByRole("button", { name: "Histórico" }).click();
+await sidePanel.getByRole("navigation", { name: "Seções do painel" }).getByRole("button", { name: "Histórico" }).click();
 await g.waitForTimeout(600);
-ok(await side.getByLabel("Nova nota").isVisible(), "Histórico jumps to the notes");
+ok(await sidePanel.getByLabel("Nova nota").isVisible(), "Histórico jumps to the notes");
+await go(g, "Conversas");
 await list.getByRole("button", { name: /Bruno Souza/ }).click();
 await g.getByRole("region", { name: "Contato Bruno Souza" }).getByRole("region", { name: "Painel do contato" }).waitFor();
 ok(true, "the side panel stays open on the next conversation");
 await g.keyboard.press("Escape");
 await g.getByRole("region", { name: "Contato Bruno Souza" }).getByRole("region", { name: "Painel do contato" }).waitFor({ state: "detached" });
 ok(true, "Escape closes it");
-await list.getByRole("button", { name: /Eva Prado/ }).click();
-await panel.waitFor();
 
 // ---- filter: meus atendimentos ----
 await list.getByLabel("Filtrar por atendimento").selectOption("mine");
@@ -136,10 +173,11 @@ ok(await list.getByRole("button", { name: /Eva Prado/ }).isVisible(), "filter: m
 // ---- phone + dark (a real phone: touch only) ----
 const { page: p } = await login(browser, "vitor", { width: 390, height: 844, dark: true, mobile: true, errors });
 await p.getByRole("button", { name: "Abrir menu" }).click();
-await go(p, "Conversas");
-await p.getByRole("region", { name: "Conversas" }).getByRole("button", { name: /Eva Prado/ }).waitFor();
-ok((await p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0, "Conversas: no horizontal scroll on the phone");
-await p.getByRole("region", { name: "Conversas" }).getByRole("button", { name: /Eva Prado/ }).click();
+await go(p, "Atendimento");
+const phoneList = p.getByRole("region", { name: "Tela de atendimento" });
+await phoneList.getByRole("button", { name: /Eva Prado/ }).waitFor();
+ok((await p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0, "Atendimento: no horizontal scroll on the phone");
+await phoneList.getByRole("button", { name: /Eva Prado/ }).click();
 const phonePanel = p.getByRole("dialog", { name: "Contato Eva Prado" });
 await phonePanel.getByLabel("Mensagem", { exact: true }).waitFor();
 await p.waitForTimeout(300);
@@ -155,7 +193,7 @@ await shot(p, "conversa-painel-lateral-celular-escuro");
 await phoneSide.getByRole("button", { name: "Fechar painel do contato" }).click();
 await phoneSide.waitFor({ state: "detached" });
 // On a phone's keyboard there's no Shift: Enter breaks the line and the Enviar button sends.
-const phoneBox = p.getByRole("dialog", { name: "Contato Eva Prado" }).getByLabel("Mensagem", { exact: true });
+const phoneBox = phonePanel.getByLabel("Mensagem", { exact: true });
 const beforePhone = await outbound();
 await phoneBox.fill("Linha um");
 await phoneBox.press("Enter");

@@ -10,6 +10,7 @@ import { DbConfigError } from "./db";
 import { CrmInputError } from "./crm";
 import { CrmConflictError, CrmDuplicateError, CrmForbiddenError, CrmNotFoundError } from "./crm-core";
 import { crmSessionFor, type CrmSession } from "./crm-access";
+import { isAtendimentoRoute } from "./crm-permissions";
 import { WhatsAppApiError, WhatsAppConfigError } from "./whatsapp";
 import { InvalidUsernameError, UsernameTakenError } from "./username-registry";
 import { isRateLimited } from "./rate-limit";
@@ -24,6 +25,10 @@ export async function crmActorFromRequest(req: NextRequest): Promise<CrmSession 
   if (scope.kind !== "staff") return NextResponse.json({ error: "O CRM é exclusivo da equipe Legado." }, { status: 403 });
   const session = await crmSessionFor(scope.userId, scope.userName, scope.role);
   if (!session) return NextResponse.json({ error: "Seu perfil não tem acesso ao CRM." }, { status: 403 });
+  // Only the Atendimento (dez/2026): every route of the Central is closed, whatever it would check next.
+  if (!session.caps.useCentral && !isAtendimentoRoute(req.method, req.nextUrl.pathname)) {
+    return NextResponse.json({ error: "Seu acesso é só ao Atendimento." }, { status: 403 });
+  }
   return { ...session, intelligenceAccountIds: resolveAllowedAccountIds(scope) };
 }
 

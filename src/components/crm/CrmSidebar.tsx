@@ -7,6 +7,7 @@ import { LegadoLockup, Mascot, type MascotName } from "./crm-brand";
 import { initials } from "./crm-format";
 
 export type CrmView =
+  | "atendimento"
   | "dashboard"
   | "board"
   | "conversations"
@@ -29,6 +30,7 @@ export type CrmView =
 
 /** Menu groups (especificação v1.0): a group shows only when it has a section this profile can open. */
 export const CRM_GROUPS = [
+  { id: "atendimento", label: "Atendimento" },
   { id: "visao", label: "Visão geral" },
   { id: "comercial", label: "Comercial" },
   { id: "operacao", label: "Operação" },
@@ -40,6 +42,15 @@ export type CrmGroup = (typeof CRM_GROUPS)[number]["id"];
 
 /** Every CRM section: the menu label, a one-line hint, what the page is for, and a practical tip. */
 export const CRM_SECTIONS: { id: CrmView; group: CrmGroup; label: string; hint: string; description: string; tip: string; mascot: MascotName }[] = [
+  {
+    group: "atendimento",
+    id: "atendimento",
+    label: "Atendimento",
+    hint: "Responder os contatos",
+    description: "Seus contatos e a fila de quem escreveu e ainda não tem ninguém atendendo. É aqui que se conversa com o cliente.",
+    tip: "Na Fila, abra a conversa e clique em Assumir: ela passa para Meus. O ícone no canto da conversa abre o painel do contato.",
+    mascot: "legacyHello",
+  },
   {
     group: "visao",
     id: "dashboard",
@@ -89,8 +100,8 @@ export const CRM_SECTIONS: { id: CrmView; group: CrmGroup; label: string; hint: 
     group: "comercial",
     id: "conversations",
     label: "Conversas",
-    hint: "Mensagens do WhatsApp",
-    description: "Todas as conversas do WhatsApp, da mais recente para a mais antiga, com a etapa de cada lead no funil.",
+    hint: "Acompanhar o WhatsApp",
+    description: "Todas as conversas do WhatsApp para acompanhar: quem atende, a etapa no funil e o que foi feito. Para responder, use o Atendimento.",
     tip: "Depois da última mensagem do lead você tem 24h para responder livremente. Fora disso, só com modelo aprovado.",
     mascot: "legacyHello",
   },
@@ -214,6 +225,9 @@ export const CRM_SECTIONS: { id: CrmView; group: CrmGroup; label: string; hint: 
 ];
 
 const ICONS: Record<CrmView, React.ReactNode> = {
+  atendimento: (
+    <path d="M12 2.5a8.5 8.5 0 0 0-8.5 8.5v4.5A2.5 2.5 0 0 0 6 18h2v-7H5.6a6.5 6.5 0 0 1 12.8 0H16v7h2.3a6.5 6.5 0 0 1-5.3 2.9V19h-2v4h2a8.5 8.5 0 0 0 7.4-4.3A2.5 2.5 0 0 0 20.5 16v-5A8.5 8.5 0 0 0 12 2.5Z" />
+  ),
   automations: <path d="M13 2 4 14h6l-1 8 9-12h-6l1-8Z" />,
   audit: <path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5l-8-3Zm-1 13.6-3.3-3.3 1.4-1.4 1.9 1.9 4.9-4.9 1.4 1.4-6.3 6.3Z" />,
   dashboard: <path d="M4 13h4v7H4v-7Zm6-9h4v16h-4V4Zm6 6h4v10h-4V10Z" />,
@@ -332,6 +346,8 @@ function SidebarContent({
                   onClick={() => onSelect(s.id)}
                   aria-current={isActive ? "page" : undefined}
                   title={collapsed ? `${s.label} · ${s.hint}` : undefined}
+                  // As icons only, the name is the section (the badge alone would become the name).
+                  aria-label={collapsed ? `${s.label}${badge > 0 ? `, ${badge} pendente${badge === 1 ? "" : "s"}` : ""}` : undefined}
                   className={`relative w-full flex items-center gap-3 rounded-xl text-left transition-colors duration-200 ${
                     collapsed ? "justify-center px-0 py-2.5" : "px-3 py-2"
                   } ${isActive ? "shadow-[0_8px_22px_-6px_rgba(0,0,0,0.35)]" : "text-crm-header-dim hover:bg-white/[0.06] hover:text-crm-header-text"}`}
@@ -432,14 +448,16 @@ function SidebarContent({
 /** Left menu: fixed on desktop (collapsible to icons), a drawer on phones. */
 export default function CrmSidebar(props: SidebarProps) {
   const { mobileOpen, onCloseMobile, onSelect, ...rest } = props;
+  // The Atendimento needs the width for the conversation: the menu stays as icons there.
+  const iconsOnly = props.collapsed || props.active === "atendimento";
   return (
     <>
       <aside
         className={`hidden lg:flex lg:flex-col shrink-0 sticky top-0 h-dvh bg-crm-header text-crm-header-text border-r border-white/[0.06] transition-[width] duration-200 ${
-          props.collapsed ? "w-[76px]" : "w-64"
+          iconsOnly ? "w-[76px]" : "w-64"
         }`}
       >
-        <SidebarContent {...rest} onSelect={onSelect} showCollapseToggle />
+        <SidebarContent {...rest} collapsed={iconsOnly} onSelect={onSelect} showCollapseToggle={props.active !== "atendimento"} />
       </aside>
 
       {mobileOpen && (

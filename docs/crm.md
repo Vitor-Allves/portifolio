@@ -215,8 +215,30 @@ WhatsApp está em [`whatsapp-crm-setup.md`](./whatsapp-crm-setup.md).
 ### Regras que o sistema garante
 
 - **Perfis do CRM** (coluna `internal_users.crm_role`, separada do perfil do
-  Intelligence): Administrador, Gestor, Comercial, Marketing ou Sem acesso.
-  O servidor confere o perfil em toda rota; a tela só esconde o que não pode.
+  Intelligence): Administrador, Gestor, Comercial, Marketing, Atendente ou
+  Sem acesso. O servidor confere o perfil em toda rota; a tela só esconde o
+  que não pode.
+- **Central e Atendimento (dez/2026).**
+  - **Central:** Painel, funil, contatos, conversas, campanhas, clientes,
+    relatórios. Lá as conversas só são acompanhadas.
+  - **Atendimento:** onde se responde. Tem "Meus" (o que a pessoa atende ou é
+    responsável) e a "Fila" (quem escreveu, sem responsável e sem ninguém
+    atendendo).
+  - **Permissão "Entrar na Central"** (`useCentral`):
+    - todos os perfis têm, menos o Atendente;
+    - o Administrador sempre tem;
+    - vira exceção nos dois sentidos.
+  - **Sem a Central, o servidor recusa (403) toda rota que não for do
+    Atendimento.** A lista fica em `isAtendimentoRoute`, em
+    `crm-permissions.ts`, e é conferida em `crmActorFromRequest`, antes de
+    qualquer outra checagem.
+  - **Atendente:**
+    - pode: conversar, assumir da fila, etiquetar, escrever notas e tarefas,
+      editar os dados do contato e encerrar com tabulação (inclusive fechando
+      a oportunidade aberta pelo "Encerrar atendimento");
+    - não pode: arquivar, importar, exportar, campanhas, clientes, IA ou
+      relatórios;
+    - vê só os próprios leads e os sem responsável.
 
   | | Administrador | Gestor | Comercial | Marketing |
   |---|---|---|---|---|
@@ -603,6 +625,46 @@ WhatsApp está em [`whatsapp-crm-setup.md`](./whatsapp-crm-setup.md).
    trabalhados ficam e são informados.
 
 ## Registro de alterações
+
+### Central e Atendimento, e o perfil Atendente
+
+Pedido do Vitor (dez/2026): separar o CRM em duas telas, e ter pessoas com
+acesso só à de conversar. Nenhuma mudança no banco: `crm_role` ganhou o
+valor `atendente` (a coluna é texto livre) e as exceções de permissão ganharam
+`useCentral`.
+
+- **Central:** tudo o que já existia.
+  - Em Conversas, no Funil e em Contatos a conversa é só acompanhada: não tem
+    caixa de mensagem.
+  - Abrir a conversa ali não zera o "não lida" (`GET
+    /api/crm/contacts/[id]/?peek=1`), porque quem atende ainda não leu.
+  - O botão **Responder no Atendimento** abre a mesma conversa na outra tela.
+- **Atendimento** (menu e chave "Central | Atendimento" no topo):
+  - lista à esquerda com **Meus** (quem a pessoa atende ou de quem é
+    responsável) e a **Fila** (sem responsável e sem ninguém atendendo);
+  - conversa completa no meio, com o painel do contato no ícone;
+  - a linha abaixo do cabeçalho tem **Assumir**: a conversa sai da fila e vai
+    para Meus;
+  - os contadores das abas vêm de `GET /api/crm/conversations/?scope=mine|queue&counts=1`;
+  - o menu fica só com ícones, para a conversa ter espaço.
+- **Para onde vão os avisos:**
+  - os pop-ups de mensagem nova abrem a conversa no Atendimento;
+  - quem só tem o Atendimento abre todo contato lá (sino, avisos).
+- **Perfil Atendente** (Usuários e permissões):
+  - entra direto no Atendimento, sem a Central, sem "+ Novo contato" e sem o
+    Resumo (IA);
+  - o servidor recusa as rotas da Central com "Seu acesso é só ao
+    Atendimento.";
+  - as permissões estão em "Regras que o sistema garante".
+- **Exceções:**
+  - dá para liberar a Central para um Atendente;
+  - dá para tirar a Central de um Gestor ou Comercial: ele passa a ver só o
+    Atendimento e perde as ferramentas da Central (exportar, campanhas,
+    clientes, relatórios...);
+  - o Administrador nunca perde a Central.
+- **Testes:** `atendimento-api` e `atendimento-e2e`. Também foram ajustados
+  `conversations-e2e`, `whatsapp-web-e2e`, `scheduled-messages-e2e`, `ending`,
+  `security-e2e` e `payments`.
 
 ### Conversas: painel lateral do contato
 

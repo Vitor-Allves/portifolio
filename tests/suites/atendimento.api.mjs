@@ -1,0 +1,111 @@
+// Central x Atendimento (asked by Vitor, dez/2026) through the API, on base +
+// campaign fixtures:
+// - the Atendente profile and the "Entrar na Central" permission (pure rules);
+// - without the Central the server closes every route but the Atendimento's;
+// - the Atendente works only their own leads and the queue: send, assume,
+//   tag, note, task, edit the contact, end with the tabulação;
+// - "Meus" / "Fila" and the tabs' badges;
+// - the Central reads a conversation without clearing its unread count (?peek=1);
+// - exceptions: Central granted to an Atendente, taken from a Gestor; an
+//   Administrador always keeps it.
+// Runs under tsx so the pure permission rules can be imported.
+import { BASE, closeDb, inbound, launchBrowser, login, ok, sql } from "../lib/helpers.mjs";
+import { effectiveCapabilities, isAtendimentoRoute } from "../../src/lib/crm-permissions.ts";
+
+// ---- pure rules ----
+const at = effectiveCapabilities("atendente", {});
+ok(!at.useCentral && at.sendWhatsApp && at.editContacts && at.editPipeline && !at.seeAllLeads, "Atendente: no Central; sends, edits the contact, tasks and tabulação; only their own leads");
+ok(!at.archiveContacts && !at.importContacts && !at.exportContacts && !at.editCampaigns && !at.viewClients && !at.useAi && !at.assignAnyOwner, "…nothing of the Central's screens");
+for (const role of ["administrador", "gestor", "comercial", "marketing"]) ok(effectiveCapabilities(role, {}).useCentral, `${role}: the Central, as before`);
+const gestorOnlyAtendimento = effectiveCapabilities("gestor", { useCentral: false });
+ok(!gestorOnlyAtendimento.useCentral && !gestorOnlyAtendimento.exportContacts && !gestorOnlyAtendimento.sendCampaigns && gestorOnlyAtendimento.sendWhatsApp, "a Gestor without the Central keeps answering, loses the Central's tools");
+ok(effectiveCapabilities("administrador", { useCentral: false }).useCentral, "an Administrador always keeps the Central (Usuários e permissões is there)");
+ok(effectiveCapabilities("atendente", { useCentral: true }).useCentral, "the Central can be granted to an Atendente");
+ok(
+  isAtendimentoRoute("GET", "/api/crm/conversations/") &&
+    isAtendimentoRoute("POST", "/api/crm/contacts/c1/messages/") &&
+    isAtendimentoRoute("POST", "/api/crm/contacts/c1/messages/file/") &&
+    isAtendimentoRoute("PATCH", "/api/crm/contacts/c1/") &&
+    isAtendimentoRoute("POST", "/api/crm/contacts/c1/ending/") &&
+    isAtendimentoRoute("GET", "/api/crm/alerts/messages/"),
+  "the Atendimento's routes are open"
+);
+ok(
+  !isAtendimentoRoute("GET", "/api/crm/contacts/") &&
+    !isAtendimentoRoute("POST", "/api/crm/conversations/") &&
+    !isAtendimentoRoute("GET", "/api/crm/dashboard/") &&
+    !isAtendimentoRoute("GET", "/api/crm/contacts/c1/lgpd/") &&
+    !isAtendimentoRoute("POST", "/api/crm/contacts/import/") &&
+    !isAtendimentoRoute("POST", "/api/crm/contacts/assign/") &&
+    !isAtendimentoRoute("GET", "/api/crm/contacts/export/") &&
+    !isAtendimentoRoute("GET", "/api/crm/deals/") &&
+    !isAtendimentoRoute("GET", "/api/crm/team/"),
+  "…the Central's are not (lists, imports, exports, assigning, Painel, LGPD, team)"
+);
+
+const browser = await launchBrowser();
+const json = async (r) => ({ status: r.status(), body: await r.json().catch(() => null) });
+// João becomes an Atendente.
+await sql(`UPDATE internal_users SET crm_role = 'atendente' WHERE id = 'u-joao'`);
+const { api: joao } = await login(browser, "joao", { open: false });
+const { api: vitor } = await login(browser, "vitor", { open: false });
+const { api: admin } = await login(browser, "admin", { open: false });
+const get = async (who, path) => json(await who.get(`${BASE}${path}`));
+const send = async (who, method, path, data) => json(await who.fetch(`${BASE}${path}`, { method, data }));
+
+// ---- the Central is closed for the Atendente ----
+for (const path of ["/api/crm/dashboard/", "/api/crm/deals/", "/api/crm/contacts/?page=1", "/api/crm/campaigns/", "/api/crm/clients/", "/api/crm/team/", "/api/crm/audit/", "/api/crm/productivity/", "/api/crm/finance/"]) {
+  const r = await get(joao, path);
+  ok(r.status === 403 && r.body?.error === "Seu acesso é só ao Atendimento.", `Atendente: ${path} is closed (${r.status})`);
+}
+ok((await send(joao, "POST", "/api/crm/contacts/", { name: "Novo", phone: "15999990000" })).status === 403, "…and so is creating contacts");
+ok((await get(joao, "/api/crm/contacts/export/")).status === 403, "…exporting contacts (a fixed route beside a contact's id)");
+ok((await get(joao, "/api/crm/catalog/")).status === 200 && (await get(joao, "/api/crm/templates/")).status !== 403, "the page's own needs stay open (catalog, templates)");
+
+// ---- Meus and the Fila ----
+ok((await inbound("5515990000002", "Bom dia, João", "Bruno")) === 200, "Bruno (João's) writes");
+ok((await inbound("5515990000005", "Oi! Quero saber dos planos", "Eva")) === 200, "Eva (nobody's) writes");
+ok((await inbound("5515990000001", "Vitor, tudo certo?", "Ana")) === 200, "Ana (Vitor's) writes");
+const ids = async (who, scope) => (await get(who, `/api/crm/conversations/?scope=${scope}&counts=1`)).body;
+let mine = await ids(joao, "mine");
+let queue = await ids(joao, "queue");
+ok(mine.rows.map((c) => c.id).join() === "c2", `João's Meus: Bruno only (${mine.rows.map((c) => c.id)})`);
+ok(queue.rows.map((c) => c.id).join() === "c5", `the Fila: Eva only, nobody's (${queue.rows.map((c) => c.id)})`);
+ok(mine.counts.mineUnread === 1 && queue.counts.queue === 1, `the tabs' badges (${JSON.stringify(mine.counts)})`);
+ok((await get(joao, "/api/crm/contacts/c1/")).status === 404, "Ana is Vitor's: the Atendente doesn't even see her");
+ok((await get(joao, "/api/crm/conversations/")).body.rows.every((c) => c.id !== "c1"), "…nor in any list");
+
+// ---- the Central follows without reading for the one who answers ----
+ok((await get(vitor, "/api/crm/contacts/c5/?peek=1")).status === 200, "Vitor follows Eva in the Central");
+ok(Number(await sql(`SELECT unread_count FROM crm_contacts WHERE id = 'c5'`)) === 1, "…and her message stays unread (?peek=1)");
+ok((await get(vitor, "/api/crm/contacts/c5/")).status === 200 && Number(await sql(`SELECT unread_count FROM crm_contacts WHERE id = 'c5'`)) === 0, "opening it to answer reads it");
+
+// ---- the Atendente works: assume, send, tag, note, task, data, tabulação ----
+ok((await send(joao, "POST", "/api/crm/contacts/c5/attendance/", { action: "assume" })).status === 200, "João takes Eva from the Fila");
+mine = await ids(joao, "mine");
+queue = await ids(joao, "queue");
+ok(mine.rows.map((c) => c.id).sort().join() === "c2,c5" && queue.rows.length === 0, "…she moves to his Meus; the Fila is empty");
+ok((await ids(vitor, "queue")).rows.length === 0, "…for everyone");
+ok((await send(joao, "POST", "/api/crm/contacts/c5/messages/", { kind: "text", body: "Oi Eva! Posso te mandar os planos?" })).status === 200, "João answers Eva");
+const tag = await sql(`SELECT id FROM crm_tags WHERE category = 'atendimento' ORDER BY sort LIMIT 1`);
+ok((await send(joao, "POST", "/api/crm/contacts/c5/tags/", { tagId: tag })).status === 200, "…tags her");
+ok((await send(joao, "POST", "/api/crm/contacts/c5/notes/", { text: "Quer os planos de tráfego" })).status === 201, "…writes a note");
+ok((await send(joao, "PATCH", "/api/crm/contacts/c5/", { city: "Sorocaba" })).status === 200 && (await sql(`SELECT city FROM crm_contacts WHERE id = 'c5'`)) === "Sorocaba", "…edits her data");
+ok((await send(joao, "POST", "/api/crm/tasks/", { contactId: "c5", title: "Mandar os planos", dueDate: "2027-01-05" })).status === 201, "…creates a task");
+ok((await send(joao, "POST", "/api/crm/contacts/c2/ending/", { group: "sem_conversao", reason: "sem_resposta", note: "Não respondeu mais" })).status === 200, "…and ends Bruno's with the tabulação");
+ok((await send(joao, "PATCH", "/api/crm/contacts/c5/", { archived: true })).status === 403, "archiving isn't an Atendente's");
+ok((await get(joao, "/api/crm/contacts/c5/lgpd/")).status === 403, "…nor the LGPD tools");
+
+// ---- exceptions on the Usuários e permissões screen ----
+ok((await send(admin, "PATCH", "/api/crm/team/u-joao/", { permissions: { useCentral: true } })).status === 200, "the Administrador grants the Central to João");
+ok((await get(joao, "/api/crm/deals/")).status === 200, "…and the funnel opens for him");
+ok((await send(admin, "PATCH", "/api/crm/team/u-joao/", { permissions: {} })).status === 200 && (await get(joao, "/api/crm/deals/")).status === 403, "back to the profile: closed again");
+ok((await send(admin, "PATCH", "/api/crm/team/u-vitor/", { permissions: { useCentral: false } })).status === 200, "Vitor (Gestor) loses the Central");
+ok((await get(vitor, "/api/crm/deals/")).status === 403 && (await get(vitor, "/api/crm/conversations/?scope=mine")).status === 200, "…only the Atendimento for him now");
+await send(admin, "PATCH", "/api/crm/team/u-vitor/", { permissions: {} });
+const roster = (await get(admin, "/api/crm/team/")).body.team;
+ok(roster.find((m) => m.id === "u-joao")?.access === "atendente" && roster.find((m) => m.id === "u-joao")?.caps?.useCentral === false, "the team list shows João as Atendente, without the Central");
+
+await browser.close();
+await closeDb();
+console.log("ATENDIMENTO API PASSED");

@@ -90,6 +90,7 @@ const DENIED: Record<keyof CrmCapabilities, string> = {
   manageGoals: "Só Administrador e Gestor definem as metas.",
   linkIntelligence: "Só Administrador e Gestor ligam clientes ao Intelligence.",
   useAi: "Seu perfil não usa o assistente de IA.",
+  useCentral: "Seu acesso é só ao Atendimento.",
 };
 
 export function requireCap(s: CrmSession, cap: keyof CrmCapabilities): void {

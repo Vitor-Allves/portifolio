@@ -25,8 +25,10 @@ ok((await inbound("5515990000005", "Oi! Vocês fazem tráfego no Google? Veja ht
 const evaWa = await sql(`SELECT wa_message_id FROM crm_messages WHERE contact_id = 'c5' AND direction = 'in' ORDER BY created_at DESC LIMIT 1`);
 
 const { page: g } = await login(browser, "vitor", { errors });
-await go(g, "Conversas");
-await g.getByRole("region", { name: "Conversas" }).getByRole("button", { name: /Eva Prado/ }).click();
+// Answering happens in the Atendimento (dez/2026): Eva is nobody's and nobody attends her, so she's in the Fila.
+await go(g, "Atendimento");
+await g.getByRole("region", { name: "Tela de atendimento" }).getByRole("button", { name: /^Fila/ }).click();
+await g.getByRole("region", { name: "Tela de atendimento" }).getByRole("button", { name: /Eva Prado/ }).click();
 const panel = g.getByRole("region", { name: "Contato Eva Prado" });
 const box = panel.getByLabel("Mensagem", { exact: true });
 await box.waitFor();
@@ -136,8 +138,8 @@ await shot(g, "whatsapp-web-janela-fechada");
 await sql(`UPDATE crm_contacts SET last_inbound_at = now() WHERE id = 'c5'`);
 const { page: m } = await login(browser, "vitor", { width: 390, height: 844, mobile: true, errors });
 await m.getByRole("button", { name: "Abrir menu" }).click();
-await go(m, "Conversas");
-await m.getByRole("region", { name: "Conversas" }).getByRole("button", { name: /Eva Prado/ }).click();
+await go(m, "Atendimento");
+await m.getByRole("region", { name: "Tela de atendimento" }).getByRole("button", { name: /Eva Prado/ }).click();
 const mp = m.getByRole("dialog", { name: "Contato Eva Prado" });
 await mp.getByRole("button", { name: "Gravar áudio" }).waitFor();
 ok((await m.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)), "phone: no sideways scroll");

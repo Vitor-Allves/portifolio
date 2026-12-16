@@ -40,7 +40,9 @@ const { page: g, api } = await open("vitor");
 await g.getByRole("heading", { level: 1, name: "Painel" }).waitFor();
 ok(true, "the CRM opens on the Painel");
 const nav = g.getByRole("navigation", { name: "Seções do CRM" });
-ok((await nav.getByRole("button").first().textContent()).startsWith("Painel"), "Painel is the first menu item");
+// Since dez/2026 the menu starts with the Atendimento; the Central starts with the Painel.
+ok((await nav.getByRole("button").first().textContent()).startsWith("Atendimento"), "the menu starts with the Atendimento");
+ok((await nav.getByRole("group", { name: "Visão geral" }).getByRole("button").first().textContent()).startsWith("Painel"), "…and the Central with the Painel");
 ok((await api.get(`${BASE}/api/crm/dashboard/?from=2026-10-31&to=2026-10-01`)).status() === 400, "inverted period refused");
 await october(g);
 const val = async (label) => (await tile(g, label).locator("span").nth(1).textContent()).trim();
