@@ -604,6 +604,20 @@ WhatsApp está em [`whatsapp-crm-setup.md`](./whatsapp-crm-setup.md).
 
 ## Registro de alterações
 
+### Botão "Não quero" como saída na prospecção fria
+
+O modelo aprovado pela Meta para a prospecção (`prospeccao_15_12_imagem`) tem
+os botões **"Quero receber"** e **"Não quero"**. Agora:
+
+- Um modelo com botão de resposta rápida **"Não quero"** (ou "Não tenho
+  interesse") vale como botão de saída para a prospecção fria, além de "Não
+  quero receber", "Sair" e os demais.
+- Tocar no botão **"Não quero"** de um modelo descadastra o contato das
+  campanhas, com a mesma confirmação do "SAIR". **Digitar** "não quero" numa
+  conversa continua sendo só uma resposta: não descadastra ninguém.
+- Também passam a valer como saída, digitados ou tocados: "Parar de receber",
+  "Parar promoções" (o botão pronto da Meta) e "Sair da lista".
+
 ### Conversas como no WhatsApp Web (schema v36)
 
 Pedido do Vitor (dez/2026): "as funcionalidades do WhatsApp normal, do

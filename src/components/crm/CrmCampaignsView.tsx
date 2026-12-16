@@ -376,7 +376,7 @@ function CampaignEditor({
     if (params.slice(0, paramCount).some((p) => p.source !== "first_name" && p.source !== "name" && !p.text.trim())) out.push("os textos dos campos");
     if (needsImage && !headerImage) out.push("a imagem do topo");
     if (meta?.header === "other") out.push("um modelo que o CRM consiga enviar");
-    if (coldOutreach && meta && !meta.optOutButton) out.push("um modelo com o botão “Não quero receber”");
+    if (coldOutreach && meta && !meta.optOutButton) out.push("um modelo com botão de saída (“Não quero receber”, “Não quero” ou “Sair”)");
     return out;
   }, [name, template, params, paramCount, needsImage, headerImage, meta, coldOutreach]);
 
@@ -558,7 +558,7 @@ function CampaignEditor({
                 </label>
                 <p id="cold-outreach-help" className="mt-1 text-[12px] text-crm-dim leading-relaxed">
                   Envia também para quem não tem consentimento registrado (contatos de prospecção). Continua pulando quem pediu para sair, os arquivados e quem
-                  não tem telefone. O modelo precisa ter o botão <strong className="text-crm-text">“Não quero receber”</strong>, e quem tocar nele sai da lista na
+                  não tem telefone. O modelo precisa ter um botão de saída (<strong className="text-crm-text">“Não quero receber”</strong>, “Não quero” ou “Sair”), e quem tocar nele sai da lista na
                   hora. Denúncias derrubam a qualidade do número: comece com um grupo pequeno.
                   {!canSend && " Só Administrador e Gestor mudam esta opção."}
                 </p>
@@ -600,7 +600,7 @@ function CampaignEditor({
                   <p className={`${CRM_ALERT} mt-2`}>Este modelo tem no topo um vídeo, documento ou texto com variável, que o CRM ainda não envia. Escolha outro modelo.</p>
                 )}
                 {coldOutreach && meta && !meta.optOutButton && (
-                  <p className={`${CRM_ALERT} mt-2`}>Na prospecção fria, o modelo precisa ter um botão de resposta rápida “Não quero receber”. Escolha outro modelo.</p>
+                  <p className={`${CRM_ALERT} mt-2`}>Na prospecção fria, o modelo precisa ter um botão de resposta rápida para sair (“Não quero receber”, “Não quero” ou “Sair”). Escolha outro modelo.</p>
                 )}
                 {needsImage && (
                   <label className="mt-3 block">

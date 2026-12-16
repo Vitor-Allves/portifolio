@@ -365,9 +365,9 @@ export async function startCampaign(
     }
     // Cold prospecting: whoever receives it must be able to leave with one tap.
     if (k.cold_outreach) {
-      if (!t) throw new CrmInputError("Não deu para conferir na Meta se o modelo tem o botão “Não quero receber”. Tente de novo em instantes.");
+      if (!t) throw new CrmInputError("Não deu para conferir na Meta se o modelo tem o botão de saída. Tente de novo em instantes.");
       if (!t.optOutButton) {
-        throw new CrmInputError("Na prospecção fria, o modelo precisa ter um botão de resposta rápida “Não quero receber”. Escolha outro modelo.");
+        throw new CrmInputError("Na prospecção fria, o modelo precisa ter um botão de resposta rápida para sair (“Não quero receber”, “Não quero” ou “Sair”). Escolha outro modelo.");
       }
     }
     const params = k.params ?? [];

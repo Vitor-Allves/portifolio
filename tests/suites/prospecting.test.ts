@@ -4,7 +4,7 @@
 // {{2}}") and the "Estudo exclusivo" image says the same short name. Pure:
 // no database, no server.
 import assert from "node:assert/strict";
-import { resolveParams, shortCompanyName } from "../../src/lib/crm-campaign-rules";
+import { isOptOutButtonText, isOptOutText, resolveParams, shortCompanyName } from "../../src/lib/crm-campaign-rules";
 import { prospectCardText } from "../../src/lib/crm-prospect-card";
 
 const cases: [string, string][] = [
@@ -72,3 +72,10 @@ assert.deepEqual(
 assert.deepEqual(r.unmatched, ["0004 - Empresa que não existe.png", "0006 - So.png", "0010 - MadeiraMadeira - Loja de Móveis.png"]);
 console.log("ok - repeated names in number order, a cut-short name finds its contact, extras and strangers are listed");
 console.log("contact images unit: all checks passed");
+
+// ---- the way out: typed opt-outs, and the template's "Não quero" button ----
+for (const t of ["SAIR", "Não quero receber", "parar promoções", "Sair da lista"]) assert.ok(isOptOutText(t) && isOptOutButtonText(t), `opt-out: ${t}`);
+assert.ok(isOptOutButtonText("Não quero") && isOptOutButtonText("NÃO QUERO!"), "a \"Não quero\" button unsubscribes");
+assert.ok(!isOptOutText("Não quero") && !isOptOutText("não quero agora, obrigado"), "typed \"não quero\" is an answer, not an unsubscribe");
+assert.ok(!isOptOutButtonText("Quero receber") && !isOptOutButtonText("Agora não"), "\"Quero receber\" and \"Agora não\" keep the contact");
+console.log("ok - opt-out texts: typed vs. tapped");

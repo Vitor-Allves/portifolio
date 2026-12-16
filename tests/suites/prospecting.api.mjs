@@ -3,7 +3,7 @@
 // cold prospecting on, who it reaches (consent ignored, opt-out/archived/no
 // phone never), the unsubscribe-button rule, templates with an image on top,
 // and the per-contact image Meta fetches by link (key + recipient only).
-import { BASE, closeDb, fakeGraphSent as sent, inbound, launchBrowser, loginRequest, ok, sql } from "../lib/helpers.mjs";
+import { BASE, closeDb, fakeGraphSent as sent, inbound, launchBrowser, loginRequest, ok, sql, webhook } from "../lib/helpers.mjs";
 
 const browser = await launchBrowser();
 async function login(username) {
@@ -49,6 +49,7 @@ const templates = (await json(await gestor.get(`${BASE}/api/crm/templates/`))).b
 const byName = Object.fromEntries(templates.map((t) => [t.name, t]));
 ok(byName.prospeccao_estudo_img.header === "image" && byName.prospeccao_estudo_img.optOutButton === true, "image template: image on top + unsubscribe button");
 ok(byName.promo_novembro.header === "none" && byName.promo_novembro.optOutButton === false, "promo: no header, no button (SAIR only in the text)");
+ok(byName.prospeccao_15_12_imagem.header === "image" && byName.prospeccao_15_12_imagem.optOutButton === true, "Vitor's template: \"Quero receber\" / \"Não quero\" — \"Não quero\" is the way out");
 ok(byName.video_topo.header === "other", "a video on top is something the CRM can't send yet");
 
 // ---- only Administrador/Gestor turn it on ----
@@ -137,6 +138,22 @@ const warmRun = await json(await gestor.post(`${BASE}/api/crm/campaigns/`, { dat
 const warmStart = await json(await gestor.post(`${BASE}/api/crm/campaigns/${warmRun.body.id}/send/`, { data: { action: "start" } }));
 ok(warmStart.status === 200 && warmStart.body.recipients === warm.eligible, "not cold: only who gave consent");
 ok((await sql(`SELECT count(*) FROM crm_campaign_recipients WHERE campaign_id = $1 AND skip_reason = 'sem_consentimento'`, [warmRun.body.id])) === "2", "…the other 2 skipped for no consent");
+
+// ---- "Não quero": a tapped button unsubscribes; typed in a conversation, it's just an answer ----
+const tap = (from, text) =>
+  webhook({
+    contacts: [{ wa_id: from, profile: { name: "x" } }],
+    messages: [{ from, id: `wamid.btn.${Date.now()}.${from}`, timestamp: String(Math.floor(Date.now() / 1000)), type: "button", button: { text, payload: text } }],
+  });
+const optedOut = (id) => sql(`SELECT (opted_out_at IS NOT NULL)::text FROM crm_contacts WHERE id = $1`, [id]);
+ok((await optedOut("c3")) === "false" && (await optedOut("c4")) === "false", "Carla and Davi start subscribed");
+const confirmations = () => sent().filter((x) => x.text?.startsWith("Pronto, você não vai mais receber")).length;
+const conf0 = confirmations();
+ok((await inbound("5515990000004", "Não quero")) === 200 && (await optedOut("c4")) === "false", "Davi types \"Não quero\" in a conversation: still subscribed");
+ok((await tap("5515990000003", "Não quero")) === 200 && (await optedOut("c3")) === "true", "Carla taps the template's \"Não quero\": unsubscribed");
+ok(confirmations() === conf0 + 1, "…and gets the confirmation");
+const anaBefore = await optedOut("c1");
+ok((await tap("5515990000001", "Quero receber")) === 200 && (await optedOut("c1")) === anaBefore && confirmations() === conf0 + 1, "\"Quero receber\" never unsubscribes");
 
 await browser.close();
 await closeDb();

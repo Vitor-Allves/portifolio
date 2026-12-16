@@ -180,6 +180,19 @@ const TEMPLATES = [
       },
     ],
   },
+  // The one Meta approved for Vitor (dez/2026): "Quero receber" / "Não quero".
+  {
+    name: "prospeccao_15_12_imagem",
+    language: "pt_BR",
+    status: "APPROVED",
+    category: "MARKETING",
+    components: [
+      { type: "HEADER", format: "IMAGE", example: { header_handle: ["https://example.invalid/sample.png"] } },
+      { type: "BODY", text: "Olá, {{1}}! Aqui é o Vitor, da Legado Enterprise, empresa especializada em tráfego pago. Posso te enviar?" },
+      { type: "FOOTER", text: "Legado Enterprise" },
+      { type: "BUTTONS", buttons: [{ type: "QUICK_REPLY", text: "Quero receber" }, { type: "QUICK_REPLY", text: "Não quero" }] },
+    ],
+  },
   { name: "video_topo", language: "pt_BR", status: "APPROVED", category: "MARKETING", components: [{ type: "HEADER", format: "VIDEO" }, { type: "BODY", text: "Veja o vídeo." }] },
 ];
 
