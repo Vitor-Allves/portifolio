@@ -3,7 +3,7 @@
 //   attending it; a lead with neither, everyone who answers on WhatsApp
 //   (not Marketing); our own messages and old ones (a late redelivery) never;
 // - on the screen: "Ativar notificações", the pop-up on any screen with
-//   "Abrir conversa", no pop-up for the conversation already open, "(N)" in
+//   "Abrir conversa" (to the Atendimento), no pop-up for the conversation already open, "(N)" in
 //   the tab's title, the browser notification with the tab in the
 //   background (and clicking it opens the conversation), the sound switch.
 import { BASE, closeDb, inbound, launchBrowser, login, ok, shot, sql } from "../lib/helpers.mjs";
@@ -112,9 +112,10 @@ await p.waitForFunction(() => /^\(\d+\) /.test(document.title));
 ok(true, `the tab's title counts the unread conversations (${await p.title()})`);
 await shot(p, "avisos-popup");
 await hugo.getByRole("button", { name: "Abrir conversa" }).click();
-await p.getByRole("heading", { level: 1, name: "Conversas" }).waitFor();
-await p.locator('[aria-label="Contato Hugo Novo"]').getByRole("tab", { name: "Conversa" }).waitFor();
-ok((await hugo.count()) === 0, "\"Abrir conversa\" goes straight to it");
+// Since dez/2026 it opens in the Atendimento, where it's answered.
+await p.getByRole("heading", { level: 1, name: "Atendimento" }).waitFor();
+await p.locator('[aria-label="Contato Hugo Novo"]').getByLabel("Mensagem", { exact: true }).waitFor();
+ok((await hugo.count()) === 0, "\"Abrir conversa\" goes straight to it, in the Atendimento");
 
 // The open conversation doesn't pop up; another one does.
 await inbound("5515990000102", "É para a minha clínica", "Hugo Novo");
@@ -137,8 +138,8 @@ await p.evaluate(() => {
   document.dispatchEvent(new Event("visibilitychange"));
   window.__notes.find((n) => n.title === "Ana Ribeiro").note.onclick();
 });
-await p.locator('[aria-label="Contato Ana Ribeiro"]').getByRole("tab", { name: "Conversa" }).waitFor();
-ok(true, "clicking the notification opens the conversation");
+await p.locator('[aria-label="Contato Ana Ribeiro"]').getByLabel("Mensagem", { exact: true }).waitFor();
+ok(true, "clicking the notification opens the conversation (in the Atendimento)");
 
 // Phone width: the pop-up fits.
 const { page: m } = await login(browser, "joao", { errors, width: 390, height: 844, mobile: true });

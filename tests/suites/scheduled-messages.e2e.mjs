@@ -88,8 +88,12 @@ const mine = dialog.getByRole("region", { name: "Mensagens agendadas" });
 await mine.getByRole("button", { name: /agendada/ }).click();
 await mine.getByText("· por João").waitFor();
 ok(true, "the Gestor sees João's scheduled message");
-await dialog.getByRole("button", { name: "Agendar", exact: true }).click();
-await dialog.getByLabel("Data e hora do envio").waitFor();
+ok((await dialog.getByRole("button", { name: "Agendar", exact: true }).count()) === 0, "…without a composer: the Central only follows");
+// Scheduling, like answering, is in the Atendimento.
+await dialog.getByRole("button", { name: "Responder no Atendimento" }).click();
+const reply = m.getByRole("dialog", { name: "Contato Bruno Souza" });
+await reply.getByRole("button", { name: "Agendar", exact: true }).click();
+await reply.getByLabel("Data e hora do envio").waitFor();
 await m.waitForTimeout(300);
 ok((await m.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0, "no horizontal scroll on the phone");
 await shot(m, "ev8-agendar-celular-escuro");
