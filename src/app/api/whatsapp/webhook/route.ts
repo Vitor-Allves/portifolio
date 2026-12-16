@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { parseWebhook, sendText, verifyWebhookSignature } from "@/lib/whatsapp";
-import { applyStatus, recordInbound, recordOutbound } from "@/lib/crm";
+import { applyReaction, applyStatus, recordInbound, recordOutbound } from "@/lib/crm";
 import { onLeadWhatsAppReply, onLeadWhatsAppStatus } from "@/lib/crm-automations";
 import { OPT_OUT_CONFIRMATION } from "@/lib/crm-campaign-rules";
 
@@ -39,9 +39,9 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "JSON inválido." }, { status: 400 });
   }
 
-  const { messages, statuses, ignored } = parseWebhook(payload, process.env.WHATSAPP_PHONE_NUMBER_ID);
+  const { messages, statuses, reactions, ignored } = parseWebhook(payload, process.env.WHATSAPP_PHONE_NUMBER_ID);
   // Counts only: no phone numbers or texts in the logs.
-  console.info("[whatsapp/webhook] entrega recebida", { messages: messages.length, statuses: statuses.length, ignoredOtherNumber: ignored });
+  console.info("[whatsapp/webhook] entrega recebida", { messages: messages.length, statuses: statuses.length, reactions: reactions.length, ignoredOtherNumber: ignored });
   const optedOut: { contactId: string; phone: string }[] = [];
   try {
     // In order: a status for a message we just stored must find it.
@@ -51,6 +51,8 @@ export async function POST(req: NextRequest) {
       const result = await recordInbound(message);
       if (result.optedOut) optedOut.push(result.optedOut);
     }
+    // After the messages: a reaction may be to one that came in the same delivery.
+    for (const reaction of reactions) await applyReaction(reaction);
     for (const status of statuses) {
       await applyStatus(status);
       await onLeadWhatsAppStatus(status);

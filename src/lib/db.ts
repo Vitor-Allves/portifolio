@@ -54,7 +54,7 @@ export function withExplicitSslMode(connectionString: string): string {
 // — on Vercel Hobby's 10s function timeout, running the whole sequence on
 // every cold start was enough by itself to time out requests (observed in
 // production as 504s on GET /analise/, no code involved past getDb()).
-const SCHEMA_VERSION = 35;
+const SCHEMA_VERSION = 36;
 
 /**
  * Whether this deployment may change the database structure. Vercel preview
@@ -1689,6 +1689,25 @@ async function ensureSchema(): Promise<void> {
       )
     `);
     await done(35);
+  }
+
+  if (current < 36) {
+    // v36 — Conversas como no WhatsApp Web (asked by Vitor, dez/2026): the
+    // team sends photos, videos, documents and recorded voice messages,
+    // answers a specific message (quote) and reacts with an emoji; the
+    // contact's quotes, reactions and forwarded messages show as such.
+    // Only adds columns; nothing existing changes.
+    // A photo/document sent from the CRM keeps a copy in the contact's Anexos
+    // (Meta drops sent media after 30 days); the message points to it.
+    await db.query(`ALTER TABLE crm_messages ADD COLUMN IF NOT EXISTS file_id TEXT REFERENCES crm_files (id) ON DELETE SET NULL`);
+    await db.query(`ALTER TABLE crm_messages ADD COLUMN IF NOT EXISTS file_name TEXT`);
+    // The WhatsApp id of the message this one answers (either direction).
+    await db.query(`ALTER TABLE crm_messages ADD COLUMN IF NOT EXISTS reply_to_wa_id TEXT`);
+    await db.query(`ALTER TABLE crm_messages ADD COLUMN IF NOT EXISTS forwarded BOOLEAN NOT NULL DEFAULT false`);
+    // The emoji the contact (in) and the team (out) put on this message; null = none.
+    await db.query(`ALTER TABLE crm_messages ADD COLUMN IF NOT EXISTS reaction_in TEXT`);
+    await db.query(`ALTER TABLE crm_messages ADD COLUMN IF NOT EXISTS reaction_out TEXT`);
+    await done(36);
   }
 }
 

@@ -40,6 +40,18 @@ function isText(b: Buffer) {
 
 export const ACCEPTED_EXTENSIONS = TYPES.flatMap((t) => t.ext);
 
+/**
+ * How a CRM file goes out on WhatsApp: JPG/PNG as a photo, PDF/Office/TXT as
+ * a document (CSV as plain text, which WhatsApp accepts); null when WhatsApp
+ * doesn't take it (WebP is a sticker there, not a photo).
+ */
+export function whatsappKind(mime: string): { kind: "image" | "document"; uploadMime: string } | null {
+  if (mime === "image/jpeg" || mime === "image/png") return { kind: "image", uploadMime: mime };
+  if (mime === "text/csv") return { kind: "document", uploadMime: "text/plain" };
+  if (mime === "image/webp") return null;
+  return TYPES.some((t) => t.mime === mime) ? { kind: "document", uploadMime: mime } : null;
+}
+
 /** The file's type from its name, checked against its first bytes; refused otherwise. */
 export function detectType(name: string, bytes: Buffer): string {
   const ext = name.toLowerCase().split(".").pop() ?? "";

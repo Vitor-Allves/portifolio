@@ -54,7 +54,7 @@ async function structure(name) {
   const cons = await query(name, `SELECT conname, pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE connamespace = 'public'::regnamespace ORDER BY 1`);
   return JSON.stringify({ cols, idx, cons });
 }
-const LATEST = 35;
+const LATEST = 36;
 
 // The task types v9 seeded (the rest of DEFAULT_OPTIONS.task_kind came with v13).
 const V9_TASK_KINDS = ["ligacao", "reuniao", "whatsapp", "email", "tarefa"];
@@ -63,8 +63,18 @@ const V9_TASK_KINDS = ["ligacao", "reuniao", "whatsapp", "email", "tarefa"];
 const V21_REASONS = ["preco", "desistencia", "sem_interesse", "contato_invalido", "desqualificado", "duplicado", "retornar", "aguardando_decisao", "aguardando_orcamento", "retomar_data"];
 const V9_REASON_LABELS = { sem_orcamento: "Sem orçamento", concorrente: "Escolheu outra empresa", sem_resposta: "Parou de responder", sem_perfil: "Sem perfil para o serviço", adiou: "Adiou o projeto", outro: "Outro" };
 
-// Back to v34: undo exactly what v35 (imagem de cada contato) added.
+// Back to v35: undo exactly what v36 (Conversas como no WhatsApp Web) added.
+async function downgradeToV35(name) {
+  await query(
+    name,
+    `ALTER TABLE crm_messages DROP COLUMN file_id, DROP COLUMN file_name, DROP COLUMN reply_to_wa_id, DROP COLUMN forwarded, DROP COLUMN reaction_in, DROP COLUMN reaction_out;
+     DELETE FROM schema_migrations WHERE version = 36;`
+  );
+}
+
+// Back to v34: undo exactly what v36 and v35 (imagem de cada contato) added.
 async function downgradeToV34(name) {
+  await downgradeToV35(name);
   await query(name, `DROP TABLE crm_contact_images; DELETE FROM schema_migrations WHERE version = 35;`);
 }
 
@@ -581,7 +591,7 @@ ok((await query(db25, `SELECT status FROM crm_automations WHERE id = 'lead_clien
 // v34: campaigns made before it stay normal (not cold, no image); running it again changes nothing.
 await downgradeToV33(db25);
 await query(db25, `INSERT INTO crm_campaigns (id, name) VALUES ('k-v33', 'Antes da v34')`);
-ok(migrate(db25, { VERCEL_ENV: "production" }).version === LATEST, "production upgrades v33 → v34");
+ok(migrate(db25, { VERCEL_ENV: "production" }).version === LATEST, `production upgrades v33 → v${LATEST}`);
 const k34 = (await query(db25, `SELECT cold_outreach, header_image, image_token FROM crm_campaigns WHERE id = 'k-v33'`))[0];
 ok(k34?.cold_outreach === false && k34.header_image === null && k34.image_token === null, "v34: an older campaign is not cold and has no image");
 await query(db25, `DELETE FROM schema_migrations WHERE version >= 34;`);
@@ -590,6 +600,17 @@ ok(migrate(db25, { VERCEL_ENV: "production" }).version === LATEST, "v34 runs aga
 ok((await query(db25, `SELECT count(*)::int AS n FROM crm_contact_images`))[0]?.n === 0, "v35: contact images start empty");
 await query(db25, `DELETE FROM schema_migrations WHERE version = 35;`);
 ok(migrate(db25, { VERCEL_ENV: "production" }).version === LATEST, "v35 runs again without error");
+// v36: the conversation's new columns; messages from before are not forwarded, quote or react to nothing.
+await downgradeToV35(db25);
+ok(migrate(db25, { VERCEL_ENV: "production" }).version === LATEST, "production upgrades v35 → v36");
+const cols36 = await query(
+  db25,
+  `SELECT column_name, column_default, is_nullable FROM information_schema.columns
+   WHERE table_name = 'crm_messages' AND column_name IN ('file_id','file_name','reply_to_wa_id','forwarded','reaction_in','reaction_out') ORDER BY column_name`
+);
+ok(cols36.length === 6 && cols36.find((c) => c.column_name === "forwarded")?.column_default === "false" && cols36.find((c) => c.column_name === "forwarded")?.is_nullable === "NO", "v36: the six columns, forwarded false by default");
+await query(db25, `DELETE FROM schema_migrations WHERE version = 36;`);
+ok(migrate(db25, { VERCEL_ENV: "production" }).version === LATEST, "v36 runs again without error");
 await admin(`DROP DATABASE IF EXISTS ${db25} WITH (FORCE)`);
 
 await admin(`DROP DATABASE IF EXISTS ${A} WITH (FORCE)`);
