@@ -45,6 +45,23 @@ function StatusPill({ status }: { status: CampaignStatus }) {
   return <span className={`inline-block rounded-full border px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap ${STATUS_TONE[status]}`}>{campaignStatusLabel(status)}</span>;
 }
 
+function ScheduledBadge({ at }: { at: string }) {
+  return (
+    <span className="inline-block rounded-full border border-crm-accent/40 bg-crm-accent/[0.08] px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap text-crm-accent">
+      Agendada · {dateTime(at)}
+    </span>
+  );
+}
+
+/** The next 8 am (today's, if it's still ahead), as a datetime-local value. */
+function nextMorning(): string {
+  const d = new Date();
+  if (d.getHours() >= 8) d.setDate(d.getDate() + 1);
+  d.setHours(8, 0, 0, 0);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
 function ColdBadge() {
   return (
     <span className="inline-block rounded-full border border-crm-amber/40 bg-crm-amber/[0.08] px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap text-crm-amber">
@@ -155,6 +172,7 @@ function CampaignList({ canSend, onNew, onOpen }: { canSend: boolean; onNew: () 
                   <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
                     <span className="font-semibold text-[14px] min-w-0 truncate">{c.name}</span>
                     <StatusPill status={c.status} />
+                    {c.status === "rascunho" && c.scheduledFor && <ScheduledBadge at={c.scheduledFor} />}
                     {c.coldOutreach && <ColdBadge />}
                     <span className="text-[11.5px] text-crm-faint ml-auto">
                       {c.startedAt ? `Enviada em ${dateTime(c.startedAt)}${c.startedByName ? ` por ${c.startedByName}` : ""}` : `Criada em ${dateTime(c.createdAt)}${c.createdByName ? ` por ${c.createdByName}` : ""}`}
@@ -162,7 +180,11 @@ function CampaignList({ canSend, onNew, onOpen }: { canSend: boolean; onNew: () 
                   </span>
                   <span className="mt-1 block text-[12px] text-crm-dim">
                     {c.status === "rascunho" ? (
-                      <>Rascunho{c.templateName ? ` · modelo ${c.templateName}` : " · sem modelo escolhido"}</>
+                      <>
+                        {c.scheduledFor ? `Começa sozinha em ${dateTime(c.scheduledFor)}${c.scheduledByName ? ` (agendada por ${c.scheduledByName})` : ""}` : "Rascunho"}
+                        {c.templateName ? ` · modelo ${c.templateName}` : " · sem modelo escolhido"}
+                        {c.scheduleError ? ` · o agendamento não saiu: ${c.scheduleError}` : ""}
+                      </>
                     ) : (
                       <>
                         {k.sent} enviadas · {k.delivered} entregues · {k.read} lidas · {k.replied} responderam
@@ -233,6 +255,11 @@ function CampaignEditor({
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  /** Agendamento: when it starts on its own (sent by the server, no page open), and who set it. */
+  const [scheduled, setScheduled] = useState<{ at: string; by: string | null } | null>(null);
+  const [scheduleError, setScheduleError] = useState<string | null>(null);
+  const [scheduling, setScheduling] = useState(false);
+  const [scheduleAt, setScheduleAt] = useState(nextMorning);
   const [saved, setSaved] = useState<SavedAudience[]>([]);
   const [savingAs, setSavingAs] = useState<string | null>(null);
   /** Feedback next to the audience controls (saved audiences, people taken out). */
@@ -257,6 +284,8 @@ function CampaignEditor({
           setParams(c.params);
           setColdOutreach(c.coldOutreach);
           setHeaderImage(c.headerImage);
+          setScheduled(c.scheduledFor ? { at: c.scheduledFor, by: c.scheduledByName } : null);
+          setScheduleError(c.scheduleError);
           setLoaded(true);
         })
         .catch((e: Error) => !cancelled && setError(e.message));
@@ -411,7 +440,59 @@ function CampaignEditor({
   }
 
   async function saveDraft() {
-    if (await save()) setNotice(canSend ? "Rascunho salvo." : "Rascunho salvo. Avise um Administrador ou Gestor para disparar.");
+    if (!(await save())) return;
+    if (!canSend && scheduled) {
+      // The server takes it off the schedule: whoever scheduled it signed off on the earlier version.
+      setScheduled(null);
+      setNotice("Rascunho salvo. Como a campanha mudou, o agendamento foi retirado: peça a um Administrador ou Gestor para agendar de novo.");
+      return;
+    }
+    setNotice(
+      canSend
+        ? scheduled
+          ? `Rascunho salvo. Continua agendada para ${dateTime(scheduled.at)}.`
+          : "Rascunho salvo."
+        : "Rascunho salvo. Avise um Administrador ou Gestor para disparar."
+    );
+  }
+
+  /** Agendar: saved as it is now, it starts on its own at that time — sent by the server, no page open. */
+  async function schedule() {
+    const at = new Date(scheduleAt);
+    if (Number.isNaN(at.getTime())) return setError("Escolha a data e a hora do envio.");
+    const savedId = await save();
+    if (!savedId) return;
+    setBusy(true);
+    try {
+      const r = await api<{ scheduledFor: string; eligible: number }>(`/api/crm/campaigns/${savedId}/send/`, {
+        method: "POST",
+        body: { action: "schedule", at: at.toISOString() },
+      });
+      setScheduled({ at: r.scheduledFor, by: null });
+      setScheduleError(null);
+      setScheduling(false);
+      setNotice(
+        `Agendamento salvo: ${r.eligible} ${r.eligible === 1 ? "pessoa" : "pessoas"} no público agora. O servidor começa e envia sozinho; não precisa deixar o CRM aberto. Você recebe um aviso no sino quando começar e quando terminar.`
+      );
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function unschedule() {
+    if (!id) return;
+    setBusy(true);
+    try {
+      await api(`/api/crm/campaigns/${id}/send/`, { method: "POST", body: { action: "unschedule" } });
+      setScheduled(null);
+      setNotice("Agendamento cancelado. A campanha voltou a ser só um rascunho.");
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function remove() {
@@ -692,10 +773,57 @@ function CampaignEditor({
               </p>
             )}
             <p className="text-[12.5px] text-crm-dim leading-relaxed">
-              O envio acontece com esta página aberta, em pequenos lotes. Cada mensagem de modelo é cobrada pela Meta. Quem responder <strong className="text-crm-text">SAIR</strong> é
-              descadastrado na hora.
+              O servidor envia em pequenos lotes: depois de começar, pode fechar o CRM. Cada mensagem de modelo é cobrada pela Meta. Quem responder{" "}
+              <strong className="text-crm-text">SAIR</strong> é descadastrado na hora.
             </p>
-            {confirming ? (
+            {scheduleError && !scheduled && (
+              <p className={`${CRM_ALERT} mt-3`} role="alert">
+                O agendamento anterior não saiu: {scheduleError}
+              </p>
+            )}
+            {scheduled && !confirming && !scheduling && (
+              <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-crm-accent/30 bg-crm-accent/[0.06] px-4 py-3" role="status" aria-label="Agendamento">
+                <p className="min-w-0 flex-1 text-[13px]">
+                  <strong>Agendada para {dateTime(scheduled.at)}</strong>
+                  {scheduled.by ? ` · por ${scheduled.by}` : ""}. No horário, o servidor começa e envia sozinho, sem precisar do CRM aberto.
+                </p>
+                {canSend && (
+                  <button type="button" disabled={busy} onClick={() => void unschedule()} className={CRM_BTN_OUTLINE}>
+                    Cancelar agendamento
+                  </button>
+                )}
+              </div>
+            )}
+            {scheduling ? (
+              <div className="mt-3 rounded-xl border border-crm-accent/30 bg-crm-accent/[0.06] px-4 py-3 space-y-2" role="dialog" aria-label="Agendar envio">
+                <p className="text-[13px] font-semibold">
+                  Agendar “{template?.name}” para {pv?.eligible ?? "…"} {pv?.eligible === 1 ? "pessoa" : "pessoas"}
+                </p>
+                <label className="block max-w-xs">
+                  <span className={CRM_LABEL}>Começar em</span>
+                  <input
+                    type="datetime-local"
+                    value={scheduleAt}
+                    onChange={(e) => setScheduleAt(e.target.value)}
+                    aria-label="Data e hora do envio"
+                    className={`${CRM_INPUT} mt-1`}
+                  />
+                </label>
+                <p className="text-[12px] text-crm-dim">
+                  No horário, o servidor confere tudo de novo (modelo aprovado, imagens, quem pediu para sair) e envia sozinho, com o seu nome, sem precisar do CRM aberto.
+                  O público é o desta tela no momento do envio.
+                </p>
+                {coldOutreach && <p className="text-[12px] text-crm-amber">Prospecção fria: inclui contatos sem consentimento registrado. Fica registrado na auditoria com o seu nome.</p>}
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" disabled={busy || !scheduleAt} onClick={() => void schedule()} className={CRM_BTN_PRIMARY}>
+                    {busy ? "Agendando..." : "Confirmar agendamento"}
+                  </button>
+                  <button type="button" disabled={busy} onClick={() => setScheduling(false)} className={CRM_BTN_OUTLINE}>
+                    Voltar
+                  </button>
+                </div>
+              </div>
+            ) : confirming ? (
               <div className="mt-3 rounded-xl border border-crm-accent/30 bg-crm-accent/[0.06] px-4 py-3" role="alertdialog" aria-label="Confirmar envio">
                 <p className="text-[13px] font-semibold">
                   Enviar “{template?.name}” para {pv?.eligible ?? "…"} {pv?.eligible === 1 ? "pessoa" : "pessoas"} agora?
@@ -728,6 +856,19 @@ function CampaignEditor({
                     className={CRM_BTN_PRIMARY}
                   >
                     Enviar agora
+                  </button>
+                )}
+                {canSend && (
+                  <button
+                    type="button"
+                    disabled={busy || missing.length > 0 || !pv || previewStale || pv.eligible === 0}
+                    onClick={() => {
+                      setError(null);
+                      setScheduling(true);
+                    }}
+                    className={CRM_BTN_OUTLINE}
+                  >
+                    {scheduled ? "Mudar agendamento" : "Agendar envio"}
                   </button>
                 )}
                 <button type="button" onClick={() => void remove()} className={`${CRM_LINK_BTN} !text-crm-red ml-auto`}>
@@ -1197,7 +1338,7 @@ function CampaignResults({
         if (r.status !== "enviando") break;
       }
     } catch (e) {
-      setError(`${(e as Error).message} O envio parou; clique em Continuar envio para retomar.`);
+      setError(`${(e as Error).message} Nesta página o envio parou, mas o servidor continua sozinho, a cada minuto.`);
     } finally {
       setSending(false);
       setVersion((v) => v + 1);
@@ -1212,13 +1353,13 @@ function CampaignResults({
     return () => clearTimeout(t);
   }, [autoSend, campaign, canSend, runSending]);
 
-  // Leaving mid-send stops after the current batch; warn before closing the tab.
+  // The server keeps sending with this page closed or not: when this page isn't the one sending, show its progress.
+  const serverSending = campaign?.status === "enviando" && !sending;
   useEffect(() => {
-    if (!sending) return;
-    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [sending]);
+    if (!serverSending) return;
+    const timer = setInterval(() => setVersion((v) => v + 1), 10_000);
+    return () => clearInterval(timer);
+  }, [serverSending]);
   useEffect(
     () => () => {
       stopRef.current = true;
@@ -1268,7 +1409,8 @@ function CampaignResults({
           <div>
             <div className="flex justify-between text-[12px] text-crm-dim mb-1">
               <span>
-                {done} de {toSend} {sending ? "· enviando, mantenha esta página aberta" : ""}
+                {done} de {toSend}
+                {campaign.status === "enviando" ? " · enviando pelo servidor: pode fechar esta página" : ""}
               </span>
               <span className="tabular-nums">{Math.round(progress * 100)}%</span>
             </div>

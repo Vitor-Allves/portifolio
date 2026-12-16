@@ -604,6 +604,46 @@ WhatsApp está em [`whatsapp-crm-setup.md`](./whatsapp-crm-setup.md).
 
 ## Registro de alterações
 
+### Campanhas agendadas e enviadas pelo servidor (schema v37)
+
+Pedido do Vitor (dez/2026): "quando eu pedir disparo de ação quero que isso
+aconteça, e com agendamento". Antes, o envio só andava com a página da
+campanha aberta.
+
+- **Agendar envio** (Administrador e Gestor), na etapa 3: data e hora,
+  sugerindo as próximas 8h, até 60 dias à frente. Na hora de agendar, o CRM
+  confere tudo o que um disparo confere (modelo aprovado, imagem do topo,
+  botão de saída na prospecção fria, os campos, alguém no público) e recusa
+  na hora o que não daria certo.
+- A campanha continua **rascunho**, com o selo **"Agendada · data"** na lista
+  e um quadro na campanha dizendo quando e por quem. Dá para **Mudar
+  agendamento** e **Cancelar agendamento**. Se alguém sem permissão de
+  disparo (Marketing) mudar a campanha, o agendamento sai, porque quem agendou
+  aprovou a versão anterior.
+- **No horário**, o agendador do servidor (`GET /api/cron/campaigns/`, a cada
+  minuto pela Vercel, com `CRON_SECRET`) começa a campanha **como quem
+  agendou**. Nesse momento, confere de novo se a pessoa continua ativa e pode
+  disparar, e repete todas as conferências do disparo. O público é o dos
+  filtros naquele momento. Fica na auditoria como disparo, marcado como
+  agendado.
+- **Sem página aberta**: a cada minuto, o servidor envia uns 40 segundos de
+  mensagens de **toda campanha em envio**, seja agendada, seja começada em
+  "Enviar agora" e com a página fechada. Com a página aberta, ela também
+  envia; cada pessoa é reservada antes do envio, então ninguém recebe duas
+  vezes. Uma campanha pausada espera; ao clicar em Continuar, o servidor
+  retoma.
+- **Avisos no sino** de quem disparou: "Campanha começou", "Campanha
+  concluída" (enviadas, falhas, quem ficou de fora), "Campanha pausada"
+  (limite da Meta) e "Campanha não começou", com o motivo. Nesse último caso o
+  agendamento sai e o motivo aparece na campanha. Uma falha passageira (Meta
+  fora do ar) é tentada de novo a cada minuto por até 30 minutos.
+- **Mensagens agendadas** (as de um contato só) também passam a sair pelo
+  agendador do servidor a cada minuto (`/api/cron/scheduled-messages/`), sem
+  depender de alguém com o CRM aberto.
+- **Banco (v37):** `crm_campaigns` ganha `scheduled_for`, `scheduled_by`,
+  `scheduled_by_name`, `schedule_error` e `started_by`. Só acrescenta.
+- **Testes:** `campaign-schedule-api` e `campaign-schedule-e2e`.
+
 ### Imagens de cada contato: pasta sem numeração, nomes longos e cópias do Windows
 
 A pasta real das 2.000 imagens deixou 22 arquivos sem contato. O que mudou na

@@ -54,7 +54,7 @@ async function structure(name) {
   const cons = await query(name, `SELECT conname, pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE connamespace = 'public'::regnamespace ORDER BY 1`);
   return JSON.stringify({ cols, idx, cons });
 }
-const LATEST = 36;
+const LATEST = 37;
 
 // The task types v9 seeded (the rest of DEFAULT_OPTIONS.task_kind came with v13).
 const V9_TASK_KINDS = ["ligacao", "reuniao", "whatsapp", "email", "tarefa"];
@@ -63,8 +63,19 @@ const V9_TASK_KINDS = ["ligacao", "reuniao", "whatsapp", "email", "tarefa"];
 const V21_REASONS = ["preco", "desistencia", "sem_interesse", "contato_invalido", "desqualificado", "duplicado", "retornar", "aguardando_decisao", "aguardando_orcamento", "retomar_data"];
 const V9_REASON_LABELS = { sem_orcamento: "Sem orçamento", concorrente: "Escolheu outra empresa", sem_resposta: "Parou de responder", sem_perfil: "Sem perfil para o serviço", adiou: "Adiou o projeto", outro: "Outro" };
 
-// Back to v35: undo exactly what v36 (Conversas como no WhatsApp Web) added.
+// Back to v36: undo exactly what v37 (campanhas agendadas e enviadas pelo servidor) added.
+async function downgradeToV36(name) {
+  await query(
+    name,
+    `DROP INDEX IF EXISTS crm_campaigns_due_idx;
+     ALTER TABLE crm_campaigns DROP COLUMN scheduled_for, DROP COLUMN scheduled_by, DROP COLUMN scheduled_by_name, DROP COLUMN schedule_error, DROP COLUMN started_by;
+     DELETE FROM schema_migrations WHERE version = 37;`
+  );
+}
+
+// Back to v35: undo exactly what v37 and v36 (Conversas como no WhatsApp Web) added.
 async function downgradeToV35(name) {
+  await downgradeToV36(name);
   await query(
     name,
     `ALTER TABLE crm_messages DROP COLUMN file_id, DROP COLUMN file_name, DROP COLUMN reply_to_wa_id, DROP COLUMN forwarded, DROP COLUMN reaction_in, DROP COLUMN reaction_out;
@@ -611,6 +622,14 @@ const cols36 = await query(
 ok(cols36.length === 6 && cols36.find((c) => c.column_name === "forwarded")?.column_default === "false" && cols36.find((c) => c.column_name === "forwarded")?.is_nullable === "NO", "v36: the six columns, forwarded false by default");
 await query(db25, `DELETE FROM schema_migrations WHERE version = 36;`);
 ok(migrate(db25, { VERCEL_ENV: "production" }).version === LATEST, "v36 runs again without error");
+// v37: campaigns from before aren't scheduled and keep going as they were.
+await downgradeToV36(db25);
+await query(db25, `INSERT INTO crm_campaigns (id, name) VALUES ('k-v36', 'Antes da v37')`);
+ok(migrate(db25, { VERCEL_ENV: "production" }).version === LATEST, "production upgrades v36 → v37");
+const k37 = (await query(db25, `SELECT scheduled_for, scheduled_by, schedule_error, started_by FROM crm_campaigns WHERE id = 'k-v36'`))[0];
+ok(k37 && k37.scheduled_for === null && k37.scheduled_by === null && k37.schedule_error === null && k37.started_by === null, "v37: an older campaign isn't scheduled");
+await query(db25, `DELETE FROM schema_migrations WHERE version = 37;`);
+ok(migrate(db25, { VERCEL_ENV: "production" }).version === LATEST, "v37 runs again without error");
 await admin(`DROP DATABASE IF EXISTS ${db25} WITH (FORCE)`);
 
 await admin(`DROP DATABASE IF EXISTS ${A} WITH (FORCE)`);

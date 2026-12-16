@@ -54,7 +54,7 @@ export function withExplicitSslMode(connectionString: string): string {
 // — on Vercel Hobby's 10s function timeout, running the whole sequence on
 // every cold start was enough by itself to time out requests (observed in
 // production as 504s on GET /analise/, no code involved past getDb()).
-const SCHEMA_VERSION = 36;
+const SCHEMA_VERSION = 37;
 
 /**
  * Whether this deployment may change the database structure. Vercel preview
@@ -1708,6 +1708,22 @@ async function ensureSchema(): Promise<void> {
     await db.query(`ALTER TABLE crm_messages ADD COLUMN IF NOT EXISTS reaction_in TEXT`);
     await db.query(`ALTER TABLE crm_messages ADD COLUMN IF NOT EXISTS reaction_out TEXT`);
     await done(36);
+  }
+
+  if (current < 37) {
+    // v37 — Campanhas agendadas e enviadas pelo servidor (asked by Vitor,
+    // dez/2026): a campaign can be set to start at a date and time, and the
+    // server's scheduler sends it — and keeps sending any campaign under way —
+    // with no CRM page open. Who scheduled it (and who started it) is who it
+    // goes out as. Only adds columns; nothing existing changes.
+    await db.query(`ALTER TABLE crm_campaigns ADD COLUMN IF NOT EXISTS scheduled_for TIMESTAMPTZ`);
+    await db.query(`ALTER TABLE crm_campaigns ADD COLUMN IF NOT EXISTS scheduled_by TEXT REFERENCES internal_users (id) ON DELETE SET NULL`);
+    await db.query(`ALTER TABLE crm_campaigns ADD COLUMN IF NOT EXISTS scheduled_by_name TEXT`);
+    // Why a scheduled start didn't happen (shown on the campaign; the schedule is cleared).
+    await db.query(`ALTER TABLE crm_campaigns ADD COLUMN IF NOT EXISTS schedule_error TEXT`);
+    await db.query(`ALTER TABLE crm_campaigns ADD COLUMN IF NOT EXISTS started_by TEXT REFERENCES internal_users (id) ON DELETE SET NULL`);
+    await db.query(`CREATE INDEX IF NOT EXISTS crm_campaigns_due_idx ON crm_campaigns (scheduled_for) WHERE status = 'rascunho' AND scheduled_for IS NOT NULL`);
+    await done(37);
   }
 }
 
