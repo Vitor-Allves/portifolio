@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { writeAudit } from "@/lib/audit-log";
 import { crmActorFromRequest, crmErrorResponse } from "@/lib/crm-auth";
 import { requireCap } from "@/lib/crm-access";
-import { cancelCampaign, listCampaigns, pauseCampaign, resumeCampaign, sendBatch, startCampaign } from "@/lib/crm-campaigns";
+import { cancelCampaign, listCampaigns, pauseCampaign, resumeCampaign, scheduleCampaign, sendBatch, startCampaign, unscheduleCampaign } from "@/lib/crm-campaigns";
 import { listApprovedTemplates } from "@/lib/whatsapp";
 
 export const runtime = "nodejs";
@@ -11,15 +11,17 @@ export const runtime = "nodejs";
 export const maxDuration = 30;
 
 /**
- * { action: "start" | "batch" | "pause" | "resume" | "cancel" } — Administrador
- * and Gestor only. "start" freezes the audience and is logged; "batch" sends
- * the next few messages and returns the progress.
+ * { action: "start" | "batch" | "pause" | "resume" | "cancel" | "schedule" |
+ * "unschedule" } — Administrador and Gestor only. "start" freezes the
+ * audience and is logged; "batch" sends the next few messages and returns the
+ * progress (the server's scheduler keeps sending too, page open or not);
+ * "schedule" { at } sets a draft to start on its own at that time.
  */
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const actor = await crmActorFromRequest(req);
   if (actor instanceof NextResponse) return actor;
   const { id } = await params;
-  const body = (await req.json().catch(() => null)) as { action?: unknown } | null;
+  const body = (await req.json().catch(() => null)) as { action?: unknown; at?: unknown } | null;
   try {
     requireCap(actor, "sendCampaigns");
     switch (body?.action) {
@@ -41,6 +43,34 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
           },
         });
         return NextResponse.json({ ok: true, ...started });
+      }
+      case "schedule": {
+        const scheduled = await scheduleCampaign(id, actor, body.at, await listApprovedTemplates());
+        await writeAudit({
+          actorUserId: actor.userId,
+          actorLabel: actor.userName,
+          actorKind: "admin",
+          action: "crm.campaign_schedule",
+          targetType: "crm_campaign",
+          targetId: id,
+          targetLabel: scheduled.name,
+          metadata: { at: scheduled.at, eligible: scheduled.eligible },
+        });
+        return NextResponse.json({ ok: true, scheduledFor: scheduled.at, eligible: scheduled.eligible });
+      }
+      case "unschedule": {
+        const name = await unscheduleCampaign(id);
+        await writeAudit({
+          actorUserId: actor.userId,
+          actorLabel: actor.userName,
+          actorKind: "admin",
+          action: "crm.campaign_schedule",
+          targetType: "crm_campaign",
+          targetId: id,
+          targetLabel: name,
+          metadata: { cancelled: true },
+        });
+        return NextResponse.json({ ok: true, scheduledFor: null });
       }
       case "batch":
         // The per-contact images are fetched by Meta from the address the CRM is open on.

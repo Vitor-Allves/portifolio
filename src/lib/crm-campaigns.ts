@@ -40,6 +40,7 @@ import {
   type AudienceMember,
   type SavedAudience,
   CAMPAIGN_REPLY_WINDOW,
+  CAMPAIGN_SCHEDULE_MAX_DAYS,
 } from "./crm-campaign-rules";
 import { WhatsAppConfigError, isRateLimited, sendTemplate, WhatsAppApiError } from "./whatsapp";
 import type { CrmTemplate } from "./crm-types";
@@ -155,8 +156,13 @@ export async function updateCampaign(id: string, input: CampaignInput, canSetCol
   const c = cleanInput(input);
   const db = await getDb();
   const res = await db.query(
+    // A draft someone without "disparar" changes no longer goes out on its own: whoever
+    // scheduled it signed off on what it said then.
     `UPDATE crm_campaigns SET name = $2, template_name = $3, template_language = $4, template_body = $5, params = $6, audience = $7,
-       cold_outreach = CASE WHEN $10 THEN $8 ELSE cold_outreach END, header_image = $9, updated_at = now()
+       cold_outreach = CASE WHEN $10 THEN $8 ELSE cold_outreach END, header_image = $9, updated_at = now(),
+       scheduled_for = CASE WHEN $10 THEN scheduled_for END,
+       scheduled_by = CASE WHEN $10 THEN scheduled_by END,
+       scheduled_by_name = CASE WHEN $10 THEN scheduled_by_name END
      WHERE id = $1 AND status = 'rascunho'`,
     [id, c.name, c.templateName, c.templateLanguage, c.templateBody, JSON.stringify(c.params), JSON.stringify(c.audience), c.coldOutreach, c.headerImage, canSetCold]
   );
@@ -322,61 +328,74 @@ export async function deleteSavedAudience(id: string): Promise<string> {
  * of approved templates (empty when the business account id isn't set — then
  * Meta itself rejects an unknown template on the first send).
  */
+type DraftRow = {
+  name: string;
+  status: string;
+  template_name: string | null;
+  template_language: string | null;
+  template_body: string | null;
+  params: CampaignParam[];
+  audience: CampaignAudience;
+  cold_outreach: boolean;
+  header_image: string | null;
+};
+
+export type Approved = Pick<CrmTemplate, "name" | "language" | "bodyText" | "bodyParamCount" | "header" | "optOutButton">[];
+
+/**
+ * Everything a draft needs before it can go out — checked when it starts and,
+ * earlier, when it's scheduled (so a schedule that can't work is refused on
+ * the spot, not discovered at 8 am).
+ */
+function readyToSend(k: DraftRow, approved: Approved): { body: string | null; params: CampaignParam[]; headerImage: CampaignHeaderImage | null } {
+  if (k.status !== "rascunho") throw new CrmInputError("Esta campanha já foi disparada.");
+  if (!k.template_name || !k.template_language) throw new CrmInputError("Escolha o modelo de mensagem antes de enviar.");
+
+  let body = k.template_body;
+  let paramCount = (body?.match(/\{\{\d+\}\}/g) ?? []).length;
+  let headerImage: CampaignHeaderImage | null = null;
+  const t = approved.find((a) => a.name === k.template_name && a.language === k.template_language);
+  if (approved.length > 0) {
+    if (!t) throw new CrmInputError("Esse modelo não está mais aprovado pela Meta. Escolha outro.");
+    body = t.bodyText;
+    paramCount = t.bodyParamCount;
+    if (t.header === "other") {
+      throw new CrmInputError("Este modelo tem no topo um vídeo, documento ou texto com variável, que o CRM ainda não envia. Escolha outro modelo.");
+    }
+    if (t.header === "image") {
+      if (!isCampaignHeaderImage(k.header_image)) throw new CrmInputError("Este modelo tem uma imagem no topo: escolha a imagem na etapa Mensagem.");
+      headerImage = k.header_image;
+    }
+  }
+  // Cold prospecting: whoever receives it must be able to leave with one tap.
+  if (k.cold_outreach) {
+    if (!t) throw new CrmInputError("Não deu para conferir na Meta se o modelo tem o botão de saída. Tente de novo em instantes.");
+    if (!t.optOutButton) {
+      throw new CrmInputError("Na prospecção fria, o modelo precisa ter um botão de resposta rápida para sair (“Não quero receber”, “Não quero” ou “Sair”). Escolha outro modelo.");
+    }
+  }
+  const params = k.params ?? [];
+  if (params.length < paramCount) throw new CrmInputError("Preencha todos os campos do modelo.");
+  // A name is never empty; a fixed text, a company or an owner needs its text (the fallback when the field is empty).
+  const needsText = (p: CampaignParam) => p.source !== "first_name" && p.source !== "name";
+  if (params.slice(0, paramCount).some((p) => needsText(p) && !p.text.trim())) {
+    throw new CrmInputError("Preencha os textos dos campos do modelo (inclusive o texto para quando o dado faltar).");
+  }
+  return { body, params: params.slice(0, paramCount), headerImage };
+}
+
+const DRAFT_COLUMNS = `name, status, template_name, template_language, template_body, params, audience, cold_outreach, header_image`;
+
 export async function startCampaign(
   id: string,
   actor: NonNullable<CrmActor>,
-  approved: Pick<CrmTemplate, "name" | "language" | "bodyText" | "bodyParamCount" | "header" | "optOutButton">[]
+  approved: Approved
 ): Promise<{ name: string; recipients: number; skipped: number; coldOutreach: boolean; headerImage: CampaignHeaderImage | null }> {
   return withTransaction(async (client) => {
-    const { rows } = await client.query<{
-      name: string;
-      status: string;
-      template_name: string | null;
-      template_language: string | null;
-      template_body: string | null;
-      params: CampaignParam[];
-      audience: CampaignAudience;
-      cold_outreach: boolean;
-      header_image: string | null;
-    }>(
-      `SELECT name, status, template_name, template_language, template_body, params, audience, cold_outreach, header_image FROM crm_campaigns WHERE id = $1 FOR UPDATE`,
-      [id]
-    );
+    const { rows } = await client.query<DraftRow>(`SELECT ${DRAFT_COLUMNS} FROM crm_campaigns WHERE id = $1 FOR UPDATE`, [id]);
     const k = rows[0];
     if (!k) throw new CrmNotFoundError("Campanha não encontrada.");
-    if (k.status !== "rascunho") throw new CrmInputError("Esta campanha já foi disparada.");
-    if (!k.template_name || !k.template_language) throw new CrmInputError("Escolha o modelo de mensagem antes de enviar.");
-
-    let body = k.template_body;
-    let paramCount = (body?.match(/\{\{\d+\}\}/g) ?? []).length;
-    let headerImage: CampaignHeaderImage | null = null;
-    const t = approved.find((a) => a.name === k.template_name && a.language === k.template_language);
-    if (approved.length > 0) {
-      if (!t) throw new CrmInputError("Esse modelo não está mais aprovado pela Meta. Escolha outro.");
-      body = t.bodyText;
-      paramCount = t.bodyParamCount;
-      if (t.header === "other") {
-        throw new CrmInputError("Este modelo tem no topo um vídeo, documento ou texto com variável, que o CRM ainda não envia. Escolha outro modelo.");
-      }
-      if (t.header === "image") {
-        if (!isCampaignHeaderImage(k.header_image)) throw new CrmInputError("Este modelo tem uma imagem no topo: escolha a imagem na etapa Mensagem.");
-        headerImage = k.header_image;
-      }
-    }
-    // Cold prospecting: whoever receives it must be able to leave with one tap.
-    if (k.cold_outreach) {
-      if (!t) throw new CrmInputError("Não deu para conferir na Meta se o modelo tem o botão de saída. Tente de novo em instantes.");
-      if (!t.optOutButton) {
-        throw new CrmInputError("Na prospecção fria, o modelo precisa ter um botão de resposta rápida para sair (“Não quero receber”, “Não quero” ou “Sair”). Escolha outro modelo.");
-      }
-    }
-    const params = k.params ?? [];
-    if (params.length < paramCount) throw new CrmInputError("Preencha todos os campos do modelo.");
-    // A name is never empty; a fixed text, a company or an owner needs its text (the fallback when the field is empty).
-    const needsText = (p: CampaignParam) => p.source !== "first_name" && p.source !== "name";
-    if (params.slice(0, paramCount).some((p) => needsText(p) && !p.text.trim())) {
-      throw new CrmInputError("Preencha os textos dos campos do modelo (inclusive o texto para quando o dado faltar).");
-    }
+    const { body, params, headerImage } = readyToSend(k, approved);
 
     const SKIP_SQL = skipSql(k.cold_outreach, headerImage === "contato");
     const { sql, values } = audienceFilters(cleanAudience(k.audience));
@@ -397,13 +416,67 @@ export async function startCampaign(
 
     // The images are fetched by Meta, with no session: this random key is what lets it in.
     await client.query(
-      `UPDATE crm_campaigns SET status = 'enviando', template_body = $2, params = $3, started_at = now(), started_by_name = $4, pause_reason = NULL,
-         header_image = $5, image_token = $6, updated_at = now()
+      `UPDATE crm_campaigns SET status = 'enviando', template_body = $2, params = $3, started_at = now(), started_by_name = $4, started_by = $7, pause_reason = NULL,
+         header_image = $5, image_token = $6, schedule_error = NULL, updated_at = now()
        WHERE id = $1`,
-      [id, body, JSON.stringify(params.slice(0, paramCount)), actor.userName, headerImage, headerImage === "estudo" ? randomBytes(24).toString("base64url") : null]
+      [id, body, JSON.stringify(params), actor.userName, headerImage, headerImage === "estudo" ? randomBytes(24).toString("base64url") : null, actor.userId]
     );
     return { name: k.name, recipients, skipped: count("pulada"), coldOutreach: k.cold_outreach, headerImage };
   });
+}
+
+/**
+ * Sets a draft to start on its own at `atRaw` (an ISO time, at least a minute
+ * ahead and at most CAMPAIGN_SCHEDULE_MAX_DAYS away). Everything a start
+ * needs is checked now; at the time, the server starts it as `actor` and
+ * checks it all again.
+ */
+export async function scheduleCampaign(id: string, actor: NonNullable<CrmActor>, atRaw: unknown, approved: Approved): Promise<{ name: string; at: string; eligible: number }> {
+  const at = typeof atRaw === "string" ? new Date(atRaw) : null;
+  if (!at || Number.isNaN(at.getTime())) throw new CrmInputError("Escolha a data e a hora do envio.");
+  if (at.getTime() < Date.now() + 60_000) throw new CrmInputError("Escolha um horário pelo menos um minuto à frente.");
+  if (at.getTime() > Date.now() + CAMPAIGN_SCHEDULE_MAX_DAYS * 86_400_000) {
+    throw new CrmInputError(`Dá para agendar até ${CAMPAIGN_SCHEDULE_MAX_DAYS} dias à frente.`);
+  }
+  const db = await getDb();
+  const { rows } = await db.query<DraftRow>(`SELECT ${DRAFT_COLUMNS} FROM crm_campaigns WHERE id = $1`, [id]);
+  const k = rows[0];
+  if (!k) throw new CrmNotFoundError("Campanha não encontrada.");
+  const { headerImage, params, body } = readyToSend(k, approved);
+  const preview = await previewAudience(k.audience, params, body, k.cold_outreach, headerImage);
+  if (preview.eligible === 0) throw new CrmInputError("Ninguém deste público pode receber a campanha (veja quem ficou de fora).");
+  const res = await db.query(
+    `UPDATE crm_campaigns SET scheduled_for = $2, scheduled_by = $3, scheduled_by_name = $4, schedule_error = NULL, updated_at = now()
+     WHERE id = $1 AND status = 'rascunho'`,
+    [id, at, actor.userId, actor.userName]
+  );
+  if (res.rowCount === 0) await assertDraft(id);
+  return { name: k.name, at: at.toISOString(), eligible: preview.eligible };
+}
+
+/** Takes a draft off the schedule. */
+export async function unscheduleCampaign(id: string): Promise<string> {
+  const db = await getDb();
+  const { rows } = await db.query<{ name: string }>(
+    `UPDATE crm_campaigns SET scheduled_for = NULL, scheduled_by = NULL, scheduled_by_name = NULL, updated_at = now()
+     WHERE id = $1 AND status = 'rascunho' RETURNING name`,
+    [id]
+  );
+  if (!rows[0]) await assertDraft(id);
+  return rows[0].name;
+}
+
+/** A notice in someone's bell about a campaign (started, finished, paused, didn't start). */
+export async function notifyCampaign(userId: string | null, title: string, body: string | null): Promise<void> {
+  if (!userId) return;
+  const db = await getDb();
+  await db
+    .query(
+      `INSERT INTO crm_notifications (id, user_id, kind, title, body)
+       SELECT $1, id, 'campanha', $2, $3 FROM internal_users WHERE id = $4 AND revoked_at IS NULL`,
+      [randomUUID(), title.slice(0, 200), body?.slice(0, 500) ?? null, userId]
+    )
+    .catch((err) => console.error("[crm-campaigns] notice", err));
 }
 
 async function setStatus(id: string, from: CampaignStatus[], to: CampaignStatus, extra = ""): Promise<string> {
@@ -541,7 +614,7 @@ export type BatchResult = { status: CampaignStatus; pauseReason: string | null; 
  * so each request ends well before the function's time limit. The browser calls this again
  * until the campaign is done, paused or cancelled.
  */
-export async function sendBatch(id: string, actor: NonNullable<CrmActor>, budgetMs = 5000, origin: string | null = null): Promise<BatchResult> {
+export async function sendBatch(id: string, actor: CrmActor, budgetMs = 5000, origin: string | null = null): Promise<BatchResult> {
   const startedAt = Date.now();
   const db = await getDb();
   const { rows } = await db.query<{
@@ -605,10 +678,13 @@ export async function sendBatch(id: string, actor: NonNullable<CrmActor>, budget
         // Nothing went out for this one: put it back and stop here.
         await db.query(`UPDATE crm_campaign_recipients SET status = 'pendente', claimed_at = NULL WHERE campaign_id = $1 AND contact_id = $2`, [id, target.contact_id]);
         if (err instanceof WhatsAppConfigError) throw err;
-        await db.query(`UPDATE crm_campaigns SET status = 'pausada', pause_reason = $2, updated_at = now() WHERE id = $1 AND status = 'enviando'`, [
-          id,
-          "A Meta limitou os envios deste número por enquanto. Espere algumas horas e clique em Continuar.",
-        ]);
+        const paused = await db.query<{ name: string; started_by: string | null }>(
+          `UPDATE crm_campaigns SET status = 'pausada', pause_reason = $2, updated_at = now() WHERE id = $1 AND status = 'enviando' RETURNING name, started_by`,
+          [id, "A Meta limitou os envios deste número por enquanto. Espere algumas horas e clique em Continuar."]
+        );
+        if (paused.rows[0]) {
+          await notifyCampaign(paused.rows[0].started_by, `Campanha pausada: ${paused.rows[0].name}`, "A Meta limitou os envios do número por enquanto. Espere algumas horas e clique em Continuar na campanha.");
+        }
         break;
       }
       // "WhatsApp 400: Número sem WhatsApp" → "Número sem WhatsApp".
@@ -621,13 +697,23 @@ export async function sendBatch(id: string, actor: NonNullable<CrmActor>, budget
   }
 
   // Done when nobody is pending or mid-send.
-  await db.query(
+  const finished = await db.query<{ started_by: string | null }>(
     `UPDATE crm_campaigns SET status = 'concluida', finished_at = now(), updated_at = now()
      WHERE id = $1 AND status = 'enviando'
-       AND NOT EXISTS (SELECT 1 FROM crm_campaign_recipients WHERE campaign_id = $1 AND status IN ('pendente', 'enviando'))`,
+       AND NOT EXISTS (SELECT 1 FROM crm_campaign_recipients WHERE campaign_id = $1 AND status IN ('pendente', 'enviando'))
+     RETURNING started_by`,
     [id]
   );
   const summary = (await listCampaigns(id))[0];
+  // Only the run that finished it says so (the page and the server may both be sending).
+  if (finished.rows[0]) {
+    const c = summary.counts;
+    await notifyCampaign(
+      finished.rows[0].started_by,
+      `Campanha concluída: ${summary.name}`,
+      `${c.sent} ${c.sent === 1 ? "enviada" : "enviadas"}${c.failed > 0 ? ` · ${c.failed} ${c.failed === 1 ? "falhou" : "falharam"}` : ""}${c.skipped > 0 ? ` · ${c.skipped} ficaram de fora` : ""}.`
+    );
+  }
   return { status: summary.status, pauseReason: summary.pauseReason, counts: summary.counts, sentNow };
 }
 
@@ -650,6 +736,9 @@ type SummaryRow = {
   started_at: Date | null;
   finished_at: Date | null;
   pause_reason: string | null;
+  scheduled_for: Date | null;
+  scheduled_by_name: string | null;
+  schedule_error: string | null;
   audience_n: string;
   skipped: string;
   pending: string;
@@ -683,6 +772,7 @@ const INTERESTED_SQL = `(r.sent_at IS NOT NULL AND (c.opted_out_at IS NULL OR c.
 const SUMMARY_SQL = `
   SELECT k.id, k.name, k.status, k.cold_outreach, k.header_image, k.template_name, k.template_language, k.template_body, k.params, k.audience,
          k.created_by_name, k.started_by_name, k.created_at, k.started_at, k.finished_at, k.pause_reason,
+         k.scheduled_for, k.scheduled_by_name, k.schedule_error,
          count(r.contact_id) AS audience_n,
          count(*) FILTER (WHERE r.status = 'pulada') AS skipped,
          count(*) FILTER (WHERE r.status IN ('pendente', 'enviando')) AS pending,
@@ -718,6 +808,9 @@ function mapSummary(r: SummaryRow): CampaignSummary {
     startedAt: iso(r.started_at),
     finishedAt: iso(r.finished_at),
     pauseReason: r.pause_reason,
+    scheduledFor: iso(r.scheduled_for),
+    scheduledByName: r.scheduled_by_name,
+    scheduleError: r.schedule_error,
     counts: {
       audience: n(r.audience_n),
       skipped: n(r.skipped),

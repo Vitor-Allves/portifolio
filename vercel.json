@@ -22,6 +22,14 @@
     {
       "path": "/api/cron/lead-summary/",
       "schedule": "0 9 * * *"
+    },
+    {
+      "path": "/api/cron/campaigns/",
+      "schedule": "* * * * *"
+    },
+    {
+      "path": "/api/cron/scheduled-messages/",
+      "schedule": "* * * * *"
     }
   ]
 }

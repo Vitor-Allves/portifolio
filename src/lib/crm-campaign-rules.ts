@@ -392,8 +392,16 @@ export type CampaignSummary = {
   startedAt: string | null;
   finishedAt: string | null;
   pauseReason: string | null;
+  /** A draft set to start on its own at this time (by the server, no page open), and who set it. */
+  scheduledFor: string | null;
+  scheduledByName: string | null;
+  /** Why the scheduled start didn't happen (the schedule was cleared). */
+  scheduleError: string | null;
   counts: CampaignCounts;
 };
+
+/** How far ahead a campaign can be scheduled. */
+export const CAMPAIGN_SCHEDULE_MAX_DAYS = 60;
 
 export type CampaignRecipient = {
   contactId: string;
