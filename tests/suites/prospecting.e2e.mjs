@@ -43,7 +43,7 @@ ok((await aside.getByText("Não deu consentimento").count()) === 0, "cold: nobod
 
 // The promo template has no unsubscribe button: the screen says so and won't send.
 await g.getByLabel("Modelo aprovado pela Meta").selectOption("promo_novembro|pt_BR");
-await g.getByText(/precisa ter um botão de resposta rápida “Não quero receber”/).first().waitFor();
+await g.getByText(/precisa ter um botão de resposta rápida para sair \(“Não quero receber”, “Não quero” ou “Sair”\)/).first().waitFor();
 await g.getByLabel("Campo 2: de onde vem").selectOption("company");
 await g.getByLabel("Campo 2: texto se o dado faltar").fill("nossa equipe");
 ok(await g.getByRole("button", { name: "Enviar agora" }).isDisabled(), "send disabled without the unsubscribe button");

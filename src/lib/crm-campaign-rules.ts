@@ -184,7 +184,18 @@ const OPT_OUT_WORDS = new Set([
   "nao quero mais",
   "nao enviar",
   "nao envie mais",
+  "parar de receber",
+  "parar promocoes",
+  "sair da lista",
 ]);
+
+/**
+ * A template's quick-reply buttons say more with less: next to "Quero
+ * receber", a button "Não quero" is the way out (asked by Vitor, dez/2026).
+ * Only as a tapped button — typed in a conversation, "não quero" is just an
+ * answer, never an unsubscribe.
+ */
+const OPT_OUT_BUTTONS = new Set(["nao quero", "nao tenho interesse"]);
 
 function normalize(text: string): string {
   return text
@@ -200,6 +211,12 @@ function normalize(text: string): string {
 export function isOptOutText(body: string | null | undefined): boolean {
   if (!body || body.length > 60) return false;
   return OPT_OUT_WORDS.has(normalize(body));
+}
+
+/** True when a template's quick-reply button (its text, as tapped) unsubscribes: the typed opt-outs plus "Não quero". */
+export function isOptOutButtonText(text: string | null | undefined): boolean {
+  if (!text || text.length > 60) return false;
+  return isOptOutText(text) || OPT_OUT_BUTTONS.has(normalize(text));
 }
 
 export const OPT_OUT_CONFIRMATION =

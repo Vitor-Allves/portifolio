@@ -32,7 +32,7 @@ import {
   type CrmSource,
   type CrmTeamMember,
 } from "./crm-types";
-import { isOptOutText } from "./crm-campaign-rules";
+import { isOptOutButtonText, isOptOutText } from "./crm-campaign-rules";
 import { listContactTags, optionLabel, requireOptionId, requireSegment } from "./crm-options";
 import {
   CrmDuplicateError,
@@ -1166,7 +1166,9 @@ export async function recordInbound(msg: InboundMessage): Promise<{ optedOut: { 
 
     // "SAIR" (and similar, as the whole message) unsubscribes from campaigns.
     // The webhook route sends the confirmation after this commits.
-    if (!isNew && !found.rows[0].opted_out_at && isOptOutText(msg.body)) {
+    // A tapped template button ("Não quero") counts too; typed, only the clear opt-outs.
+    const optingOut = msg.type === "button" ? isOptOutButtonText(msg.body) : isOptOutText(msg.body);
+    if (!isNew && !found.rows[0].opted_out_at && optingOut) {
       await client.query(`UPDATE crm_contacts SET opted_out_at = now(), updated_at = now() WHERE id = $1`, [contactId]);
       await addEvent(client, contactId, "opt_out", { value: true, auto: true, text: msg.body?.trim().slice(0, 60) }, null);
       return { optedOut: { contactId, phone: msg.from } };

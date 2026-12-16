@@ -1023,7 +1023,7 @@ export type CrmTemplate = {
    * a text with a variable) the CRM can't send yet.
    */
   header: "none" | "text" | "image" | "other";
-  /** Has a quick-reply button that unsubscribes ("Não quero receber"). Required for a cold prospecting campaign. */
+  /** Has a quick-reply button that unsubscribes ("Não quero receber", "Não quero", "Sair"). Required for a cold prospecting campaign. */
   optOutButton: boolean;
 };
 

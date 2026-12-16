@@ -9,7 +9,7 @@
 
 import { createHmac, timingSafeEqual } from "crypto";
 import type { CrmAdReferral, CrmTemplate } from "./crm-types";
-import { isOptOutText } from "./crm-campaign-rules";
+import { isOptOutButtonText } from "./crm-campaign-rules";
 
 // Overridable without a code change — Meta retires each Graph API version
 // about two years after release.
@@ -260,12 +260,12 @@ export function templateHeaderKind(components: TemplateNode["components"]): CrmT
   return format === "IMAGE" ? "image" : "other";
 }
 
-/** Whether one of the quick-reply buttons unsubscribes ("Não quero receber", "Sair"…), the way the webhook understands it. */
+/** Whether one of the quick-reply buttons unsubscribes ("Não quero receber", "Não quero", "Sair"…), the way the webhook understands a tap on it. */
 export function templateHasOptOutButton(components: TemplateNode["components"]): boolean {
   return (components ?? [])
     .filter((c) => c.type === "BUTTONS")
     .flatMap((c) => c.buttons ?? [])
-    .some((b) => (b.type ?? "").toUpperCase() === "QUICK_REPLY" && isOptOutText(b.text));
+    .some((b) => (b.type ?? "").toUpperCase() === "QUICK_REPLY" && isOptOutButtonText(b.text));
 }
 
 /** Approved templates only — a pending or rejected one can't be sent anyway. Empty when the business account id isn't configured. */
