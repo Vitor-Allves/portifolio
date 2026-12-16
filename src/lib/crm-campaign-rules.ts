@@ -110,15 +110,44 @@ function imageKeyFold(s: string): string {
     .replace(/[^a-z0-9]+/g, "");
 }
 
-/** "0001 - CYMAZ Energia Solar Fotovoltaica.png" → "cymazenergiasolarfotovoltaica" (number, extension, accents, case and symbols out). */
-export function imageFileKey(fileName: string): string {
+/** Accents and symbols out, case kept: tells "EKO ESQUADRIAS" from "Eko Esquadrias" (two companies). */
+function imageCaseFold(s: string): string {
+  return s
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^A-Za-z0-9]+/g, "");
+}
+
+/**
+ * The file name without folder and extension, and the copy number Windows
+ * adds when two files would get the same name ("Nome (2).png" → 2; else 1).
+ */
+function imageFileBase(fileName: string): { base: string; copy: number } {
   const base = fileName.replace(/^.*[\\/]/, "").replace(/\.[a-z0-9]{2,5}$/i, "");
-  return imageKeyFold(base.replace(/^\s*\d+\s*[-–—_.)]?\s*/, ""));
+  const m = base.match(/\s*\((\d{1,3})\)\s*$/);
+  return m ? { base: base.slice(0, m.index), copy: Number(m[1]) } : { base, copy: 1 };
+}
+
+const LEADING_NUMBER = /^\s*\d+\s*[-–—_.)]?\s*/;
+
+/** "0001 - CYMAZ Energia Solar Fotovoltaica.png" → "cymazenergiasolarfotovoltaica" (number, extension, copy number, accents, case and symbols out). */
+export function imageFileKey(fileName: string): string {
+  return imageKeyFold(imageFileBase(fileName).base.replace(LEADING_NUMBER, ""));
+}
+
+/**
+ * The keys a file may go by, most literal first: the whole name ("360
+ * Estética Automotiva", "2i Esquadrias" — the number is part of the
+ * company), then without a leading "0001 - " numbering.
+ */
+function imageFileKeys(fileName: string, fold: (s: string) => string): string[] {
+  const { base } = imageFileBase(fileName);
+  return [...new Set([fold(base), fold(base.replace(LEADING_NUMBER, ""))].filter(Boolean))];
 }
 
 /** The order the files were numbered in ("0001 - …" → 1), to hand out images of repeated names in order. */
 export function imageFileNumber(fileName: string): number {
-  const m = fileName.replace(/^.*[\\/]/, "").match(/^\s*(\d+)/);
+  const m = fileName.replace(/^.*[\\/]/, "").match(/^\s*(\d+)\s*[-–—_.)]\s*/);
   return m ? Number(m[1]) : Number.MAX_SAFE_INTEGER;
 }
 
@@ -126,37 +155,73 @@ export function contactImageKey(name: string): string {
   return imageKeyFold(name);
 }
 
+export function contactImageCaseKey(name: string): string {
+  return imageCaseFold(name);
+}
+
 export type ImageMatch = { file: string; contactId: string };
+
+/** A contact name the CRM cut at 120 characters still finds its longer file name — when it says this much. */
+const CUT_NAME_MIN_KEY = 60;
 
 /**
  * Which contact each image file belongs to, by the company name in the file
- * name: the same name (ignoring accents, case and symbols), or — when the
- * file name was cut short — the only contact whose name starts with it.
- * Contacts sharing a name get that name's files in number order; a contact
- * gets one file at most. Each contact is listed with its name keys (its own
- * name and its company's), in the order they should receive repeated files.
+ * name: the same name (ignoring accents, case and symbols); when the file
+ * name was cut short, the only contact whose name starts with it; when the
+ * contact's name was cut short (the CRM keeps 120 characters), the contact
+ * whose long name the file starts with. A name that differs only in case
+ * ("EKO ESQUADRIAS" / "Eko Esquadrias") goes to the contact written the same
+ * way. Contacts sharing a name get that name's files in order — number,
+ * then Windows' copy number ("Nome.png", "Nome (2).png"…) — following the
+ * order the contacts are listed in (the spreadsheet's). A contact gets one
+ * file at most.
  */
 export function matchImageFiles(
   files: string[],
-  contacts: { id: string; keys: string[] }[]
+  contacts: { id: string; keys: string[]; caseKeys?: string[] }[]
 ): { matches: ImageMatch[]; unmatched: string[] } {
   const byKey = new Map<string, string[]>();
+  const caseKeysOf = new Map<string, Set<string>>();
   for (const c of contacts) {
     for (const k of new Set(c.keys.filter((k) => k.length > 0))) byKey.set(k, [...(byKey.get(k) ?? []), c.id]);
+    caseKeysOf.set(c.id, new Set((c.caseKeys ?? []).filter(Boolean)));
   }
   const allKeys = [...byKey.keys()];
   const taken = new Set<string>();
   const matches: ImageMatch[] = [];
   const unmatched: string[] = [];
-  const ordered = [...files].sort((a, b) => imageFileNumber(a) - imageFileNumber(b) || a.localeCompare(b));
+  const ordered = [...files].sort(
+    (a, b) =>
+      imageFileNumber(a) - imageFileNumber(b) ||
+      imageFileKey(a).localeCompare(imageFileKey(b)) ||
+      imageFileBase(a).copy - imageFileBase(b).copy ||
+      a.localeCompare(b)
+  );
   for (const file of ordered) {
-    const key = imageFileKey(file);
-    let ids = key ? byKey.get(key) : undefined;
-    if (!ids && key.length >= 12) {
-      const starts = allKeys.filter((k) => k.startsWith(key));
+    const keys = imageFileKeys(file, imageKeyFold);
+    let ids: string[] | undefined;
+    for (const k of keys) if (!ids) ids = byKey.get(k);
+    // The file name cut short: the only contact whose name starts with it.
+    for (const k of keys) {
+      if (ids || k.length < 12) continue;
+      const starts = allKeys.filter((x) => x.startsWith(k));
       if (starts.length === 1) ids = byKey.get(starts[0]);
     }
-    const id = ids?.find((x) => !taken.has(x));
+    // The contact's name cut short: the longest one the file name starts with.
+    if (!ids) {
+      const cut = allKeys.filter((x) => x.length >= CUT_NAME_MIN_KEY && keys.some((k) => k.startsWith(x))).sort((a, b) => b.length - a.length);
+      if (cut.length > 0 && (cut.length === 1 || cut[0].length > cut[1].length)) ids = byKey.get(cut[0]);
+    }
+    const free = (ids ?? []).filter((x) => !taken.has(x));
+    const caseKeys = imageFileKeys(file, imageCaseFold);
+    // "Nome (3).png" is the third contact of that name in the spreadsheet,
+    // even when only some of the files are sent again.
+    const { copy } = imageFileBase(file);
+    const byCopy = copy > 1 ? ids?.[copy - 1] : undefined;
+    const id =
+      (byCopy && !taken.has(byCopy) ? byCopy : undefined) ??
+      free.find((x) => caseKeys.some((k) => caseKeysOf.get(x)?.has(k))) ??
+      free[0];
     if (!id) {
       unmatched.push(file);
       continue;

@@ -9,7 +9,7 @@
 
 import { getDb } from "./db";
 import { CrmInputError, CrmNotFoundError, iso, type CrmActor } from "./crm-core";
-import { CONTACT_IMAGE_DAYS, contactImageKey, matchImageFiles } from "./crm-campaign-rules";
+import { CONTACT_IMAGE_DAYS, contactImageCaseKey, contactImageKey, matchImageFiles } from "./crm-campaign-rules";
 import { cleanFileName, detectType } from "./crm-files";
 import { uploadMedia } from "./whatsapp";
 
@@ -36,13 +36,22 @@ export async function matchContactImages(
             EXISTS (SELECT 1 FROM crm_contact_images ci WHERE ci.contact_id = c.id AND ci.uploaded_at > now() - interval '${CONTACT_IMAGE_DAYS} days') AS has_image
      FROM crm_contacts c LEFT JOIN crm_companies co ON co.id = c.company_id
      WHERE c.archived_at IS NULL ${visibleTo ? "AND (c.owner_id = $1 OR c.owner_id IS NULL)" : ""}
-     ORDER BY c.created_at, c.id`,
+     -- The spreadsheet's order: a whole import shares one created_at, but its
+     -- "created" events were written row by row (seq). Contacts with the same
+     -- name get their images in that order ("Nome.png", "Nome (2).png"…).
+     ORDER BY c.created_at,
+              (SELECT min(e.seq) FROM crm_events e WHERE e.contact_id = c.id AND e.kind = 'created'),
+              c.id`,
     visibleTo ? [visibleTo] : []
   );
   const byId = new Map(rows.map((r) => [r.id, r]));
   const { matches, unmatched } = matchImageFiles(
     files,
-    rows.map((r) => ({ id: r.id, keys: [contactImageKey(r.name), contactImageKey(r.company ?? "")] }))
+    rows.map((r) => ({
+      id: r.id,
+      keys: [contactImageKey(r.name), contactImageKey(r.company ?? "")],
+      caseKeys: [contactImageCaseKey(r.name), contactImageCaseKey(r.company ?? "")],
+    }))
   );
   return {
     matches: matches.map((m) => ({ file: m.file, contactId: m.contactId, contactName: byId.get(m.contactId)!.name, hadImage: byId.get(m.contactId)!.has_image })),

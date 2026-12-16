@@ -38,7 +38,7 @@ console.log("ok - the image says the same short name as the message");
 console.log("prospecting unit: all checks passed");
 
 // ---- "Imagem de cada contato": file names → contacts ----
-import { contactImageKey, imageFileKey, matchImageFiles } from "../../src/lib/crm-campaign-rules";
+import { contactImageCaseKey, contactImageKey, imageFileKey, matchImageFiles } from "../../src/lib/crm-campaign-rules";
 assert.equal(imageFileKey("0001 - CYMAZ Energia Solar Fotovoltaica.png"), "cymazenergiasolarfotovoltaica");
 assert.equal(imageFileKey("pasta/0042 - Clínica Sol & Mar.JPG"), "clinicasolmar");
 assert.equal(imageFileKey("0123 - MadeiraMadeira - Loja de Móveis e Artigos para Casa.jpeg"), contactImageKey("MadeiraMadeira - Loja de Móveis e Artigos para Casa"));
@@ -79,3 +79,44 @@ assert.ok(isOptOutButtonText("Não quero") && isOptOutButtonText("NÃO QUERO!"),
 assert.ok(!isOptOutText("Não quero") && !isOptOutText("não quero agora, obrigado"), "typed \"não quero\" is an answer, not an unsubscribe");
 assert.ok(!isOptOutButtonText("Quero receber") && !isOptOutButtonText("Agora não"), "\"Quero receber\" and \"Agora não\" keep the contact");
 console.log("ok - opt-out texts: typed vs. tapped");
+
+// ---- the files of a real folder (dez/2026): no numbering, a company whose name
+// starts with a number, names longer than the CRM keeps, Windows' "(2)" copies ----
+const who = (id: string, name: string) => ({ id, keys: [contactImageKey(name)], caseKeys: [contactImageCaseKey(name)] });
+const longName = "Studio Exemplo - Estética Automotiva - Vitrificação - Cristalização - PPF - Polimento - Higienização interna e externa completa";
+const folk = [
+  who("n360", "360 Estética Automotiva"),
+  who("decoy", "Estética Automotiva"),
+  who("n2i", "2i Esquadrias de Alumínio"),
+  who("long", longName.slice(0, 120)),
+  who("upper", "ALFA VIDROS"),
+  who("lower", "Alfa Vidros"),
+  who("s1", "Rede Sol Placas"),
+  who("s2", "Rede Sol Placas"),
+  who("s3", "Rede Sol Placas"),
+];
+const folder = matchImageFiles(
+  [
+    "360 Estética Automotiva.png",
+    "2i Esquadrias de Alumínio.png",
+    `${longName.replace(/ - /g, " - ")}.png`,
+    "Alfa Vidros (2).png",
+    "ALFA VIDROS.png",
+    "Rede Sol Placas (3).png",
+    "Rede Sol Placas.png",
+    "Rede Sol Placas (2).png",
+  ],
+  folk
+);
+const got = Object.fromEntries(folder.matches.map((m) => [m.file, m.contactId]));
+assert.equal(got["360 Estética Automotiva.png"], "n360", "a number that is part of the name stays in it (not the generic \"Estética Automotiva\")");
+assert.equal(got["2i Esquadrias de Alumínio.png"], "n2i");
+assert.equal(got[`${longName}.png`], "long", "a name the CRM cut at 120 characters still finds its file");
+assert.equal(got["ALFA VIDROS.png"], "upper", "same name, different case: each to the one written the same way");
+assert.equal(got["Alfa Vidros (2).png"], "lower");
+assert.deepEqual([got["Rede Sol Placas.png"], got["Rede Sol Placas (2).png"], got["Rede Sol Placas (3).png"]], ["s1", "s2", "s3"], "Windows copies follow the spreadsheet order");
+assert.deepEqual(folder.unmatched, []);
+// Sending only some of them again: "(3)" is still the third contact of that name.
+assert.deepEqual(matchImageFiles(["Rede Sol Placas (3).png"], folk).matches.map((m) => m.contactId), ["s3"]);
+assert.deepEqual(matchImageFiles(["Alfa Vidros (2).png"], folk).matches.map((m) => m.contactId), ["lower"]);
+console.log("ok - a real folder: names starting with numbers, long names, case twins and Windows copies");
