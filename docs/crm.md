@@ -604,6 +604,55 @@ WhatsApp está em [`whatsapp-crm-setup.md`](./whatsapp-crm-setup.md).
 
 ## Registro de alterações
 
+### Conversas: painel lateral do contato
+
+Pedido do Vitor (dez/2026): etiquetas, tabulação, ações e dados do contato
+ficavam cada um num canto da tela da conversa. Agora tudo isso fica num
+painel lateral, que abre pelo ícone no canto direito do cabeçalho da conversa.
+Nenhuma mudança no banco nem nas rotas.
+
+- **A conversa fica limpa:** no cabeçalho ficam o nome, o telefone e a
+  empresa. Em telas largas aparecem também os selos (Encerrado, Voltou,
+  Descadastrado) e a janela de 24h. Depois vêm o ícone do painel e o ×, que
+  fecha a conversa.
+  - Uma linha fina logo abaixo avisa quando ninguém atende ou quando outra
+    pessoa está atendendo, com o atalho "Assumir ou transferir".
+  - As abas Conversa / Tarefas / Detalhes e histórico e a barra de atendimento
+    saíram da tela de Conversas.
+- **O painel do contato tem tudo, nesta ordem:**
+  1. **Identificação:** nome, telefone, e-mail, empresa, temperatura, decisor
+     e retorno, mais o botão **Resumo** (IA) e o pedido de transferência de
+     lead.
+  2. **Atendimento:** quem atende, **Assumir**, **Transferir para…**,
+     **Liberar** e a janela de 24h.
+  3. **Encerrar atendimento (tabulação):** abre o mesmo "Como terminou?" de
+     antes. Quando o atendimento já está encerrado, mostra como terminou, com
+     **Reabrir**.
+  4. **Etiquetas:** todas as etiquetas, num lugar só, com o grupo Atendimento
+     no começo da lista.
+  5. **Oportunidade no funil:** etapa, responsável, valor e como fechou.
+  6. **Tarefas:** com **+ Tarefa**, que abre o formulário completo.
+  7. **Dados do contato** e **Consentimento e situação**.
+  8. **Anexos**, **LGPD** (só Administrador) e o anúncio de origem.
+  9. **Notas e histórico.**
+- **Atalhos:** os botões no topo do painel (Atendimento, Encerrar,
+  Etiquetas, Funil, Tarefas, Dados, Histórico) levam direto à seção.
+- **Onde o painel abre:**
+  - Quando a área da conversa tem 46rem ou mais (tela de 1440 px ou maior), o
+    painel abre ao lado da conversa.
+  - Em telas menores, abre por cima da conversa; no celular, ocupa a tela
+    toda.
+- **Como fechar:** pelo × do painel, pelo ícone ou com Esc.
+- **Continua aberto na próxima conversa** (no computador), para etiquetar ou
+  encerrar várias seguidas.
+- **Fora de Conversas nada mudou:** aberto pelo Funil, por Contatos ou por
+  Clientes, o painel do contato continua com as abas. Os blocos de dados,
+  consentimento, anúncio e notas agora vêm de `CrmContactInfo.tsx`, e os dois
+  layouts usam o mesmo código.
+- **Erros:** o que é feito no painel lateral mostra o erro no próprio painel.
+  O que é feito na conversa (enviar, reagir, arquivo) mostra o erro acima das
+  mensagens.
+
 ### Campanhas agendadas e enviadas pelo servidor (schema v37)
 
 Pedido do Vitor (dez/2026): "quando eu pedir disparo de ação quero que isso
@@ -1016,7 +1065,8 @@ Pedido do Vitor (dez/2026): o CRM tinha partes que a equipe não usa.
 - **Conversa sem negócios:** o contato aberto pela tela Conversas tem a aba
   **Tarefas** (só tarefas), sem oportunidades, diagnóstico ou
   "+ Oportunidade". Aberto pelo Funil ou por Contatos, o painel continua com
-  "Negócio e tarefas".
+  "Negócio e tarefas". (Desde o painel lateral, as tarefas da conversa ficam
+  no painel do contato; veja "Conversas: painel lateral do contato".)
 - **Empresas sai do menu:** cadastro de empresa e cliente ativo são a mesma
   coisa para a equipe. Em Clientes ativos, **+ Novo cliente** cadastra a
   empresa ali mesmo ("+ Cadastrar "Nome" · empresa nova") quando ela não

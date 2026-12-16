@@ -323,6 +323,8 @@ function CrmAppInner({
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   // The conversation open beside the Conversas list (wide screens only).
   const [conversationId, setConversationId] = useState<string | null>(null);
+  /** Conversas (desktop): the contact's side panel stays open from one conversation to the next. */
+  const [conversationSideOpen, setConversationSideOpen] = useState(false);
   const isWide = useSyncExternalStore(subscribeWide, () => window.matchMedia(WIDE_QUERY).matches, () => false);
   const [companyId, setCompanyId] = useState<string | null>(null);
   const [proposalId, setProposalId] = useState<string | null>(null);
@@ -744,6 +746,8 @@ function CrmAppInner({
                   key={conversationId}
                   embedded
                   fromConversation
+                  sideOpen={conversationSideOpen}
+                  onSideOpenChange={setConversationSideOpen}
                   contactId={conversationId}
                   currentUserId={currentUserId}
                   caps={caps}

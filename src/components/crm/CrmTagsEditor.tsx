@@ -18,11 +18,14 @@ export default function CrmTagsEditor({
   endpoint,
   canEdit,
   onChanged,
+  firstGroup,
 }: {
   links: TagLink[];
   endpoint: string;
   canEdit: boolean;
   onChanged: () => void;
+  /** A group listed first in "+ Adicionar etiqueta" (Atendimento, in Conversas). */
+  firstGroup?: string;
 }) {
   const { tag, tagGroups } = useCatalog();
   const [busy, setBusy] = useState(false);
@@ -45,7 +48,10 @@ export default function CrmTagsEditor({
     onChanged();
   }
 
-  const available = tagGroups.map((g) => ({ ...g, tags: g.tags.filter((t) => !has.has(t.id)) })).filter((g) => g.tags.length > 0);
+  const available = tagGroups
+    .map((g) => ({ ...g, tags: g.tags.filter((t) => !has.has(t.id)) }))
+    .filter((g) => g.tags.length > 0)
+    .sort((a, b) => Number(b.id === firstGroup) - Number(a.id === firstGroup));
 
   return (
     <section className="space-y-2" aria-label="Etiquetas">
