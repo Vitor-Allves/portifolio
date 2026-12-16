@@ -463,6 +463,8 @@ http
         const id = `upl-${++n}`;
         UPLOADS.set(id, { mime: type, body: Buffer.from(file.data) });
         fs.appendFileSync(path.join(DIR, "uploads.jsonl"), JSON.stringify({ id, type, filename: (file.headers.match(/filename="([^"]*)"/) ?? [])[1], bytes: file.data.length }) + "\n");
+        // The bytes too, for the tests that check what went to Meta (the voice message's Ogg file).
+        fs.writeFileSync(path.join(DIR, `${id}.bin`), file.data);
         return json(200, { id });
       }
       const mediaMeta = req.method === "GET" && req.url.match(/^\/v\d+\.\d+\/(media-[a-z]+|upl-\d+)$/);
@@ -481,7 +483,14 @@ http
       }
       if (req.method === "POST" && req.url.endsWith("/messages")) {
         const b = JSON.parse(body || "{}");
+        // Blue ticks / "digitando…": not a message.
+        if (b.status === "read") {
+          fs.appendFileSync(path.join(DIR, "reads.jsonl"), JSON.stringify({ messageId: b.message_id, typing: b.typing_indicator?.type ?? null }) + "\n");
+          if (fs.existsSync(path.join(DIR, "read-error"))) return json(400, { error: { message: "Invalid message id", code: 131009 } });
+          return json(200, { success: true });
+        }
         const id = `wamid.fake.${Date.now()}.${++n}`;
+        const media = b.image ?? b.video ?? b.audio ?? b.document;
         const entry = {
           id,
           to: b.to,
@@ -491,9 +500,17 @@ http
           headerImage: b.template?.components?.find((c) => c.type === "header")?.parameters?.[0]?.image?.link,
           headerImageId: b.template?.components?.find((c) => c.type === "header")?.parameters?.[0]?.image?.id,
           text: b.text?.body,
+          context: b.context?.message_id,
+          mediaId: media?.id,
+          caption: media?.caption,
+          filename: media?.filename,
+          voice: media?.voice,
+          reaction: b.reaction,
         };
         fs.appendFileSync(path.join(DIR, "sent.jsonl"), JSON.stringify(entry) + "\n");
         if (fs.existsSync(path.join(DIR, "ratelimit"))) return json(400, { error: { message: "spam rate limit hit", code: 131048 } });
+        // An older Graph version that doesn't know the voice-message flag.
+        if (media?.voice && fs.existsSync(path.join(DIR, "voice-error"))) return json(400, { error: { message: "(#100) Param audio[voice] is not valid", code: 100 } });
         if (String(b.to).endsWith("99")) {
           return json(400, { error: { message: "Recipient phone number not on WhatsApp", code: 131026, error_data: { details: "Número sem WhatsApp" } } });
         }

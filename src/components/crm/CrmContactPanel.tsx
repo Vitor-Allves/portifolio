@@ -36,6 +36,17 @@ import { describeEvent } from "./crm-event-text";
 import CrmAnalysisDialog from "./CrmAnalysisDialog";
 import CrmScheduledMessages, { defaultScheduleValue } from "./CrmScheduledMessages";
 import CrmLgpdBox from "./CrmLgpdBox";
+import {
+  CHAT_FILE_ACCEPT,
+  EmojiButton,
+  MAX_FILES_AT_ONCE,
+  MessageBubble,
+  PendingFiles,
+  ReplyBar,
+  VoiceRecorder,
+  canRecordVoice,
+  prepareChatFile,
+} from "./CrmChat";
 
 type CrmContactPanelProps = {
   contactId: string;
@@ -93,51 +104,9 @@ type ContactForm = {
   need: string;
 };
 
-const STATUS_LABEL: Record<string, string> = { sent: "Enviada", delivered: "Entregue", read: "Lida", failed: "Falhou" };
-
 async function errorFrom(res: Response, fallback: string): Promise<string> {
   const body = (await res.json().catch(() => null)) as { error?: string } | null;
   return body?.error ?? fallback;
-}
-
-function MessageBubble({ message }: { message: CrmMessage }) {
-  const out = message.direction === "out";
-  const mediaUrl = message.mediaId ? `/api/crm/media/${encodeURIComponent(message.mediaId)}/` : null;
-  return (
-    <div className={`flex ${out ? "justify-end" : "justify-start"}`}>
-      <div
-        className={`max-w-[85%] rounded-2xl border px-3.5 py-2 ${
-          out
-            ? "bg-crm-bubble-out text-crm-bubble-out-text border-transparent rounded-br-md"
-            : "bg-crm-bubble-in text-crm-text border-crm-line rounded-bl-md shadow-[var(--crm-shadow)]"
-        }`}
-      >
-        {message.templateName && (
-          <p className="text-[10.5px] tracking-[0.06em] uppercase opacity-60 mb-1">
-            {message.campaignName ? `Campanha · ${message.campaignName}` : `Modelo · ${message.templateName}`}
-          </p>
-        )}
-        {mediaUrl && message.type === "image" && (
-          // eslint-disable-next-line @next/next/no-img-element -- streamed from the authenticated media proxy, not a static asset
-          <img src={mediaUrl} alt="Imagem enviada pelo contato" className="max-h-64 rounded-lg mb-1" />
-        )}
-        {mediaUrl && message.type === "audio" && <audio controls src={mediaUrl} className="max-w-full mb-1" />}
-        {mediaUrl && message.type === "video" && <video controls src={mediaUrl} className="max-h-64 rounded-lg mb-1" />}
-        {mediaUrl && !["image", "audio", "video"].includes(message.type) && (
-          <a href={mediaUrl} target="_blank" rel="noreferrer" className="block text-[12.5px] underline mb-1">
-            Abrir arquivo
-          </a>
-        )}
-        {message.body && <p className="text-[13px] whitespace-pre-wrap break-words">{message.body}</p>}
-        <p className="mt-1 text-[10.5px] opacity-60 text-right">
-          {dateTime(message.createdAt)}
-          {out && message.sentByName ? ` · ${message.sentByName}` : ""}
-          {out && message.status ? ` · ${STATUS_LABEL[message.status] ?? message.status}` : ""}
-        </p>
-        {message.error && <p className={`mt-0.5 text-[11px] font-medium ${out ? "text-red-400" : "text-crm-red"}`}>{message.error}</p>}
-      </div>
-    </div>
-  );
 }
 
 function QuickReplies({
@@ -373,6 +342,19 @@ export default function CrmContactPanel({
   const [now, setNow] = useState(() => Date.now());
   const messagesRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
+  /** Photos, videos or documents picked with the clip, pasted or dropped: they go out with the text as the first one's caption. */
+  const [pendingFiles, setPendingFiles] = useState<File[]>([]);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  /** WhatsApp's "Responder": the message the next one answers (quoted). */
+  const [replyingTo, setReplyingTo] = useState<CrmMessage | null>(null);
+  const [recording, setRecording] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  /** A quoted message just jumped to: highlighted for a moment. */
+  const [highlightId, setHighlightId] = useState<string | null>(null);
+  /** The last time "digitando…" was shown to the contact (it lasts ~25 s on their side). */
+  const lastTypingAt = useRef(0);
+  /** The newest message of the contact already marked as read on WhatsApp. */
+  const readMarked = useRef<string | null>(null);
 
   const load = useCallback(async () => {
     const res = await fetch(`/api/crm/contacts/${contactId}/`);
@@ -493,8 +475,145 @@ export default function CrmContactPanel({
 
   async function sendText(e?: FormEvent) {
     e?.preventDefault();
+    if (pendingFiles.length > 0) {
+      await sendPendingFiles();
+      return;
+    }
     if (!text.trim()) return;
-    if (await send({ kind: "text", body: text })) setText("");
+    if (replyingTo && scheduleAt !== null) {
+      setActionError("Uma resposta citando uma mensagem não pode ser agendada: tire a citação ou envie agora.");
+      return;
+    }
+    const body: Record<string, unknown> = { kind: "text", body: text };
+    if (replyingTo) body.replyTo = replyingTo.id;
+    if (await send(body)) {
+      setText("");
+      setReplyingTo(null);
+    }
+  }
+
+  /**
+   * Photo, video, document or voice message on WhatsApp — a new one (photos
+   * and documents are kept in Anexos after they go out) or one already in
+   * Anexos. Only with the 24h window open; answers the quoted message, if any.
+   */
+  async function sendFile(what: { file: File; caption: string } | { voice: Blob } | { fileId: string }): Promise<boolean> {
+    if (scheduleAt !== null) {
+      setActionError("Arquivos e áudios não são agendados: envie agora ou tire o agendamento.");
+      return false;
+    }
+    setSending(true);
+    let res: Response;
+    try {
+      if ("fileId" in what) {
+        res = await fetch(`/api/crm/contacts/${contactId}/messages/file/`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ fileId: what.fileId, takeover: attendedByOther }),
+        });
+      } else {
+        const form = new FormData();
+        if ("voice" in what) form.set("voice", what.voice, "voz");
+        else {
+          form.set("file", what.file);
+          form.set("caption", what.caption.trim());
+        }
+        form.set("takeover", String(attendedByOther));
+        if (replyingTo) form.set("replyTo", replyingTo.id);
+        res = await fetch(`/api/crm/contacts/${contactId}/messages/file/`, { method: "POST", body: form });
+      }
+    } catch {
+      setSending(false);
+      setActionError("Sem conexão com o CRM agora. Confira a internet e tente de novo.");
+      return false;
+    }
+    setSending(false);
+    if (!res.ok) {
+      setActionError(await errorFrom(res, res.status === 413 ? "Arquivo grande demais: o limite é 4 MB." : "Não foi possível enviar o arquivo."));
+      return false;
+    }
+    setActionError(null);
+    setReplyingTo(null);
+    await load();
+    onChanged();
+    return true;
+  }
+
+  /** The waiting files, one after the other (the text goes as the first one's caption). Stops at the first that fails, keeping the rest. */
+  async function sendPendingFiles() {
+    const queue = [...pendingFiles];
+    let caption = text;
+    while (queue.length > 0) {
+      if (!(await sendFile({ file: queue[0], caption }))) {
+        setPendingFiles(queue);
+        setText(caption);
+        return;
+      }
+      queue.shift();
+      caption = "";
+      setPendingFiles([...queue]);
+      setText("");
+    }
+  }
+
+  /** Files from the clip, a paste or a drop: photos reduced like WhatsApp does, the rest checked. */
+  async function addFiles(list: File[]) {
+    if (list.length === 0) return;
+    const room = MAX_FILES_AT_ONCE - pendingFiles.length;
+    if (room <= 0) return setActionError(`Até ${MAX_FILES_AT_ONCE} arquivos por vez.`);
+    const results = await Promise.all(list.slice(0, room).map((f) => prepareChatFile(f)));
+    const ready = results.flatMap((r) => ("file" in r ? [r.file] : []));
+    const errors = results.flatMap((r) => ("error" in r ? [r.error] : []));
+    if (list.length > room) errors.push(`Até ${MAX_FILES_AT_ONCE} arquivos por vez: os demais ficaram de fora.`);
+    setActionError(errors.length ? errors.join(" ") : null);
+    if (ready.length) {
+      setPendingFiles((cur) => [...cur, ...ready]);
+      composerRef.current?.focus();
+    }
+  }
+
+  /** WhatsApp's long-press reaction (an empty emoji takes it off). */
+  async function react(m: CrmMessage, emoji: string) {
+    const res = await fetch(`/api/crm/contacts/${contactId}/messages/react/`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ messageId: m.id, emoji, takeover: attendedByOther }),
+    }).catch(() => null);
+    if (!res) return setActionError("Sem conexão com o CRM agora. Confira a internet e tente de novo.");
+    if (!res.ok) return setActionError(await errorFrom(res, "Não foi possível reagir."));
+    setActionError(null);
+    await load();
+  }
+
+  function jumpTo(id: string) {
+    const el = document.getElementById(`msg-${id}`);
+    if (!el) return;
+    el.scrollIntoView({ behavior: "smooth", block: "center" });
+    setHighlightId(id);
+    setTimeout(() => setHighlightId((cur) => (cur === id ? null : cur)), 1600);
+  }
+
+  function insertEmoji(emoji: string) {
+    const el = composerRef.current;
+    const at = el ? el.selectionStart : text.length;
+    const to = el ? el.selectionEnd : text.length;
+    setText((t) => t.slice(0, at) + emoji + t.slice(to));
+    requestAnimationFrame(() => {
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(at + emoji.length, at + emoji.length);
+    });
+  }
+
+  /** "digitando…" on the contact's phone while someone writes the answer (at most every 20 s; best effort). */
+  function showTyping() {
+    if (Date.now() - lastTypingAt.current < 20_000) return;
+    lastTypingAt.current = Date.now();
+    void fetch(`/api/crm/contacts/${contactId}/messages/read/`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ typing: true }),
+    }).catch(() => {});
   }
 
   async function addNote(e: FormEvent) {
@@ -539,6 +658,23 @@ export default function CrmContactPanel({
 
   const attendedByOther = Boolean(detail?.attendantId && detail.attendantId !== currentUserId);
   const windowOpen = detail ? serviceWindowRemainingMs(detail.lastInboundAt, now) > 0 : false;
+  const canSendHere = Boolean(detail && caps.sendWhatsApp && detail.phone && whatsappConfigured && !detail.conversationHidden);
+
+  // Like WhatsApp Web with the chat open: the contact's new messages get the
+  // blue ticks on their phone — only while this tab is in view, and only for
+  // who answers conversations.
+  const newestUnread = detail?.messages.findLast((m) => m.direction === "in" && m.status === "received")?.id ?? null;
+  useEffect(() => {
+    if (!canSendHere || !newestUnread || readMarked.current === newestUnread) return;
+    const mark = () => {
+      if (document.visibilityState !== "visible" || readMarked.current === newestUnread) return;
+      readMarked.current = newestUnread;
+      void fetch(`/api/crm/contacts/${contactId}/messages/read/`, { method: "POST" }).catch(() => {});
+    };
+    mark();
+    document.addEventListener("visibilitychange", mark);
+    return () => document.removeEventListener("visibilitychange", mark);
+  }, [canSendHere, newestUnread, contactId]);
   const win = detail ? windowLabel(detail.lastInboundAt, now) : null;
   const fields: ContactForm | null =
     form ??
@@ -1055,7 +1191,29 @@ export default function CrmContactPanel({
                     </span>
                   </div>
                 </section>
-                <div ref={messagesRef} className="flex-1 overflow-y-auto bg-crm-sunken px-5 py-4 space-y-2.5">
+                <div
+                  ref={messagesRef}
+                  className="relative flex-1 overflow-y-auto bg-crm-sunken px-5 py-4 space-y-2.5"
+                  onDragOver={(e) => {
+                    if (!canSendHere || !windowOpen || !e.dataTransfer.types.includes("Files")) return;
+                    e.preventDefault();
+                    setDragging(true);
+                  }}
+                  onDragLeave={(e) => {
+                    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false);
+                  }}
+                  onDrop={(e) => {
+                    if (!canSendHere || !windowOpen) return;
+                    e.preventDefault();
+                    setDragging(false);
+                    void addFiles(Array.from(e.dataTransfer.files));
+                  }}
+                >
+                  {dragging && (
+                    <div className="pointer-events-none sticky top-0 z-10 -mx-5 -mt-4 mb-2 flex h-24 items-center justify-center border-2 border-dashed border-crm-accent bg-crm-raised/90 text-[13px] font-semibold text-crm-accent">
+                      Solte aqui para enviar no WhatsApp
+                    </div>
+                  )}
                   {detail.messages.length === 0 ? (
                     <div className="h-full flex flex-col items-center justify-center text-center gap-3 py-6">
                       <Mascot name="legacyDoubt" decorative className="h-32 w-auto" />
@@ -1064,7 +1222,27 @@ export default function CrmContactPanel({
                       </p>
                     </div>
                   ) : (
-                    detail.messages.map((m) => <MessageBubble key={m.id} message={m} />)
+                    detail.messages.map((m) => (
+                      <MessageBubble
+                        key={m.id}
+                        message={m}
+                        contactName={detail.name}
+                        highlighted={highlightId === m.id}
+                        onJump={jumpTo}
+                        actions={
+                          canSendHere && windowOpen
+                            ? {
+                                onReply: (msg) => {
+                                  setReplyingTo(msg);
+                                  setShowTemplates(false);
+                                  composerRef.current?.focus();
+                                },
+                                onReact: (msg, emoji) => void react(msg, emoji),
+                              }
+                            : null
+                        }
+                      />
+                    ))
                   )}
                 </div>
                 <div className="border-t border-crm-line px-5 py-2.5 space-y-2">
@@ -1113,59 +1291,127 @@ export default function CrmContactPanel({
                   )}
                   {!caps.sendWhatsApp || !detail.phone || !whatsappConfigured ? null : windowOpen && !showTemplates ? (
                     <form onSubmit={sendText} className="space-y-2">
-                      <textarea
-                        value={text}
-                        onChange={(e) => setText(e.target.value)}
-                        onKeyDown={(e) => {
-                          // Enter sends, like WhatsApp Web; Shift+Enter breaks the line. Not while an
-                          // accent / IME composition is open, and not on a phone or tablet without a
-                          // mouse or touchpad (no Shift on a touch keyboard: its Enter keeps breaking
-                          // the line, and the Enviar button sends). A notebook with a touch screen
-                          // still has a touchpad, so Enter sends there.
-                          if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
-                          if (!e.ctrlKey && !e.metaKey && !window.matchMedia("(any-pointer: fine)").matches) return;
-                          e.preventDefault();
-                          // Taking over someone else's conversation stays a click on "Assumir e responder" — Enter points at it.
-                          if (attendedByOther) {
-                            setTakeoverHint(true);
-                            return;
+                      {replyingTo && <ReplyBar message={replyingTo} contactName={detail.name} onCancel={() => setReplyingTo(null)} />}
+                      {pendingFiles.length > 0 && <PendingFiles files={pendingFiles} onRemove={(i) => setPendingFiles((cur) => cur.filter((_, j) => j !== i))} />}
+                      {recording ? (
+                        <VoiceRecorder sending={sending} onClose={() => setRecording(false)} onSend={(audio) => sendFile({ voice: audio })} />
+                      ) : (
+                        <textarea
+                          value={text}
+                          onChange={(e) => {
+                            setText(e.target.value);
+                            if (e.target.value.trim() && scheduleAt === null) showTyping();
+                          }}
+                          onPaste={(e) => {
+                            // A copied photo or print screen becomes an attachment, like WhatsApp Web. Text (even
+                            // from Excel or Word, which also put a picture in the clipboard) is pasted as text.
+                            const files = Array.from(e.clipboardData.files);
+                            if (files.length === 0 || e.clipboardData.getData("text/plain").trim()) return;
+                            e.preventDefault();
+                            void addFiles(files);
+                          }}
+                          onKeyDown={(e) => {
+                            // Enter sends, like WhatsApp Web; Shift+Enter breaks the line. Not while an
+                            // accent / IME composition is open, and not on a phone or tablet without a
+                            // mouse or touchpad (no Shift on a touch keyboard: its Enter keeps breaking
+                            // the line, and the Enviar button sends). A notebook with a touch screen
+                            // still has a touchpad, so Enter sends there.
+                            if (e.key === "Escape" && replyingTo) {
+                              setReplyingTo(null);
+                              return;
+                            }
+                            if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
+                            if (!e.ctrlKey && !e.metaKey && !window.matchMedia("(any-pointer: fine)").matches) return;
+                            e.preventDefault();
+                            // Taking over someone else's conversation stays a click on "Assumir e responder" — Enter points at it.
+                            if (attendedByOther) {
+                              setTakeoverHint(true);
+                              return;
+                            }
+                            if (!sending) void sendText();
+                          }}
+                          ref={composerRef}
+                          rows={2}
+                          placeholder={
+                            pendingFiles.length > 0
+                              ? "Legenda (opcional)"
+                              : "Escreva a resposta (Enter envia · Shift+Enter quebra a linha)"
                           }
-                          if (!sending) void sendText();
-                        }}
-                        ref={composerRef}
-                        rows={2}
-                        placeholder="Escreva a resposta (Enter envia · Shift+Enter quebra a linha)"
-                        aria-label="Mensagem"
-                        className={`${CRM_INPUT} resize-none overflow-y-auto`}
-                      />
+                          aria-label="Mensagem"
+                          className={`${CRM_INPUT} resize-none overflow-y-auto`}
+                        />
+                      )}
                       {attendedByOther && (
                         <p className={`text-[11.5px] text-crm-amber ${takeoverHint ? "font-semibold" : ""}`} role={takeoverHint ? "alert" : undefined}>
                           {detail.attendantName} está atendendo esta conversa.{" "}
                           {takeoverHint ? "Para responder, clique em “Assumir e responder”: o Enter não assume a conversa de outra pessoa." : "Ao enviar, você assume o atendimento (fica no histórico)."}
                         </p>
                       )}
-                      <div className="flex flex-wrap items-center gap-2">
-                        <QuickReplies quickReplies={quickReplies} onPick={(b) => setText((t) => (t ? `${t}\n${b}` : b))} onChange={onQuickRepliesChange} />
-                        <button
-                          type="button"
-                          onClick={() => setShowTemplates(true)}
-                          className={CRM_BTN_OUTLINE}
-                        >
-                          Enviar modelo
-                        </button>
-                        {scheduleAt === null && !detail.optedOutAt && (
-                          <button type="button" onClick={() => setScheduleAt(defaultScheduleValue())} className={CRM_BTN_OUTLINE}>
-                            Agendar
+                      {!recording && (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <EmojiButton onPick={insertEmoji} disabled={sending} />
+                          <button
+                            type="button"
+                            onClick={() => fileInputRef.current?.click()}
+                            disabled={sending}
+                            aria-label="Anexar foto, vídeo ou documento"
+                            title="Foto, vídeo (MP4) ou documento (PDF, Word, Excel, PowerPoint, TXT, CSV), até 4 MB cada. Também dá para colar (Ctrl+V) ou arrastar para a conversa."
+                            className={CRM_BTN_OUTLINE}
+                          >
+                            📎
                           </button>
-                        )}
-                        <button
-                          type="submit"
-                          disabled={sending || !text.trim()}
-                          className={`ml-auto ${CRM_BTN_PRIMARY}`}
-                        >
-                          {scheduleAt !== null ? (sending ? "Agendando..." : "Agendar envio") : sending ? "Enviando..." : attendedByOther ? "Assumir e responder" : "Enviar"}
-                        </button>
-                      </div>
+                          <input
+                            ref={fileInputRef}
+                            type="file"
+                            multiple
+                            accept={CHAT_FILE_ACCEPT}
+                            className="hidden"
+                            aria-label="Escolher foto, vídeo ou documento"
+                            onChange={(e) => {
+                              const files = Array.from(e.target.files ?? []);
+                              e.target.value = "";
+                              void addFiles(files);
+                            }}
+                          />
+                          <QuickReplies quickReplies={quickReplies} onPick={(b) => setText((t) => (t ? `${t}\n${b}` : b))} onChange={onQuickRepliesChange} />
+                          <button
+                            type="button"
+                            onClick={() => setShowTemplates(true)}
+                            className={CRM_BTN_OUTLINE}
+                          >
+                            Enviar modelo
+                          </button>
+                          {scheduleAt === null && !detail.optedOutAt && (
+                            <button type="button" onClick={() => setScheduleAt(defaultScheduleValue())} className={CRM_BTN_OUTLINE}>
+                              Agendar
+                            </button>
+                          )}
+                          <span className="ml-auto flex items-center gap-2">
+                            {scheduleAt === null && pendingFiles.length === 0 && !text.trim() && canRecordVoice() && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setActionError(null);
+                                  setRecording(true);
+                                }}
+                                disabled={sending}
+                                aria-label="Gravar áudio"
+                                title="Gravar áudio (chega como mensagem de voz)"
+                                className={CRM_BTN_OUTLINE}
+                              >
+                                🎤
+                              </button>
+                            )}
+                            <button
+                              type="submit"
+                              disabled={sending || (!text.trim() && pendingFiles.length === 0)}
+                              className={CRM_BTN_PRIMARY}
+                            >
+                              {scheduleAt !== null ? (sending ? "Agendando..." : "Agendar envio") : sending ? "Enviando..." : attendedByOther ? "Assumir e responder" : "Enviar"}
+                            </button>
+                          </span>
+                        </div>
+                      )}
                     </form>
                   ) : (
                     <div className="space-y-2">
@@ -1197,7 +1443,15 @@ export default function CrmContactPanel({
               </>
             ) : (
               <div className="flex-1 overflow-y-auto px-5 py-4 space-y-6">
-                <CrmFiles target={{ contactId: detail.id }} canEdit={caps.editContacts} />
+                <CrmFiles
+                  target={{ contactId: detail.id }}
+                  canEdit={caps.editContacts}
+                  onSendWhatsApp={
+                    caps.sendWhatsApp && detail.phone && whatsappConfigured && windowOpen
+                      ? async (fileId) => ((await sendFile({ fileId })) ? null : "Não foi possível enviar. Veja o aviso na conversa.")
+                      : undefined
+                  }
+                />
                 <CrmTagsEditor
                   links={detail.tagLinks}
                   endpoint={`/api/crm/contacts/${detail.id}/tags/`}

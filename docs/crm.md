@@ -604,6 +604,60 @@ WhatsApp está em [`whatsapp-crm-setup.md`](./whatsapp-crm-setup.md).
 
 ## Registro de alterações
 
+### Conversas como no WhatsApp Web (schema v36)
+
+Pedido do Vitor (dez/2026): "as funcionalidades do WhatsApp normal, do
+WhatsApp Web, ali no CRM". Tudo só com a janela de 24h aberta (regra da Meta
+para qualquer mensagem que não seja modelo) e só para quem envia mensagens.
+
+- **Gravar áudio** (🎤, quando a caixa de texto está vazia): grava pelo
+  microfone com o tempo correndo; **Enviar áudio** manda na hora, **Parar e
+  ouvir** deixa ouvir antes, **Descartar** joga fora. Chega no celular do
+  contato como **mensagem de voz** do WhatsApp (com o player de voz e a
+  transcrição). O navegador grava em Opus mono (Chrome e Edge em WebM, Firefox
+  em Ogg); o servidor passa os mesmos pacotes para Ogg, o formato que o
+  WhatsApp exige (`src/lib/audio-ogg.ts`, sem recodificar nem biblioteca
+  externa). Até 10 minutos. No Safari antigo, que grava em MP4, chega como
+  arquivo de áudio.
+- **Foto, vídeo e documento** (📎, colar com Ctrl+V ou arrastar para a
+  conversa), até 10 de uma vez, com o texto como legenda do primeiro. Foto
+  grande é reduzida antes (JPG de até 2048 px, como o WhatsApp faz); vídeo em
+  MP4; documentos PDF, Word, Excel, PowerPoint, TXT e CSV. Até 4 MB cada (o
+  que uma requisição ao servidor aguenta). Foto e documento ficam também em
+  **Anexos** do contato; o vídeo fica só na conversa. Um arquivo que já está
+  em Anexos tem **Enviar no WhatsApp**.
+- **Responder** uma mensagem específica (↩ ao passar o mouse; no celular,
+  abaixo da mensagem): a citação aparece acima da caixa de texto e vai junto
+  (texto, foto, áudio…). Quando o contato responde citando, a citação aparece
+  na bolha; clicar nela leva à mensagem citada.
+- **Reagir** (☺): a barra de reações do WhatsApp (👍 ❤️ 😂 😮 😢 🙏); clicar de
+  novo tira. A reação do contato aparece na mensagem dele — não vira mensagem
+  nova, não conta como não lida e não abre a janela de 24h.
+- **Emojis** (🙂) entram onde está o cursor.
+- **Vistos azuis:** abrir a conversa (com a aba do CRM à vista) marca as
+  mensagens do contato como lidas no WhatsApp dele. Enquanto alguém escreve,
+  o contato vê "digitando…" (no máximo a cada 20 s). Se a Meta recusar, nada
+  aparece de erro na tela.
+- **Nas bolhas:** ✓ enviada, ✓✓ entregue, ✓✓ azul lida (e ouvida, no áudio);
+  links clicáveis; *negrito*, _itálico_ e ~riscado~ como no WhatsApp; "↪
+  Encaminhada"; localização com link do mapa; contato compartilhado com o
+  telefone; figurinha como imagem; botão de velocidade no áudio (1×, 1,5×,
+  2×); copiar o texto.
+- **O que a API do WhatsApp não permite:** apagar ou editar mensagem enviada,
+  ligações, status, ver "online" ou "digitando" do contato, enquete. Mensagem
+  de visualização única ou enquete do contato aparece como "não entregue para
+  o CRM".
+- **Banco (v36):** `crm_messages` ganha `file_id`/`file_name` (a cópia em
+  Anexos), `reply_to_wa_id` (a mensagem citada), `forwarded`, `reaction_in` e
+  `reaction_out`. Só acrescenta colunas.
+- **Rotas:** `POST /api/crm/contacts/[id]/messages/file/` (foto, vídeo,
+  documento ou `voice`), `.../messages/react/` e `.../messages/read/`
+  (vistos e "digitando…"); `.../messages/` aceita `replyTo`. Todas com a
+  permissão de enviar WhatsApp, o contato visível e a regra de atendimento.
+- **Testes:** `audio-ogg-unit` (gravação real do Chrome → Ogg válido, pacote
+  por pacote), `whatsapp-web-api` e `whatsapp-web-e2e` (microfone simulado do
+  Chromium).
+
 ### Imagem de cada contato nas campanhas (schema v35)
 
 Pedido do Vitor (dez/2026): mandar, junto com o modelo, o estudo que o time já

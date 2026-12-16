@@ -53,7 +53,7 @@ import { createDealTx, listContactDeals, setContactStageTx, updateDealTx } from 
 import { createTaskTx, listContactTasks } from "./crm-tasks";
 import { contactReturnedTx } from "./crm-ending";
 import { afterContactCreated, afterInbound, afterOwnersAssigned } from "./crm-automation-hooks";
-import type { InboundMessage, StatusUpdate } from "./whatsapp";
+import type { InboundMessage, InboundReaction, StatusUpdate } from "./whatsapp";
 import { effectiveCrmAccess } from "./crm-permissions";
 import type { StaffRole } from "./session-scope";
 
@@ -367,6 +367,13 @@ export async function listTeam(): Promise<CrmTeamMember[]> {
   return rows.filter((r) => effectiveCrmAccess(r.crm_role, r.role) !== "sem_acesso").map((r) => ({ id: r.id, name: r.name }));
 }
 
+/** WhatsApp only takes answers and reactions to messages it delivered, up to 30 days old. */
+const WA_ACTION_DAYS = 30;
+
+function isWaActionable(m: { wa_message_id: string | null; status: string | null; created_at: Date }): boolean {
+  return Boolean(m.wa_message_id) && m.status !== "failed" && Date.now() - m.created_at.getTime() < WA_ACTION_DAYS * 86_400_000;
+}
+
 export async function getContactDetail(id: string): Promise<CrmContactDetail | null> {
   const db = await getDb();
   const { rows } = await db.query<CardRow>(`${CARD_SELECT} WHERE c.id = $1`, [id]);
@@ -381,20 +388,37 @@ export async function getContactDetail(id: string): Promise<CrmContactDetail | n
       body: string | null;
       media_id: string | null;
       media_mime: string | null;
+      file_id: string | null;
+      file_name: string | null;
       template_name: string | null;
       status: string | null;
       error: string | null;
       sent_by_name: string | null;
       campaign_name: string | null;
       created_at: Date;
+      wa_message_id: string | null;
+      reply_to_wa_id: string | null;
+      forwarded: boolean;
+      reaction_in: string | null;
+      reaction_out: string | null;
+      q_id: string | null;
+      q_direction: "in" | "out" | null;
+      q_type: string | null;
+      q_body: string | null;
+      q_file_name: string | null;
+      q_template_name: string | null;
     }>(
-      // The latest 500, returned oldest first for display.
+      // The latest 500, returned oldest first for display. Reactions recorded
+      // as messages before v36 are left out: they now go on their message.
       `SELECT * FROM (
-         SELECT m.id, m.direction, m.type, m.body, m.media_id, m.media_mime, m.template_name, m.status, m.error,
-                u.name AS sent_by_name, k.name AS campaign_name, m.created_at, m.seq
+         SELECT m.id, m.direction, m.type, m.body, m.media_id, m.media_mime, m.file_id, m.file_name, m.template_name, m.status, m.error,
+                u.name AS sent_by_name, k.name AS campaign_name, m.created_at, m.seq,
+                m.wa_message_id, m.reply_to_wa_id, m.forwarded, m.reaction_in, m.reaction_out,
+                q.id AS q_id, q.direction AS q_direction, q.type AS q_type, q.body AS q_body, q.file_name AS q_file_name, q.template_name AS q_template_name
          FROM crm_messages m LEFT JOIN internal_users u ON u.id = m.sent_by
          LEFT JOIN crm_campaigns k ON k.id = m.campaign_id
-         WHERE m.contact_id = $1 ORDER BY m.created_at DESC, m.seq DESC LIMIT 500
+         LEFT JOIN crm_messages q ON q.wa_message_id = m.reply_to_wa_id AND q.contact_id = m.contact_id
+         WHERE m.contact_id = $1 AND m.type <> 'reaction' ORDER BY m.created_at DESC, m.seq DESC LIMIT 500
        ) recent ORDER BY created_at ASC, seq ASC`,
       [id]
     ),
@@ -420,12 +444,31 @@ export async function getContactDetail(id: string): Promise<CrmContactDetail | n
         body: m.body,
         mediaId: m.media_id,
         mediaMime: m.media_mime,
+        fileId: m.file_id,
+        fileName: m.file_name,
         templateName: m.template_name,
         status: m.status,
         error: m.error,
         sentByName: m.sent_by_name,
         campaignName: m.campaign_name,
         createdAt: iso(m.created_at)!,
+        replyTo: !m.reply_to_wa_id
+          ? null
+          : m.q_id
+            ? {
+                missing: false,
+                id: m.q_id,
+                direction: m.q_direction ?? "in",
+                type: m.q_type ?? "text",
+                body: m.q_body,
+                fileName: m.q_file_name,
+                templateName: m.q_template_name,
+              }
+            : { missing: true },
+        forwarded: m.forwarded,
+        reactionIn: m.reaction_in,
+        reactionOut: m.reaction_out,
+        waActionable: isWaActionable(m),
       })
     ),
     events: events.rows.map(
@@ -1003,18 +1046,45 @@ function preview(type: string, body: string | null, templateName: string | null)
 
 export async function recordOutbound(
   contactId: string,
-  data: { waMessageId: string; type: "text" | "template"; body: string | null; templateName: string | null; campaignId?: string | null },
+  data: {
+    waMessageId: string;
+    type: "text" | "template" | "image" | "video" | "document" | "audio";
+    body: string | null;
+    templateName: string | null;
+    campaignId?: string | null;
+    /** A photo/document sent from the CRM: Meta's media id, its type, and the copy kept in Anexos. */
+    mediaId?: string | null;
+    mediaMime?: string | null;
+    fileId?: string | null;
+    fileName?: string | null;
+    /** The WhatsApp id of the message this one answers. */
+    replyToWaId?: string | null;
+  },
   actor: CrmActor
 ): Promise<void> {
   const db = await getDb();
   await db.query(
-    `INSERT INTO crm_messages (id, contact_id, wa_message_id, direction, type, body, template_name, status, sent_by, campaign_id)
-     VALUES ($1, $2, $3, 'out', $4, $5, $6, 'sent', $7, $8)`,
-    [randomUUID(), contactId, data.waMessageId, data.type, data.body, data.templateName, actor?.userId ?? null, data.campaignId ?? null]
+    `INSERT INTO crm_messages (id, contact_id, wa_message_id, direction, type, body, template_name, status, sent_by, campaign_id, media_id, media_mime, file_id, file_name, reply_to_wa_id)
+     VALUES ($1, $2, $3, 'out', $4, $5, $6, 'sent', $7, $8, $9, $10, $11, $12, $13)`,
+    [
+      randomUUID(),
+      contactId,
+      data.waMessageId,
+      data.type,
+      data.body,
+      data.templateName,
+      actor?.userId ?? null,
+      data.campaignId ?? null,
+      data.mediaId ?? null,
+      data.mediaMime ?? null,
+      data.fileId ?? null,
+      data.fileName ?? null,
+      data.replyToWaId ?? null,
+    ]
   );
   await db.query(
     `UPDATE crm_contacts SET last_message_at = now(), last_message_preview = $2, updated_at = now() WHERE id = $1`,
-    [contactId, preview(data.type, data.body, data.templateName)]
+    [contactId, preview(data.type, data.body ?? (data.fileName ? `${MEDIA_LABEL[data.type] ?? "Arquivo"}: ${data.fileName}` : null), data.templateName)]
   );
 }
 
@@ -1054,10 +1124,10 @@ export async function recordInbound(msg: InboundMessage): Promise<{ optedOut: { 
     }
 
     const inserted = await client.query(
-      `INSERT INTO crm_messages (id, contact_id, wa_message_id, direction, type, body, media_id, media_mime, status, created_at)
-       VALUES ($1, $2, $3, 'in', $4, $5, $6, $7, 'received', $8)
+      `INSERT INTO crm_messages (id, contact_id, wa_message_id, direction, type, body, media_id, media_mime, status, created_at, reply_to_wa_id, forwarded)
+       VALUES ($1, $2, $3, 'in', $4, $5, $6, $7, 'received', $8, $9, $10)
        ON CONFLICT (wa_message_id) DO NOTHING`,
-      [randomUUID(), contactId, msg.waMessageId, msg.type, msg.body, msg.mediaId, msg.mediaMime, at]
+      [randomUUID(), contactId, msg.waMessageId, msg.type, msg.body, msg.mediaId, msg.mediaMime, at, msg.replyTo, msg.forwarded]
     );
     if (inserted.rowCount === 0) return { optedOut: null };
 
@@ -1110,13 +1180,80 @@ export async function recordInbound(msg: InboundMessage): Promise<{ optedOut: { 
 /** Never moves a message backwards (a late "delivered" after "read" is ignored); "failed" always wins. */
 export async function applyStatus(update: StatusUpdate): Promise<void> {
   const db = await getDb();
+  // "played": the contact listened to a voice message the team sent.
   await db.query(
     `UPDATE crm_messages SET status = $2, error = COALESCE($3, error)
      WHERE wa_message_id = $1
-       AND COALESCE(array_position(ARRAY['sent','delivered','read','failed'], status), 0)
-           < array_position(ARRAY['sent','delivered','read','failed'], $2::text)`,
+       AND COALESCE(array_position(ARRAY['sent','delivered','read','played','failed'], status), 0)
+           < array_position(ARRAY['sent','delivered','read','played','failed'], $2::text)`,
     [update.waMessageId, update.status, update.error]
   );
+}
+
+/**
+ * The contact put (or took off) an emoji on a message. Only on a message of
+ * that same contact; an unknown message (older than the CRM) is ignored. A
+ * reaction isn't an answer: it doesn't open the 24h window nor count as unread.
+ */
+export async function applyReaction(r: InboundReaction): Promise<void> {
+  const db = await getDb();
+  await db.query(
+    `UPDATE crm_messages m SET reaction_in = $3
+     FROM crm_contacts c
+     WHERE m.wa_message_id = $1 AND c.id = m.contact_id AND c.phone = ANY($2)`,
+    [r.waMessageId, phoneVariants(r.from), r.emoji]
+  );
+}
+
+/** A message of this contact that WhatsApp can still answer or react to: its WhatsApp id; null otherwise. */
+export async function actionableMessage(contactId: string, messageId: string): Promise<{ waMessageId: string } | null> {
+  const db = await getDb();
+  const { rows } = await db.query<{ wa_message_id: string | null; status: string | null; created_at: Date; type: string }>(
+    `SELECT wa_message_id, status, created_at, type FROM crm_messages WHERE id = $1 AND contact_id = $2`,
+    [messageId, contactId]
+  );
+  const m = rows[0];
+  if (!m || m.type === "reaction" || !isWaActionable(m)) return null;
+  return { waMessageId: m.wa_message_id! };
+}
+
+/** The team's emoji on a message (null takes it off). */
+export async function setReactionOut(messageId: string, emoji: string | null): Promise<void> {
+  const db = await getDb();
+  await db.query(`UPDATE crm_messages SET reaction_out = $2 WHERE id = $1`, [messageId, emoji]);
+}
+
+/**
+ * The contact's messages someone of the team has now seen: marked read here,
+ * and the latest one returned so WhatsApp shows the blue ticks (that marks
+ * the earlier ones too). Null when there was nothing new, or only messages
+ * older than WhatsApp accepts (30 days).
+ */
+export async function markInboundRead(contactId: string): Promise<string | null> {
+  const db = await getDb();
+  const { rows } = await db.query<{ wa_message_id: string | null; created_at: Date }>(
+    `UPDATE crm_messages SET status = 'read'
+     WHERE contact_id = $1 AND direction = 'in' AND status = 'received'
+     RETURNING wa_message_id, created_at`,
+    [contactId]
+  );
+  const latest = rows
+    .filter((r) => r.wa_message_id && Date.now() - r.created_at.getTime() < WA_ACTION_DAYS * 86_400_000)
+    .sort((a, b) => b.created_at.getTime() - a.created_at.getTime())[0];
+  return latest?.wa_message_id ?? null;
+}
+
+/** The contact's latest message, while the 24h window is open: what "digitando…" is shown against. */
+export async function latestInboundInWindow(contactId: string): Promise<string | null> {
+  const db = await getDb();
+  const { rows } = await db.query<{ wa_message_id: string }>(
+    `SELECT wa_message_id FROM crm_messages
+     WHERE contact_id = $1 AND direction = 'in' AND wa_message_id IS NOT NULL AND type <> 'reaction'
+       AND created_at > now() - interval '24 hours'
+     ORDER BY created_at DESC, seq DESC LIMIT 1`,
+    [contactId]
+  );
+  return rows[0]?.wa_message_id ?? null;
 }
 
 export async function isKnownMedia(mediaId: string): Promise<boolean> {

@@ -339,6 +339,9 @@ export type CrmMessage = {
   body: string | null;
   mediaId: string | null;
   mediaMime: string | null;
+  /** A photo/document the team sent: its copy in the contact's Anexos (shown from there, since Meta drops it after 30 days). */
+  fileId: string | null;
+  fileName: string | null;
   templateName: string | null;
   status: string | null;
   error: string | null;
@@ -346,7 +349,30 @@ export type CrmMessage = {
   /** Set when the message went out as part of a campaign (Fase 5). */
   campaignName: string | null;
   createdAt: string;
+  /** The message this one answers (WhatsApp's "Responder"), when the CRM has it; `missing` when it's older than what the CRM stored. */
+  replyTo: CrmQuotedMessage | null;
+  /** Forwarded from another chat ("Encaminhada"). */
+  forwarded: boolean;
+  /** The contact's emoji on this message, and the team's. */
+  reactionIn: string | null;
+  reactionOut: string | null;
+  /** Whether it can still be answered or reacted to on WhatsApp (sent/received through WhatsApp, under 30 days). */
+  waActionable: boolean;
 };
+
+export type CrmQuotedMessage =
+  | { missing: false; id: string; direction: "in" | "out"; type: string; body: string | null; fileName: string | null; templateName: string | null }
+  | { missing: true };
+
+/** The emojis of WhatsApp's quick reaction bar. */
+export const CRM_QUICK_REACTIONS = ["👍", "❤️", "😂", "😮", "😢", "🙏"] as const;
+
+/** One emoji (a single symbol, skin tones and flags included) — what a WhatsApp reaction takes. */
+export function isSingleEmoji(text: string): boolean {
+  if (!text || text.length > 32) return false;
+  const parts = [...new Intl.Segmenter("pt-BR", { granularity: "grapheme" }).segment(text)];
+  return parts.length === 1 && /\p{Extended_Pictographic}|\p{Regional_Indicator}|[\u20e3]/u.test(text) && !/[\p{L}\p{N}]/u.test(text.replace(/[0-9#*]\uFE0F?\u20E3/u, ""));
+}
 
 export type CrmEventKind =
   | "created"

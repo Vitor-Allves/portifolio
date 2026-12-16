@@ -105,13 +105,82 @@ function sentId(res: SendResponse): string {
   return id;
 }
 
-export async function sendText(to: string, body: string): Promise<string> {
+/** `replyTo`: the WhatsApp id of the message this one answers — WhatsApp shows it quoted above, like a reply in the app. */
+export async function sendText(to: string, body: string, opts: { replyTo?: string | null } = {}): Promise<string> {
   const { phoneNumberId } = getConfig();
   const res = await graph<SendResponse>(`${phoneNumberId}/messages`, {
     method: "POST",
-    body: { messaging_product: "whatsapp", recipient_type: "individual", to, type: "text", text: { preview_url: false, body } },
+    body: {
+      messaging_product: "whatsapp",
+      recipient_type: "individual",
+      to,
+      ...(opts.replyTo ? { context: { message_id: opts.replyTo } } : {}),
+      type: "text",
+      text: { preview_url: false, body },
+    },
   });
   return sentId(res);
+}
+
+export type MediaKind = "image" | "video" | "document" | "audio";
+
+/**
+ * Sends media already uploaded with uploadMedia: a photo or video (optional
+ * caption), a document (its file name, optional caption) or an audio —
+ * `voice: true` makes it a voice message (Ogg/Opus, mono), shown with the
+ * voice-message player and transcription like one recorded in the app.
+ */
+export async function sendMedia(
+  to: string,
+  kind: MediaKind,
+  mediaId: string,
+  opts: { caption?: string | null; filename?: string | null; voice?: boolean; replyTo?: string | null } = {}
+): Promise<string> {
+  const { phoneNumberId } = getConfig();
+  const media: Record<string, string | boolean> = { id: mediaId };
+  if (opts.caption && kind !== "audio") media.caption = opts.caption;
+  if (kind === "document" && opts.filename) media.filename = opts.filename;
+  if (kind === "audio" && opts.voice) media.voice = true;
+  const res = await graph<SendResponse>(`${phoneNumberId}/messages`, {
+    method: "POST",
+    body: {
+      messaging_product: "whatsapp",
+      recipient_type: "individual",
+      to,
+      ...(opts.replyTo ? { context: { message_id: opts.replyTo } } : {}),
+      type: kind,
+      [kind]: media,
+    },
+  });
+  return sentId(res);
+}
+
+/** Puts an emoji on a message of the conversation (either side); an empty emoji takes the reaction off. */
+export async function sendReaction(to: string, waMessageId: string, emoji: string): Promise<string> {
+  const { phoneNumberId } = getConfig();
+  const res = await graph<SendResponse>(`${phoneNumberId}/messages`, {
+    method: "POST",
+    body: { messaging_product: "whatsapp", recipient_type: "individual", to, type: "reaction", reaction: { message_id: waMessageId, emoji } },
+  });
+  return sentId(res);
+}
+
+/**
+ * Blue ticks on the contact's phone: marks this inbound message (and the
+ * ones before it) as read. With `typing`, WhatsApp also shows "digitando…"
+ * to the contact, until the answer goes out or for 25 seconds.
+ */
+export async function markRead(waMessageId: string, opts: { typing?: boolean } = {}): Promise<void> {
+  const { phoneNumberId } = getConfig();
+  await graph<{ success?: boolean }>(`${phoneNumberId}/messages`, {
+    method: "POST",
+    body: {
+      messaging_product: "whatsapp",
+      status: "read",
+      message_id: waMessageId,
+      ...(opts.typing ? { typing_indicator: { type: "text" } } : {}),
+    },
+  });
 }
 
 /**
@@ -146,8 +215,9 @@ export async function sendTemplate(
 }
 
 /**
- * Uploads an image or document to Meta and returns its media id (Meta keeps
- * it 30 days). Used for the images the team prepared for each contact.
+ * Uploads a file to Meta and returns its media id (Meta keeps it 30 days):
+ * the images prepared for each contact (campaigns) and the photos, videos,
+ * documents and voice messages the team sends in Conversas.
  */
 export async function uploadMedia(bytes: Buffer, mime: string, filename: string): Promise<string> {
   const config = getConfig();
@@ -256,8 +326,15 @@ export type InboundMessage = {
   body: string | null;
   mediaId: string | null;
   mediaMime: string | null;
+  /** The message the contact answered (quoted), when they used "Responder". */
+  replyTo: string | null;
+  /** Forwarded from another chat ("Encaminhada"). */
+  forwarded: boolean;
   referral: CrmAdReferral | null;
 };
+
+/** The contact put (emoji) or took off (null) a reaction on one of the conversation's messages. */
+export type InboundReaction = { from: string; waMessageId: string; emoji: string | null };
 
 export type StatusUpdate = { waMessageId: string; status: string; error: string | null; code?: number | null };
 
@@ -274,7 +351,10 @@ type WebhookMessage = {
   sticker?: { id?: string; mime_type?: string };
   button?: { text?: string };
   interactive?: { button_reply?: { title?: string }; list_reply?: { title?: string } };
-  location?: { latitude?: number; longitude?: number; name?: string };
+  location?: { latitude?: number; longitude?: number; name?: string; address?: string };
+  contacts?: { name?: { formatted_name?: string; first_name?: string }; phones?: { phone?: string; wa_id?: string }[] }[];
+  reaction?: { message_id?: string; emoji?: string };
+  context?: { id?: string; from?: string; forwarded?: boolean; frequently_forwarded?: boolean };
   referral?: { source_url?: string; source_id?: string; source_type?: string; headline?: string; body?: string; ctwa_clid?: string };
 };
 
@@ -292,6 +372,21 @@ type WebhookPayload = {
   }[];
 };
 
+function locationText(l: NonNullable<WebhookMessage["location"]>): string {
+  const place = [l.name, l.address].filter(Boolean).join(" · ");
+  const map = typeof l.latitude === "number" && typeof l.longitude === "number" ? `https://maps.google.com/?q=${l.latitude},${l.longitude}` : null;
+  return [`Localização${place ? `: ${place}` : ""}`, map].filter(Boolean).join("\n");
+}
+
+function contactsText(list: NonNullable<WebhookMessage["contacts"]>): string {
+  const lines = list.map((c) => {
+    const name = c.name?.formatted_name ?? c.name?.first_name ?? "Contato";
+    const phones = (c.phones ?? []).map((p) => p.phone ?? p.wa_id).filter(Boolean);
+    return phones.length ? `${name}: ${phones.join(", ")}` : name;
+  });
+  return `Contato compartilhado\n${lines.join("\n")}`;
+}
+
 function messageContent(m: WebhookMessage): { body: string | null; mediaId: string | null; mediaMime: string | null } {
   const media = m.image ?? m.audio ?? m.video ?? m.document ?? m.sticker;
   const caption = m.image?.caption ?? m.video?.caption ?? m.document?.caption ?? m.document?.filename ?? null;
@@ -300,7 +395,9 @@ function messageContent(m: WebhookMessage): { body: string | null; mediaId: stri
     m.button?.text ??
     m.interactive?.button_reply?.title ??
     m.interactive?.list_reply?.title ??
-    (m.location ? `Localização: ${m.location.name ?? `${m.location.latitude}, ${m.location.longitude}`}` : null) ??
+    (m.location ? locationText(m.location) : null) ??
+    (m.contacts?.length ? contactsText(m.contacts) : null) ??
+    (m.type === "unsupported" ? "Mensagem que o WhatsApp não entrega para o CRM (por exemplo, enquete ou visualização única)." : null) ??
     caption;
   return { body, mediaId: media?.id ?? null, mediaMime: media?.mime_type ?? null };
 }
@@ -314,9 +411,10 @@ function messageContent(m: WebhookMessage): { body: string | null; mediaId: stri
 export function parseWebhook(
   payload: unknown,
   ownPhoneNumberId?: string | null,
-): { messages: InboundMessage[]; statuses: StatusUpdate[]; ignored: number } {
+): { messages: InboundMessage[]; statuses: StatusUpdate[]; reactions: InboundReaction[]; ignored: number } {
   const messages: InboundMessage[] = [];
   const statuses: StatusUpdate[] = [];
+  const reactions: InboundReaction[] = [];
   let ignored = 0;
   for (const entry of (payload as WebhookPayload)?.entry ?? []) {
     for (const change of entry.changes ?? []) {
@@ -330,6 +428,11 @@ export function parseWebhook(
       const names = new Map((value.contacts ?? []).map((c) => [c.wa_id ?? "", c.profile?.name ?? null]));
       for (const m of value.messages ?? []) {
         if (!m.id || !m.from) continue;
+        // A reaction isn't a message of its own: it goes on the message it reacts to (no emoji = taken off).
+        if (m.type === "reaction") {
+          if (m.reaction?.message_id) reactions.push({ from: m.from, waMessageId: m.reaction.message_id, emoji: m.reaction.emoji || null });
+          continue;
+        }
         const r = m.referral;
         messages.push({
           waMessageId: m.id,
@@ -338,6 +441,8 @@ export function parseWebhook(
           timestamp: m.timestamp ? new Date(Number(m.timestamp) * 1000) : new Date(),
           type: m.type ?? "other",
           ...messageContent(m),
+          replyTo: m.context?.id ?? null,
+          forwarded: Boolean(m.context?.forwarded || m.context?.frequently_forwarded),
           referral: r
             ? {
                 sourceId: r.source_id ?? null,
@@ -357,5 +462,5 @@ export function parseWebhook(
       }
     }
   }
-  return { messages, statuses, ignored };
+  return { messages, statuses, reactions, ignored };
 }

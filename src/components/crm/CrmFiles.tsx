@@ -10,22 +10,29 @@ import { dateTime } from "./crm-format";
 type CrmFileRow = { id: string; name: string; mime: string; sizeBytes: number; uploadedByName: string | null; createdAt: string; archivedAt: string | null };
 
 const ACCEPT = ".pdf,.png,.jpg,.jpeg,.webp,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv";
+/** What WhatsApp takes (WebP is a sticker there, not a photo). */
+const WHATSAPP_EXT = new Set(["pdf", "png", "jpg", "jpeg", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "csv"]);
 const size = (b: number) => (b >= 1024 * 1024 ? `${(b / 1024 / 1024).toFixed(1).replace(".", ",")} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
 
 export default function CrmFiles({
   target,
   canEdit,
   title = "Documentos e anexos",
+  onSendWhatsApp,
 }: {
   /** Exactly one of them. */
   target: { contactId?: string; companyId?: string; clientId?: string };
   canEdit: boolean;
   title?: string;
+  /** A contact's files, while its WhatsApp conversation is open: sends one there (returns an error message, or null). */
+  onSendWhatsApp?: (fileId: string) => Promise<string | null>;
 }) {
   const query = new URLSearchParams(Object.entries(target).filter(([, v]) => v) as [string, string][]).toString();
   const [files, setFiles] = useState<CrmFileRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [sendingId, setSendingId] = useState<string | null>(null);
+  const [sentNote, setSentNote] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
 
   const [version, setVersion] = useState(0);
@@ -85,6 +92,11 @@ export default function CrmFiles({
         )}
       </div>
       {error && <p className={CRM_ALERT}>{error}</p>}
+      {sentNote && (
+        <p role="status" className="rounded-lg border border-crm-green/30 bg-crm-green/[0.07] px-3 py-2 text-[12px] text-crm-green">
+          {sentNote}
+        </p>
+      )}
       {files === null ? (
         <p className="text-[12px] text-crm-faint">Carregando...</p>
       ) : files.length === 0 ? (
@@ -107,6 +119,26 @@ export default function CrmFiles({
                   {size(f.sizeBytes)} · {f.uploadedByName ?? "—"} · {dateTime(f.createdAt)}
                 </span>
               </span>
+              {onSendWhatsApp && WHATSAPP_EXT.has(f.name.toLowerCase().split(".").pop() ?? "") && (
+                <button
+                  type="button"
+                  disabled={sendingId !== null}
+                  aria-label={`Enviar ${f.name} no WhatsApp`}
+                  className="text-[11.5px] font-semibold text-crm-accent hover:underline disabled:opacity-50"
+                  onClick={async () => {
+                    if (!window.confirm(`Enviar “${f.name}” para o contato no WhatsApp?`)) return;
+                    setSendingId(f.id);
+                    setError(null);
+                    setSentNote(null);
+                    const err = await onSendWhatsApp(f.id);
+                    setSendingId(null);
+                    if (err) setError(err);
+                    else setSentNote(`“${f.name}” enviado na conversa.`);
+                  }}
+                >
+                  {sendingId === f.id ? "Enviando..." : "Enviar no WhatsApp"}
+                </button>
+              )}
               {canEdit && (
                 <button
                   type="button"
