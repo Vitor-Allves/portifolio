@@ -211,6 +211,15 @@ WhatsApp está em [`whatsapp-crm-setup.md`](./whatsapp-crm-setup.md).
   `prospect_since` e sem `lead_at`, o contato ainda não é lead. A data de lead
   é `COALESCE(lead_at, created_at)`. `crm_imports.prospect_at` — quando os
   contatos da importação foram para a base.
+- Teste A/B nas campanhas (v39): em `crm_campaigns`:
+  - `ab_percent` (fatia de cada modelo; NULL = campanha comum) e `ab_wait_minutes`;
+  - o modelo B: `ab_template_name`, `ab_template_language`, `ab_template_body`,
+    `ab_params` e `ab_header_image`;
+  - o resultado: `ab_winner` (`a`/`b`), `ab_decided_at` e `ab_decision` (os
+    números da hora da decisão e o texto).
+  - `crm_campaign_recipients.variant` diz que modelo a pessoa recebe: `a`, `b`
+    ou `resto` (o vencedor). A situação `aguardando` é de quem espera o
+    vencedor.
 - `crm_files` (v23) — documentos e anexos: o arquivo (`content`, até 4 MB,
   conferido no banco), nome, tipo, tamanho, `sha256`, quem enviou e quando;
   pertence a exatamente um lead, empresa ou cliente ativo (e, no lead,
@@ -636,6 +645,49 @@ WhatsApp está em [`whatsapp-crm-setup.md`](./whatsapp-crm-setup.md).
    trabalhados ficam e são informados.
 
 ## Registro de alterações
+
+### Teste A/B nas campanhas (schema v39)
+
+Pedido do Vitor (dez/2026): "10% da base em cada teste e, após uma hora, o que
+tiver melhor interação disparamos para toda a base restante".
+
+- **Na campanha** (etapa Mensagem), a caixa **Teste A/B** pede:
+  - o **modelo B**, com os campos e a imagem do topo dele;
+  - a **% do público para cada modelo** (padrão 10%, de 1% a 45%);
+  - a **espera depois do teste** (padrão 60 min, de 15 min a 24 h).
+  - O modelo da campanha é o A.
+  - Agendar e "Enviar agora" funcionam como numa campanha comum.
+- **Ao começar**, o servidor:
+  - confere os dois modelos (aprovados; na prospecção fria, os dois com botão
+    de saída; B diferente do A);
+  - congela o público e sorteia a mesma quantidade para A e para B;
+  - deixa o resto **aguardando**.
+- **Envio do teste:** os dois modelos saem juntos, cada pessoa com o seu.
+  Quem não tem imagem enviada só fica de fora se o modelo dela pedir imagem.
+- **O vencedor**, depois da espera (contada do último envio do teste), sai do
+  agendador do servidor (`/api/cron/campaigns`, a cada minuto), sem
+  precisar do CRM aberto:
+  - ganha o modelo com **mais respostas que seguiram a conversa**, em
+    proporção às enviadas (os grupos têm o mesmo tamanho, então na prática é
+    o maior número);
+  - quem pediu para sair ("SAIR", "Não quero") não conta como resposta;
+  - **empate:** ganha o que teve menos pedidos para sair; persistindo, o A;
+  - os que aguardavam passam a receber o vencedor na hora;
+  - quem começou a campanha recebe um aviso no sino com o motivo, e a decisão
+    fica na auditoria (`crm.campaign_ab_winner`);
+  - se nenhum dos dois modelos chegou a ser enviado, a campanha é pausada com
+    o motivo, em vez de mandar para o resto.
+- **Na tela da campanha:**
+  - o quadro "Teste A/B" mostra A × B lado a lado (enviadas, lidas,
+    responderam e seguiram a conversa, pediram para sair), quando o vencedor
+    será escolhido, quem venceu e por quê, e como foi o resto da base;
+  - a lista de envios ganha a coluna Modelo.
+  - Pausar adia a decisão; cancelar tira também quem aguardava.
+- **Testes:**
+  - `campaign-ab-api`: a regra, o rascunho, o sorteio, o envio por modelo, a
+    espera, a decisão, o envio do resto e o cancelamento;
+  - `campaign-ab-e2e`: tela, vencedor e celular;
+  - `schema`: v38 → v39.
 
 ### Base de prospecção e menos dados baixados pelo CRM (schema v38)
 

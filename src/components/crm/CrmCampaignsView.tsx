@@ -3,10 +3,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type CrmFacets, type CrmTeamMember, type CrmTemplate } from "@/lib/crm-types";
 import {
+  AB_PERCENT,
+  AB_WAIT_MINUTES,
   CAMPAIGN_HEADER_IMAGES,
   MAX_EXCLUDED,
   PARAM_SOURCES,
   campaignStatusLabel,
+  type AbVariantCounts,
   type AudienceMember,
   type AudiencePreview,
   type CampaignAudience,
@@ -38,6 +41,7 @@ const RECIPIENT_LABEL: Record<string, string> = {
   enviada: "Enviada",
   falhou: "Falhou",
   pulada: "Ficou de fora",
+  aguardando: "Aguardando o vencedor",
 };
 const DELIVERY_LABEL: Record<string, string> = { sent: "Enviada", delivered: "Entregue", read: "Lida", failed: "Falhou" };
 
@@ -183,6 +187,7 @@ function CampaignList({ canSend, onNew, onOpen }: { canSend: boolean; onNew: () 
                       <>
                         {c.scheduledFor ? `Começa sozinha em ${dateTime(c.scheduledFor)}${c.scheduledByName ? ` (agendada por ${c.scheduledByName})` : ""}` : "Rascunho"}
                         {c.templateName ? ` · modelo ${c.templateName}` : " · sem modelo escolhido"}
+                        {c.ab ? ` × ${c.ab.templateName ?? "modelo B"} (teste A/B${c.ab.winner ? `, venceu o ${c.ab.winner.toUpperCase()}` : ""})` : ""}
                         {c.scheduleError ? ` · o agendamento não saiu: ${c.scheduleError}` : ""}
                       </>
                     ) : (
@@ -191,6 +196,8 @@ function CampaignList({ canSend, onNew, onOpen }: { canSend: boolean; onNew: () 
                         {k.interested > 0 ? ` · ${k.interested} ${k.interested === 1 ? "interessado" : "interessados"}` : ""}
                         {k.failed > 0 ? ` · ${k.failed} falharam` : ""}
                         {k.pending > 0 ? ` · ${k.pending} na fila` : ""}
+                        {k.waiting > 0 ? ` · ${k.waiting} aguardando o vencedor` : ""}
+                        {c.ab ? (c.ab.winner ? ` · teste A/B: venceu o ${c.ab.winner.toUpperCase()}` : " · teste A/B") : ""}
                       </>
                     )}
                   </span>
@@ -247,6 +254,13 @@ function CampaignEditor({
   const [params, setParams] = useState<CampaignParam[]>([]);
   const [coldOutreach, setColdOutreach] = useState(false);
   const [headerImage, setHeaderImage] = useState<CampaignHeaderImage | null>(null);
+  /** Teste A/B (dez/2026): model B, its fields and image, the share for each model and the wait before the winner goes out. */
+  const [abOn, setAbOn] = useState(false);
+  const [abTemplate, setAbTemplate] = useState<{ name: string; language: string; body: string | null } | null>(null);
+  const [abParams, setAbParams] = useState<CampaignParam[]>([]);
+  const [abHeaderImage, setAbHeaderImage] = useState<CampaignHeaderImage | null>(null);
+  const [abPercent, setAbPercent] = useState<number>(AB_PERCENT.default);
+  const [abWait, setAbWait] = useState<number>(AB_WAIT_MINUTES.default);
   const [templates, setTemplates] = useState<CrmTemplate[] | null>(null);
   const [templatesError, setTemplatesError] = useState<string | null>(null);
   const [facets, setFacets] = useState<CrmFacets>({ segments: [], cities: [] });
@@ -284,6 +298,14 @@ function CampaignEditor({
           setParams(c.params);
           setColdOutreach(c.coldOutreach);
           setHeaderImage(c.headerImage);
+          if (c.ab) {
+            setAbOn(true);
+            setAbTemplate(c.ab.templateName && c.ab.templateLanguage ? { name: c.ab.templateName, language: c.ab.templateLanguage, body: c.ab.templateBody } : null);
+            setAbParams(c.ab.params);
+            setAbHeaderImage(c.ab.headerImage);
+            setAbPercent(c.ab.percent);
+            setAbWait(c.ab.waitMinutes);
+          }
           setScheduled(c.scheduledFor ? { at: c.scheduledFor, by: c.scheduledByName } : null);
           setScheduleError(c.scheduleError);
           setLoaded(true);
@@ -298,14 +320,27 @@ function CampaignEditor({
   // Live count of who receives it, refreshed a moment after the filters or the message change.
   const [imagesVersion, setImagesVersion] = useState(0);
   const [showImageUploader, setShowImageUploader] = useState(false);
-  const previewKey = JSON.stringify({ audience, params, body: template?.body ?? null, coldOutreach, headerImage, imagesVersion });
+  const paramCount = placeholdersOf(template?.body);
+  /** What Meta says about the chosen template now (image on top, unsubscribe button); null until the list loads. */
+  const meta = (template && templates?.find((t) => t.name === template.name && t.language === template.language)) || null;
+  const needsImage = meta?.header === "image";
+  const abParamCount = placeholdersOf(abTemplate?.body);
+  const abMeta = (abOn && abTemplate && templates?.find((t) => t.name === abTemplate.name && t.language === abTemplate.language)) || null;
+  const abNeedsImage = abMeta?.header === "image";
+  // Teste A/B: who has no uploaded image is left out only when both models need one.
+  const audienceImage: CampaignHeaderImage | null = !needsImage
+    ? null
+    : abOn && headerImage === "contato" && !(abNeedsImage && abHeaderImage === "contato")
+      ? null
+      : headerImage;
+  const previewKey = JSON.stringify({ audience, params, body: template?.body ?? null, coldOutreach, audienceImage, imagesVersion });
   useEffect(() => {
     if (!loaded) return;
     let cancelled = false;
     const timer = setTimeout(() => {
       api<{ preview: AudiencePreview }>("/api/crm/campaigns/preview/", {
         method: "POST",
-        body: { audience, params, templateBody: template?.body ?? null, coldOutreach, headerImage },
+        body: { audience, params, templateBody: template?.body ?? null, coldOutreach, headerImage: audienceImage },
       })
         .then((d) => !cancelled && setPreview({ key: previewKey, data: d.preview }))
         .catch((e: Error) => !cancelled && setError(e.message));
@@ -314,12 +349,7 @@ function CampaignEditor({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [previewKey, loaded, audience, params, template, coldOutreach, headerImage]);
-
-  const paramCount = placeholdersOf(template?.body);
-  /** What Meta says about the chosen template now (image on top, unsubscribe button); null until the list loads. */
-  const meta = (template && templates?.find((t) => t.name === template.name && t.language === template.language)) || null;
-  const needsImage = meta?.header === "image";
+  }, [previewKey, loaded, audience, params, template, coldOutreach, audienceImage]);
   const pv = preview?.data ?? null;
   const previewStale = preview?.key !== previewKey;
 
@@ -333,6 +363,14 @@ function CampaignEditor({
 
   function setParam(i: number, patch: Partial<CampaignParam>) {
     setParams((prev) => prev.map((p, j) => (j === i ? { ...p, ...patch } : p)));
+  }
+
+  function pickAbTemplate(value: string) {
+    const t = templates?.find((x) => `${x.name}|${x.language}` === value) ?? null;
+    setAbTemplate(t ? { name: t.name, language: t.language, body: t.bodyText } : null);
+    setAbHeaderImage(t?.header === "image" ? CAMPAIGN_HEADER_IMAGES[0].id : null);
+    const n = placeholdersOf(t?.bodyText);
+    setAbParams((prev) => Array.from({ length: n }, (_, i) => prev[i] ?? { source: i === 0 ? "first_name" : "text", text: "" }));
   }
 
   function setFilter(key: FilterKey, value: string) {
@@ -406,8 +444,17 @@ function CampaignEditor({
     if (needsImage && !headerImage) out.push("a imagem do topo");
     if (meta?.header === "other") out.push("um modelo que o CRM consiga enviar");
     if (coldOutreach && meta && !meta.optOutButton) out.push("um modelo com botão de saída (“Não quero receber”, “Não quero” ou “Sair”)");
+    if (abOn) {
+      if (!abTemplate) out.push("o modelo B do teste A/B");
+      else if (template && abTemplate.name === template.name && abTemplate.language === template.language && (!abNeedsImage || abHeaderImage === headerImage))
+        out.push("um modelo B diferente do A");
+      if (abParams.slice(0, abParamCount).some((p) => p.source !== "first_name" && p.source !== "name" && !p.text.trim())) out.push("os textos dos campos do modelo B");
+      if (abNeedsImage && !abHeaderImage) out.push("a imagem do topo do modelo B");
+      if (abMeta?.header === "other") out.push("um modelo B que o CRM consiga enviar");
+      if (coldOutreach && abMeta && !abMeta.optOutButton) out.push("um modelo B com botão de saída");
+    }
     return out;
-  }, [name, template, params, paramCount, needsImage, headerImage, meta, coldOutreach]);
+  }, [name, template, params, paramCount, needsImage, headerImage, meta, coldOutreach, abOn, abTemplate, abParams, abParamCount, abNeedsImage, abHeaderImage, abMeta]);
 
   async function save(): Promise<string | null> {
     setBusy(true);
@@ -422,6 +469,17 @@ function CampaignEditor({
       audience,
       coldOutreach,
       headerImage: needsImage ? headerImage : null,
+      ab: abOn
+        ? {
+            templateName: abTemplate?.name ?? null,
+            templateLanguage: abTemplate?.language ?? null,
+            templateBody: abTemplate?.body ?? null,
+            params: abParams,
+            headerImage: abNeedsImage ? abHeaderImage : null,
+            percent: abPercent,
+            waitMinutes: abWait,
+          }
+        : null,
     };
     try {
       if (id) await api(`/api/crm/campaigns/${id}/`, { method: "PATCH", body });
@@ -623,7 +681,7 @@ function CampaignEditor({
                 {audienceMsg.text}
               </p>
             )}
-            <AudienceMembers audience={audience} coldOutreach={coldOutreach} headerImage={needsImage ? headerImage : null} onExclude={setExcluded} />
+            <AudienceMembers audience={audience} coldOutreach={coldOutreach} headerImage={audienceImage} onExclude={setExcluded} />
             {(canSend || coldOutreach) && (
               <div className={`mt-4 rounded-xl border px-3 py-2.5 ${coldOutreach ? "border-crm-amber/40 bg-crm-amber/[0.07]" : "border-crm-line"}`}>
                 <label className="flex items-start gap-2 text-[13px]">
@@ -750,6 +808,25 @@ function CampaignEditor({
                     })}
                   </div>
                 )}
+                <AbTestEditor
+                  on={abOn}
+                  onToggle={setAbOn}
+                  templates={templates ?? []}
+                  template={abTemplate}
+                  onPick={pickAbTemplate}
+                  meta={abMeta}
+                  params={abParams}
+                  paramCount={abParamCount}
+                  onParam={(i, patch) => setAbParams((prev) => prev.map((p, j) => (j === i ? { ...p, ...patch } : p)))}
+                  headerImage={abHeaderImage}
+                  onHeaderImage={setAbHeaderImage}
+                  coldOutreach={coldOutreach}
+                  percent={abPercent}
+                  onPercent={setAbPercent}
+                  wait={abWait}
+                  onWait={setAbWait}
+                  eligible={pv?.eligible ?? null}
+                />
               </>
             )}
           </Step>
@@ -797,8 +874,9 @@ function CampaignEditor({
             {scheduling ? (
               <div className="mt-3 rounded-xl border border-crm-accent/30 bg-crm-accent/[0.06] px-4 py-3 space-y-2" role="dialog" aria-label="Agendar envio">
                 <p className="text-[13px] font-semibold">
-                  Agendar “{template?.name}” para {pv?.eligible ?? "…"} {pv?.eligible === 1 ? "pessoa" : "pessoas"}
+                  {abOn ? `Agendar o teste A/B (“${template?.name}” × “${abTemplate?.name}”) para ${pv?.eligible ?? "…"} pessoas` : `Agendar “${template?.name}” para ${pv?.eligible ?? "…"} ${pv?.eligible === 1 ? "pessoa" : "pessoas"}`}
                 </p>
+                {abOn && pv && <AbSplitNote eligible={pv.eligible} percent={abPercent} wait={abWait} />}
                 <label className="block max-w-xs">
                   <span className={CRM_LABEL}>Começar em</span>
                   <input
@@ -826,8 +904,11 @@ function CampaignEditor({
             ) : confirming ? (
               <div className="mt-3 rounded-xl border border-crm-accent/30 bg-crm-accent/[0.06] px-4 py-3" role="alertdialog" aria-label="Confirmar envio">
                 <p className="text-[13px] font-semibold">
-                  Enviar “{template?.name}” para {pv?.eligible ?? "…"} {pv?.eligible === 1 ? "pessoa" : "pessoas"} agora?
+                  {abOn
+                    ? `Começar o teste A/B (“${template?.name}” × “${abTemplate?.name}”) para ${pv?.eligible ?? "…"} pessoas agora?`
+                    : `Enviar “${template?.name}” para ${pv?.eligible ?? "…"} ${pv?.eligible === 1 ? "pessoa" : "pessoas"} agora?`}
                 </p>
+                {abOn && pv && <AbSplitNote eligible={pv.eligible} percent={abPercent} wait={abWait} />}
                 <p className="text-[12px] text-crm-dim mt-0.5">Depois de começar, a mensagem e o público não mudam mais. Dá para pausar ou cancelar.</p>
                 {coldOutreach && (
                   <p className="text-[12px] text-crm-amber mt-1">
@@ -1330,12 +1411,13 @@ function CampaignResults({
     try {
       for (;;) {
         if (stopRef.current) break;
-        const r = await api<{ status: CampaignStatus; counts: CampaignCounts; pauseReason: string | null }>(`/api/crm/campaigns/${id}/send/`, {
+        const r = await api<{ status: CampaignStatus; counts: CampaignCounts; pauseReason: string | null; sentNow: number }>(`/api/crm/campaigns/${id}/send/`, {
           method: "POST",
           body: { action: "batch" },
         });
         setCampaign((c) => (c ? { ...c, status: r.status, counts: r.counts, pauseReason: r.pauseReason } : c));
-        if (r.status !== "enviando") break;
+        // Teste A/B waiting for its winner: nothing to send from here (the server releases the rest).
+        if (r.status !== "enviando" || (r.sentNow === 0 && r.counts.pending === 0)) break;
       }
     } catch (e) {
       setError(`${(e as Error).message} Nesta página o envio parou, mas o servidor continua sozinho, a cada minuto.`);
@@ -1355,14 +1437,16 @@ function CampaignResults({
 
   // The server keeps sending with this page closed or not: when this page isn't the one sending, show its progress.
   const serverSending = campaign?.status === "enviando" && !sending;
+  // Teste A/B waiting for its winner: a look a minute is enough.
+  const abWaiting = Boolean(campaign && campaign.counts.pending === 0 && campaign.counts.waiting > 0);
   useEffect(() => {
     if (!serverSending) return;
     // Only while the tab is visible (no need to follow it from the background).
     const timer = setInterval(() => {
       if (document.visibilityState === "visible") setVersion((v) => v + 1);
-    }, 10_000);
+    }, abWaiting ? 60_000 : 10_000);
     return () => clearInterval(timer);
-  }, [serverSending]);
+  }, [serverSending, abWaiting]);
   useEffect(
     () => () => {
       stopRef.current = true;
@@ -1389,7 +1473,7 @@ function CampaignResults({
   if (!campaign) return <p className="text-[12.5px] text-crm-dim">{error ?? "Carregando campanha..."}</p>;
   const k = campaign.counts;
   const toSend = k.audience - k.skipped;
-  const done = toSend - k.pending;
+  const done = toSend - k.pending - k.waiting;
   const progress = toSend > 0 ? done / toSend : 1;
 
   return (
@@ -1430,6 +1514,7 @@ function CampaignResults({
           </div>
         )}
         {campaign.pauseReason && campaign.status === "pausada" && <p className="text-[12.5px] text-crm-amber">{campaign.pauseReason}</p>}
+        {campaign.ab && campaign.abResults && <AbResults campaign={campaign} />}
         {error && (
           <p className={CRM_ALERT} role="alert">
             {error}
@@ -1485,6 +1570,15 @@ function CampaignResults({
             {campaign.headerImage === "contato" ? " · com a imagem de cada contato no topo" : campaign.headerImage ? " · com o Estudo exclusivo no topo" : ""}
           </p>
           <p className="mt-1.5 text-[12.5px] text-crm-dim whitespace-pre-wrap">{campaign.templateBody}</p>
+          {campaign.ab && (
+            <>
+              <p className={`${CRM_LABEL} mt-3`}>
+                Modelo B do teste A/B · {campaign.ab.templateName}
+                {campaign.ab.headerImage === "contato" ? " · com a imagem de cada contato no topo" : campaign.ab.headerImage ? " · com o Estudo exclusivo no topo" : ""}
+              </p>
+              {campaign.ab.templateBody && <p className="mt-1.5 text-[12.5px] text-crm-dim whitespace-pre-wrap">{campaign.ab.templateBody}</p>}
+            </>
+          )}
         </div>
       )}
 
@@ -1494,6 +1588,7 @@ function CampaignResults({
           <thead className="border-b border-crm-line">
             <tr>
               <th className={CRM_TH}>Contato</th>
+              {campaign.ab && <th className={CRM_TH}>Modelo</th>}
               <th className={CRM_TH}>Situação</th>
               <th className={CRM_TH}>Detalhe</th>
               <th className={CRM_TH}>Respondeu</th>
@@ -1507,6 +1602,11 @@ function CampaignResults({
                     {r.name}
                   </button>
                 </td>
+                {campaign.ab && (
+                  <td className={`${CRM_TD} whitespace-nowrap text-[12px] text-crm-dim`}>
+                    {r.variant === "a" ? "A" : r.variant === "b" ? "B" : r.variant === "resto" ? (campaign.ab.winner ? `${campaign.ab.winner.toUpperCase()} (vencedor)` : "Vencedor") : "—"}
+                  </td>
+                )}
                 <td className={`${CRM_TD} whitespace-nowrap`}>
                   <span className={r.status === "falhou" ? "text-crm-red" : r.status === "pulada" ? "text-crm-faint" : ""}>
                     {r.status === "enviada" && r.messageStatus ? DELIVERY_LABEL[r.messageStatus] ?? RECIPIENT_LABEL[r.status] : RECIPIENT_LABEL[r.status]}
@@ -1528,6 +1628,242 @@ function CampaignResults({
         </table>
       </div>
     </section>
+  );
+}
+
+/** Teste A/B on the campaign's page: where the test is, and A × B side by side. */
+function AbResults({ campaign }: { campaign: CampaignDetail }) {
+  const ab = campaign.ab!;
+  const r = campaign.abResults!;
+  const testing = r.a.recipients + r.b.recipients - (r.a.sent + r.a.failed + r.a.skipped) - (r.b.sent + r.b.failed + r.b.skipped) > 0;
+  const rows: [string, (v: AbVariantCounts) => string][] = [
+    ["Receberam o teste", (v) => String(v.recipients)],
+    ["Enviadas", (v) => String(v.sent)],
+    ["Lidas", (v) => `${v.read} (${pctOf(v.read, v.sent)})`],
+    ["Responderam e seguiram a conversa", (v) => `${v.replies} (${pctOf(v.replies, v.sent)})`],
+    ["Pediram para sair", (v) => String(v.optedOut)],
+  ];
+  return (
+    <div className="rounded-xl border border-crm-accent/30 bg-crm-accent/[0.05] px-4 py-3 space-y-2" role="region" aria-label="Teste A/B">
+      <p className="text-[13px]">
+        <strong>Teste A/B</strong> · {ab.percent}% para cada modelo ·{" "}
+        {ab.winner ? (
+          <span className="text-crm-green font-semibold">venceu o modelo {ab.winner.toUpperCase()}</span>
+        ) : testing ? (
+          <>enviando o teste; o vencedor sai {ab.waitMinutes} min depois do último envio</>
+        ) : r.decideAt ? (
+          <>teste enviado; o vencedor é escolhido às {dateTime(r.decideAt)}</>
+        ) : (
+          <>aguardando</>
+        )}
+        {!ab.winner && r.waiting > 0 && <> e vai para os outros {r.waiting}</>}
+      </p>
+      {ab.decisionText && <p className="text-[12.5px] text-crm-dim">{ab.decisionText}</p>}
+      <div className="overflow-x-auto">
+        <table className="w-full text-[12.5px]">
+          <caption className="sr-only">Modelo A × modelo B</caption>
+          <thead>
+            <tr className="text-left text-crm-faint">
+              <th className="py-1 pr-3 font-medium"></th>
+              <th className="py-1 pr-3 font-medium">A · {campaign.templateName}</th>
+              <th className="py-1 pr-3 font-medium">B · {ab.templateName}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map(([label, f]) => (
+              <tr key={label} className="border-t border-crm-line/60">
+                <td className="py-1 pr-3 text-crm-dim">{label}</td>
+                <td className={`py-1 pr-3 tabular-nums ${ab.winner === "a" ? "font-semibold" : ""}`}>{f(r.a)}</td>
+                <td className={`py-1 pr-3 tabular-nums ${ab.winner === "b" ? "font-semibold" : ""}`}>{f(r.b)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {ab.winner && r.rest.recipients > 0 && (
+        <p className="text-[12px] text-crm-dim">
+          Resto da base com o modelo {ab.winner.toUpperCase()}: {r.rest.sent} de {r.rest.recipients} enviadas · {r.rest.replies} seguiram a conversa · {r.rest.optedOut} pediram para sair.
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** How the audience splits in a Teste A/B (before it starts). */
+function AbSplitNote({ eligible, percent, wait }: { eligible: number; percent: number; wait: number }) {
+  const size = eligible < 2 ? 0 : Math.min(Math.floor(eligible / 2), Math.max(1, Math.round((eligible * percent) / 100)));
+  return (
+    <p className="text-[12px] text-crm-dim mt-1">
+      {size > 0
+        ? `Sorteio: ${size} recebem o modelo A e ${size} o modelo B agora; os outros ${eligible - size * 2} recebem o vencedor ${wait} min depois do último envio do teste, sozinho, sem precisar do CRM aberto.`
+        : "O teste A/B precisa de pelo menos 2 pessoas que possam receber."}
+    </p>
+  );
+}
+
+/** Teste A/B in the campaign editor: model B, its fields and image, the share for each model and the wait. */
+function AbTestEditor({
+  on,
+  onToggle,
+  templates,
+  template,
+  onPick,
+  meta,
+  params,
+  paramCount,
+  onParam,
+  headerImage,
+  onHeaderImage,
+  coldOutreach,
+  percent,
+  onPercent,
+  wait,
+  onWait,
+  eligible,
+}: {
+  on: boolean;
+  onToggle: (v: boolean) => void;
+  templates: CrmTemplate[];
+  template: { name: string; language: string; body: string | null } | null;
+  onPick: (value: string) => void;
+  meta: CrmTemplate | null;
+  params: CampaignParam[];
+  paramCount: number;
+  onParam: (i: number, patch: Partial<CampaignParam>) => void;
+  headerImage: CampaignHeaderImage | null;
+  onHeaderImage: (v: CampaignHeaderImage | null) => void;
+  coldOutreach: boolean;
+  percent: number;
+  onPercent: (v: number) => void;
+  wait: number;
+  onWait: (v: number) => void;
+  eligible: number | null;
+}) {
+  const clamp = (v: string, lim: { min: number; max: number; default: number }) => {
+    const n = Math.round(Number(v));
+    return Number.isFinite(n) ? Math.min(lim.max, Math.max(lim.min, n)) : lim.default;
+  };
+  return (
+    <div className="mt-4 rounded-xl border border-crm-line px-3.5 py-3">
+      <label className="flex items-start gap-2.5 text-[13px] cursor-pointer">
+        <input type="checkbox" checked={on} onChange={(e) => onToggle(e.target.checked)} className="mt-0.5" />
+        <span>
+          <span className="font-semibold">Teste A/B</span>
+          <span className="block text-[12px] text-crm-dim leading-relaxed">
+            Compara este modelo (A) com outro (B) numa parte do público. Depois da espera, o modelo com mais respostas que seguem a conversa vai sozinho
+            para o resto (quem pede para sair não conta; se empatar, ganha o que teve menos pedidos para sair).
+          </span>
+        </span>
+      </label>
+      {on && (
+        <div className="mt-3 space-y-3">
+          <label className="block">
+            <span className={CRM_LABEL}>Modelo B</span>
+            <select
+              value={template ? `${template.name}|${template.language}` : ""}
+              onChange={(e) => onPick(e.target.value)}
+              className={`${CRM_INPUT} mt-1`}
+              aria-label="Modelo B do teste A/B"
+            >
+              <option value="">Escolha o modelo B</option>
+              {template && !templates.some((t) => t.name === template.name && t.language === template.language) && (
+                <option value={`${template.name}|${template.language}`}>{template.name} (não está mais aprovado)</option>
+              )}
+              {templates.map((t) => (
+                <option key={`${t.name}|${t.language}`} value={`${t.name}|${t.language}`}>
+                  {t.name} · {t.language}
+                  {t.header === "image" ? " · com imagem" : t.header === "other" ? " · topo não suportado" : ""}
+                </option>
+              ))}
+            </select>
+          </label>
+          {template?.body && <p className="rounded-lg bg-crm-sunken px-3 py-2 text-[12.5px] text-crm-dim whitespace-pre-wrap">{template.body}</p>}
+          {meta?.header === "other" && <p className={CRM_ALERT}>O modelo B tem no topo um vídeo, documento ou texto com variável, que o CRM ainda não envia.</p>}
+          {coldOutreach && meta && !meta.optOutButton && (
+            <p className={CRM_ALERT}>Na prospecção fria, o modelo B também precisa de um botão de resposta rápida para sair (“Não quero receber”, “Não quero” ou “Sair”).</p>
+          )}
+          {meta?.header === "image" && (
+            <label className="block">
+              <span className={CRM_LABEL}>Imagem do topo do modelo B</span>
+              <select
+                value={headerImage ?? ""}
+                onChange={(e) => onHeaderImage((e.target.value || null) as CampaignHeaderImage | null)}
+                className={`${CRM_INPUT} mt-1`}
+                aria-label="Imagem do topo do modelo B"
+              >
+                <option value="">Escolha a imagem</option>
+                {CAMPAIGN_HEADER_IMAGES.map((h) => (
+                  <option key={h.id} value={h.id}>
+                    {h.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {paramCount > 0 && (
+            <div className="space-y-2">
+              <p className="text-[12px] text-crm-dim">O que vai em cada campo do modelo B:</p>
+              {params.slice(0, paramCount).map((p, i) => {
+                const isName = p.source === "first_name" || p.source === "name";
+                return (
+                  <div key={i} className="grid grid-cols-[2.5rem_minmax(0,1fr)] sm:grid-cols-[2.5rem_minmax(0,14rem)_minmax(0,1fr)] gap-2 items-center">
+                    <span className="text-[12px] font-semibold text-crm-faint">{`{{${i + 1}}}`}</span>
+                    <select
+                      value={p.source}
+                      onChange={(e) => onParam(i, { source: e.target.value as ParamSource })}
+                      aria-label={`Modelo B, campo ${i + 1}: de onde vem`}
+                      className={CRM_INPUT}
+                    >
+                      {PARAM_SOURCES.map((x) => (
+                        <option key={x.id} value={x.id}>
+                          {x.label}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      value={p.text}
+                      onChange={(e) => onParam(i, { text: e.target.value })}
+                      maxLength={200}
+                      aria-label={p.source === "text" ? `Modelo B, campo ${i + 1}: texto` : `Modelo B, campo ${i + 1}: texto se o dado faltar`}
+                      placeholder={p.source === "text" ? "Texto" : isName ? "Texto se faltar (opcional)" : "Texto se o dado faltar"}
+                      className={`${CRM_INPUT} col-start-2 sm:col-start-auto`}
+                    />
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <label className="block">
+              <span className={CRM_LABEL}>Cada modelo vai para (% do público)</span>
+              <input
+                type="number"
+                min={AB_PERCENT.min}
+                max={AB_PERCENT.max}
+                value={percent}
+                onChange={(e) => onPercent(clamp(e.target.value, AB_PERCENT))}
+                aria-label="Porcentagem do público para cada modelo"
+                className={`${CRM_INPUT} mt-1`}
+              />
+            </label>
+            <label className="block">
+              <span className={CRM_LABEL}>Esperar depois do teste (minutos)</span>
+              <input
+                type="number"
+                min={AB_WAIT_MINUTES.min}
+                max={AB_WAIT_MINUTES.max}
+                step={5}
+                value={wait}
+                onChange={(e) => onWait(clamp(e.target.value, AB_WAIT_MINUTES))}
+                aria-label="Minutos de espera antes do vencedor"
+                className={`${CRM_INPUT} mt-1`}
+              />
+            </label>
+          </div>
+          {eligible !== null && <AbSplitNote eligible={eligible} percent={percent} wait={wait} />}
+        </div>
+      )}
+    </div>
   );
 }
 

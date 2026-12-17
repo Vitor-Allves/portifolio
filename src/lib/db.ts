@@ -54,7 +54,7 @@ export function withExplicitSslMode(connectionString: string): string {
 // — on Vercel Hobby's 10s function timeout, running the whole sequence on
 // every cold start was enough by itself to time out requests (observed in
 // production as 504s on GET /analise/, no code involved past getDb()).
-const SCHEMA_VERSION = 38;
+const SCHEMA_VERSION = 39;
 
 /**
  * Whether this deployment may change the database structure. Vercel preview
@@ -1740,6 +1740,28 @@ async function ensureSchema(): Promise<void> {
     // When an import's contacts went into the prospecting base (at import, or later by the button).
     await db.query(`ALTER TABLE crm_imports ADD COLUMN IF NOT EXISTS prospect_at TIMESTAMPTZ`);
     await done(38);
+  }
+
+  if (current < 39) {
+    // v39 — Teste A/B nas campanhas (asked by Vitor, dez/2026): a second
+    // template (B) beside the campaign's own (A). On start, a share of the
+    // audience is drawn for each; the rest waits ("aguardando") and, a while
+    // after the test, gets the template with more answers. ab_percent NULL =
+    // an ordinary campaign. Only adds columns; nothing existing changes.
+    await db.query(`ALTER TABLE crm_campaigns ADD COLUMN IF NOT EXISTS ab_percent INTEGER`);
+    await db.query(`ALTER TABLE crm_campaigns ADD COLUMN IF NOT EXISTS ab_wait_minutes INTEGER`);
+    await db.query(`ALTER TABLE crm_campaigns ADD COLUMN IF NOT EXISTS ab_template_name TEXT`);
+    await db.query(`ALTER TABLE crm_campaigns ADD COLUMN IF NOT EXISTS ab_template_language TEXT`);
+    await db.query(`ALTER TABLE crm_campaigns ADD COLUMN IF NOT EXISTS ab_template_body TEXT`);
+    await db.query(`ALTER TABLE crm_campaigns ADD COLUMN IF NOT EXISTS ab_params JSONB`);
+    await db.query(`ALTER TABLE crm_campaigns ADD COLUMN IF NOT EXISTS ab_header_image TEXT`);
+    // 'a' | 'b' once chosen, when, and the numbers it was chosen on.
+    await db.query(`ALTER TABLE crm_campaigns ADD COLUMN IF NOT EXISTS ab_winner TEXT`);
+    await db.query(`ALTER TABLE crm_campaigns ADD COLUMN IF NOT EXISTS ab_decided_at TIMESTAMPTZ`);
+    await db.query(`ALTER TABLE crm_campaigns ADD COLUMN IF NOT EXISTS ab_decision JSONB`);
+    // Which template each recipient gets: 'a', 'b' or 'resto' (the winner); NULL in an ordinary campaign.
+    await db.query(`ALTER TABLE crm_campaign_recipients ADD COLUMN IF NOT EXISTS variant TEXT`);
+    await done(39);
   }
 }
 
