@@ -9,7 +9,8 @@ export function describeEvent(e: Pick<CrmEvent, "kind" | "payload">, label: (kin
   const p = e.payload;
   switch (e.kind) {
     case "created":
-      if (p.via === "importacao") return `Contato importado da planilha "${String(p.fileName ?? "planilha")}"`;
+      if (p.via === "importacao")
+        return `Contato importado da planilha "${String(p.fileName ?? "planilha")}"${p.prospect ? " para a base de prospecção (vira lead quando responder)" : ""}`;
       return p.via === "anuncio" ? "Contato criado por um anúncio de clique para o WhatsApp" : p.via === "whatsapp" ? "Contato criado ao mandar mensagem" : "Contato criado";
     case "stage":
       return `Etapa${p.dealTitle ? ` de "${String(p.dealTitle)}"` : ""}: ${stageLabel(String(p.from))} → ${stageLabel(String(p.to))}${
@@ -82,6 +83,14 @@ export function describeEvent(e: Pick<CrmEvent, "kind" | "payload">, label: (kin
       const reason = p.reason ? label(group === "positivo" ? "won_reason" : "lost_reason", String(p.reason)) : null;
       return `Atendimento encerrado: ${closeGroupLabel(group)}${reason ? ` · ${reason}` : ""}${p.note ? ` (${String(p.note)})` : ""} · saiu das listas`;
     }
+    case "prospect":
+      if (p.action === "lead")
+        return p.via === "oportunidade"
+          ? "Virou lead: oportunidade aberta pela equipe"
+          : `Virou lead: respondeu no WhatsApp${p.newDeal ? " · nova oportunidade em Novo lead" : ""}`;
+      return typeof p.leadAt === "string"
+        ? `Importação "${String(p.fileName ?? "planilha")}" marcada como base de prospecção · já tinha respondido: lead desde ${shortDate(p.leadAt)}`
+        : `Entrou na base de prospecção (importação "${String(p.fileName ?? "planilha")}") · vira lead quando responder`;
     case "archived":
       return "Contato arquivado";
     case "restored":

@@ -206,6 +206,11 @@ WhatsApp está em [`whatsapp-crm-setup.md`](./whatsapp-crm-setup.md).
   encerrados receberam a data da última atualização).
 - `crm_proposal_templates` e `crm_settings` (v24) — modelos de proposta e o
   desconto máximo sem autorização (`proposal_discount_limit`).
+- Base de prospecção (v38): `crm_contacts.prospect_since` (desde quando o
+  contato está na base) e `lead_at` (quando virou lead, ao responder). Com
+  `prospect_since` e sem `lead_at`, o contato ainda não é lead. A data de lead
+  é `COALESCE(lead_at, created_at)`. `crm_imports.prospect_at` — quando os
+  contatos da importação foram para a base.
 - `crm_files` (v23) — documentos e anexos: o arquivo (`content`, até 4 MB,
   conferido no banco), nome, tipo, tamanho, `sha256`, quem enviou e quando;
   pertence a exatamente um lead, empresa ou cliente ativo (e, no lead,
@@ -218,6 +223,12 @@ WhatsApp está em [`whatsapp-crm-setup.md`](./whatsapp-crm-setup.md).
   Intelligence): Administrador, Gestor, Comercial, Marketing, Atendente ou
   Sem acesso. O servidor confere o perfil em toda rota; a tela só esconde o
   que não pode.
+- **Base de prospecção (v38): só é lead quem respondeu.** Um contato com
+  `prospect_since` e sem `lead_at` fica fora de toda contagem de leads
+  (Painel, relatórios, metas) e da lista de Contatos, mas continua no público
+  das campanhas. Ele vira lead quando chega uma resposta no WhatsApp (que não
+  seja "SAIR" ou "Não quero") ou quando alguém abre uma oportunidade para ele.
+  Leads contam pela data em que viraram lead (`COALESCE(lead_at, created_at)`).
 - **Central e Atendimento (dez/2026).**
   - **Central:** Painel, funil, contatos, conversas, campanhas, clientes,
     relatórios. Lá as conversas só são acompanhadas.
@@ -625,6 +636,62 @@ WhatsApp está em [`whatsapp-crm-setup.md`](./whatsapp-crm-setup.md).
    trabalhados ficam e são informados.
 
 ## Registro de alterações
+
+### Base de prospecção e menos dados baixados pelo CRM (schema v38)
+
+Pedido do Vitor (dez/2026). Uma planilha de 2.000 contatos importada para uma
+campanha aparecia no Painel como 2.000 leads novos. Contato importado para
+prospecção não é lead: só vira lead quando responde.
+
+- **Quem está na base** (importado para campanha e sem resposta):
+  - fica fora do Painel (leads novos, conversão, por origem, por pessoa, a
+    lista atrás do número), do relatório Origens, de Metas e produtividade e do
+    Funil (não tem oportunidade);
+  - não aparece na lista de Contatos: fica no filtro **Base de prospecção**, e
+    o contato mostra a etiqueta "Base de prospecção";
+  - continua no público das **Campanhas**;
+  - não aparece em Conversas só por ter recebido a campanha (já era assim).
+- **Quando responde no WhatsApp**, vira lead nesse dia:
+  - `lead_at` recebe a data da resposta;
+  - conta como lead novo no Painel nesse dia;
+  - ganha uma oportunidade em Novo lead, se não tiver uma aberta;
+  - roda a automação "Novo lead" e entra uma linha no histórico.
+  - "SAIR" e o botão "Não quero" descadastram o contato, mas não o tornam lead.
+    A resposta aparece em Conversas.
+- **Oportunidade aberta pela equipe:** abrir uma oportunidade à mão para um
+  contato da base também o torna lead (está sendo trabalhado).
+- **Importar planilha:** opção **Base de prospecção (só vira lead quando
+  responder)**. Ela:
+  - não cria oportunidade;
+  - não manda o aviso "leads atribuídos";
+  - marca a importação como base no histórico.
+- **Importações anteriores:** botão **Transformar em base de prospecção** em
+  cada importação recente (pede confirmação; quem pode importar pode usar;
+  rota `POST /api/crm/import/[id]/prospect/`, com registro na auditoria).
+  - Quem já respondeu continua lead, contado no dia da primeira resposta.
+  - Quem já foi trabalhado continua como está: oportunidade movida ou que não
+    é da importação, tarefa, nota, mensagem digitada pela equipe, ou empresa
+    cliente.
+  - Os demais vão para a base e perdem a oportunidade em Novo lead que a
+    importação abriu, se ninguém mexeu nela.
+  - Desfazer a importação continua funcionando.
+- **Menos dados baixados** (a cota mensal de transferência do banco estourou
+  na madrugada de 17/12):
+  - o CRM aberto atualiza a cada 15 s e só com a aba visível; ao voltar para
+    a aba, atualiza na hora;
+  - o funil inteiro só é baixado no Funil (a cada atualização) e no Painel (no
+    máximo uma vez por minuto);
+  - a conversa aberta, o sino e o acompanhamento de campanha também param com
+    a aba escondida;
+  - os avisos de mensagem nova e de lead (pop-up e notificação) continuam
+    checando em segundo plano, como antes.
+  - Nada mudou nas automações do servidor nem no aviso "Chegou lead — cliente".
+- **Testes:**
+  - `prospects-api`: importação, resposta, "Não quero", oportunidade à mão,
+    botão na importação antiga, Painel, relatório, campanhas, permissões e
+    desfazer;
+  - `prospects-e2e`: telas, e a aba escondida sem baixar o funil;
+  - `schema`: v37 → v38.
 
 ### Central e Atendimento, e o perfil Atendente
 

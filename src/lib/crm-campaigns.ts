@@ -76,8 +76,9 @@ END`;
  * by hand. `q` searches name / company / phone (the "Quem vai receber" list).
  */
 function audienceFilters(a: CampaignAudience, opts: { exclude?: boolean; q?: string; visibleTo?: string | null } = {}) {
-  // Encerrados stay reachable by campaigns (a lost lead can be called back).
-  const base = contactWhere({ stage: a.stage, owner: a.owner, source: a.source, segment: a.segment, city: a.city, companyId: a.companyId, tag: a.tag, q: opts.q, visibleTo: opts.visibleTo, ended: "include" });
+  // Encerrados stay reachable by campaigns (a lost lead can be called back),
+  // and the prospecting base is who the campaigns are for (v38).
+  const base = contactWhere({ stage: a.stage, owner: a.owner, source: a.source, segment: a.segment, city: a.city, companyId: a.companyId, tag: a.tag, q: opts.q, visibleTo: opts.visibleTo, ended: "include", prospects: "include" });
   const values = [...base.values];
   const extra: string[] = [];
   if (a.createdFrom) {

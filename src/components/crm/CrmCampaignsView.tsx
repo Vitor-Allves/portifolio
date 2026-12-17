@@ -1357,7 +1357,10 @@ function CampaignResults({
   const serverSending = campaign?.status === "enviando" && !sending;
   useEffect(() => {
     if (!serverSending) return;
-    const timer = setInterval(() => setVersion((v) => v + 1), 10_000);
+    // Only while the tab is visible (no need to follow it from the background).
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") setVersion((v) => v + 1);
+    }, 10_000);
     return () => clearInterval(timer);
   }, [serverSending]);
   useEffect(

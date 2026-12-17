@@ -35,6 +35,7 @@ import {
 import { isOptOutButtonText, isOptOutText } from "./crm-campaign-rules";
 import { listContactTags, optionLabel, requireOptionId, requireSegment } from "./crm-options";
 import {
+  COLD_SQL,
   CrmDuplicateError,
   CrmInputError,
   addEvent,
@@ -112,6 +113,8 @@ type CardRow = {
   ended_reason: string | null;
   ended_note: string | null;
   returned_at: Date | null;
+  prospect_since: Date | null;
+  lead_at: Date | null;
 };
 
 // Company name, segment and city come from the linked company when there is
@@ -136,7 +139,8 @@ const CARD_SELECT = `
          ) AS last_interaction_at,
          nt.id AS task_id, nt.kind AS task_kind, nt.title AS task_title, nt.due_at AS task_due_at, nt.all_day AS task_all_day,
          c.attendant_id, au.name AS attendant_name, c.attendant_since,
-         c.ended_at, c.ended_by_name, c.ended_group, c.ended_reason, c.ended_note, c.returned_at
+         c.ended_at, c.ended_by_name, c.ended_group, c.ended_reason, c.ended_note, c.returned_at,
+         c.prospect_since, c.lead_at
   FROM crm_contacts c
   LEFT JOIN crm_companies co ON co.id = c.company_id
   LEFT JOIN internal_users u ON u.id = c.owner_id
@@ -200,6 +204,8 @@ function mapCard(r: CardRow): CrmContactCard {
     endedReason: r.ended_reason,
     endedNote: r.ended_note,
     returnedAt: iso(r.returned_at),
+    prospectSince: iso(r.prospect_since),
+    leadAt: iso(r.lead_at),
   };
 }
 
@@ -237,7 +243,14 @@ export type ContactFilters = {
   returnDue?: string;
   /** Comercial profile: only leads this user owns or that have no owner. */
   visibleTo?: string | null;
+  /**
+   * Base de prospecção (v38): contacts imported for a campaign that haven't
+   * answered yet aren't leads. Default = left out; "only" = the "Base de
+   * prospecção" filter; "include" = both (campaign audiences, conversations).
+   */
+  prospects?: "only" | "include";
 };
+
 
 export type ContactSort = "recent" | "name" | "created";
 
@@ -245,6 +258,8 @@ export function contactWhere(f: ContactFilters): { sql: string; values: unknown[
   const where: string[] = [f.archived ? "c.archived_at IS NOT NULL" : "c.archived_at IS NULL"];
   if (f.ended === "only") where.push("c.ended_at IS NOT NULL");
   else if (f.ended !== "include") where.push("c.ended_at IS NULL");
+  if (f.prospects === "only") where.push(COLD_SQL());
+  else if (f.prospects !== "include") where.push(`NOT ${COLD_SQL()}`);
   const values: unknown[] = [];
   const add = (sql: (n: number) => string, value: unknown) => {
     values.push(value);
@@ -303,6 +318,7 @@ export function contactFiltersFromSearch(params: URLSearchParams, currentUserId:
     returnDue: get("returnDue"),
     archived: params.get("archived") === "1",
     ended: params.get("ended") === "1" ? "only" : undefined,
+    prospects: params.get("prospects") === "1" ? "only" : undefined,
   };
 }
 
@@ -482,7 +498,7 @@ export async function getContactDetail(id: string): Promise<CrmContactDetail | n
 
 /** Contacts with messages nobody has opened yet — the inbox at the top of the Tarefas tab. */
 export async function listUnreadContacts(visibleTo: string | null = null): Promise<CrmContactCard[]> {
-  const { sql, values } = contactWhere({ visibleTo });
+  const { sql, values } = contactWhere({ visibleTo, prospects: "include" });
   const db = await getDb();
   const { rows } = await db.query<CardRow>(
     `${CARD_SELECT} ${sql} AND c.unread_count > 0 ORDER BY c.last_inbound_at DESC NULLS LAST LIMIT 50`,
@@ -529,8 +545,10 @@ export async function listConversations(
   f: ConversationFilters,
   opts: { before?: string | null; limit?: number } = {}
 ): Promise<{ rows: CrmConversation[]; next: string | null; unreadTotal: number }> {
-  const { sql, values } = contactWhere({ q: f.q, owner: f.owner, currentUserId: f.currentUserId, visibleTo: f.visibleTo, tag: f.tag, ended: f.ended ? "only" : undefined });
-  const unreadScope = contactWhere({ visibleTo: f.visibleTo });
+  // The prospecting base too: one who only got the campaign isn't listed anyway
+  // (below), and one who wrote back (even just "Não quero") is.
+  const { sql, values } = contactWhere({ q: f.q, owner: f.owner, currentUserId: f.currentUserId, visibleTo: f.visibleTo, tag: f.tag, ended: f.ended ? "only" : undefined, prospects: "include" });
+  const unreadScope = contactWhere({ visibleTo: f.visibleTo, prospects: "include" });
   const extra = [
     "c.last_message_at IS NOT NULL",
     `(c.last_inbound_at IS NOT NULL OR EXISTS (
@@ -598,7 +616,7 @@ export async function listConversations(
  * many are waiting in the queue (open ones, with an inbound message).
  */
 export async function atendimentoCounts(userId: string, visibleTo: string | null): Promise<{ mineUnread: number; queue: number }> {
-  const scope = contactWhere({ visibleTo });
+  const scope = contactWhere({ visibleTo, prospects: "include" });
   const values = [...scope.values, userId];
   const me = `$${values.length}`;
   const db = await getDb();
@@ -1133,8 +1151,9 @@ export async function recordInbound(msg: InboundMessage): Promise<{ optedOut: { 
   const age = Date.now() - msg.timestamp.getTime();
   const at = age >= -60_000 && age < 10_000 ? new Date() : msg.timestamp;
   return withTransaction(async (client) => {
-    const found = await client.query<{ id: string; stage: string; archived_at: Date | null; opted_out_at: Date | null }>(
-      `SELECT id, stage, archived_at, opted_out_at FROM crm_contacts WHERE phone = ANY($1) ORDER BY created_at LIMIT 1 FOR UPDATE`,
+    const found = await client.query<{ id: string; stage: string; archived_at: Date | null; opted_out_at: Date | null; cold: boolean }>(
+      `SELECT id, stage, archived_at, opted_out_at, ${COLD_SQL("crm_contacts")} AS cold
+       FROM crm_contacts WHERE phone = ANY($1) ORDER BY created_at LIMIT 1 FOR UPDATE`,
       [phoneVariants(msg.from)]
     );
     let contactId = found.rows[0]?.id;
@@ -1188,15 +1207,28 @@ export async function recordInbound(msg: InboundMessage): Promise<{ optedOut: { 
       }
     }
 
+    // "SAIR" (and similar, as the whole message) unsubscribes from campaigns.
+    // A tapped template button ("Não quero") counts too; typed, only the clear opt-outs.
+    const optingOut = msg.type === "button" ? isOptOutButtonText(msg.body) : isOptOutText(msg.body);
+
+    // Base de prospecção (v38): answering makes the contact a lead, today —
+    // it enters the Painel and the reports on this day, with an opportunity in
+    // Novo lead. Not on "SAIR" / "Não quero" (still only in the base). After
+    // the move above, so the new one starts in Novo lead.
+    if (!isNew && found.rows[0].cold && !optingOut) {
+      await client.query(`UPDATE crm_contacts SET lead_at = $2, updated_at = now() WHERE id = $1`, [contactId, at]);
+      const open = await client.query(`SELECT 1 FROM crm_deals WHERE contact_id = $1 AND stage NOT IN ('ganho', 'perdido') LIMIT 1`, [contactId]);
+      if (open.rows.length === 0) await createDealTx(client, { contactId }, null);
+      await addEvent(client, contactId, "prospect", { action: "lead", via: "resposta", newDeal: open.rows.length === 0 }, null);
+      await afterContactCreated(client, contactId, "whatsapp");
+    }
+
     // Encerrado and writing again: back to the lists ("Voltou"), with a new
     // opportunity in Novo lead unless it was a sale. After the move above, so
     // the new one starts in Novo lead.
     if (!isNew) await contactReturnedTx(client, contactId, (cl, id) => createDealTx(cl, { contactId: id }, null));
 
-    // "SAIR" (and similar, as the whole message) unsubscribes from campaigns.
-    // The webhook route sends the confirmation after this commits.
-    // A tapped template button ("Não quero") counts too; typed, only the clear opt-outs.
-    const optingOut = msg.type === "button" ? isOptOutButtonText(msg.body) : isOptOutText(msg.body);
+    // The webhook route sends the opt-out confirmation after this commits.
     if (!isNew && !found.rows[0].opted_out_at && optingOut) {
       await client.query(`UPDATE crm_contacts SET opted_out_at = now(), updated_at = now() WHERE id = $1`, [contactId]);
       await addEvent(client, contactId, "opt_out", { value: true, auto: true, text: msg.body?.trim().slice(0, 60) }, null);

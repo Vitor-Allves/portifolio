@@ -11,6 +11,11 @@ export type CrmActor = { userId: string; userName: string } | null;
 /** Who writes a history line: a person (CrmActor), or an automation (no user id, its own name). */
 export type CrmWriter = { userId: string | null; userName: string } | null;
 
+/** A contact still in the prospecting base: imported for a campaign, hasn't answered yet (v38). Not a lead. */
+export const COLD_SQL = (alias = "c") => `(${alias}.prospect_since IS NOT NULL AND ${alias}.lead_at IS NULL)`;
+/** When the contact became a lead: the day it answered, for one from the prospecting base; else when it was created. */
+export const LEAD_AT_SQL = (alias = "c") => `COALESCE(${alias}.lead_at, ${alias}.created_at)`;
+
 /** A validation failure worth showing the user as-is (pt-BR), unlike an unexpected error. */
 export class CrmInputError extends Error {}
 
