@@ -54,7 +54,7 @@ async function structure(name) {
   const cons = await query(name, `SELECT conname, pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE connamespace = 'public'::regnamespace ORDER BY 1`);
   return JSON.stringify({ cols, idx, cons });
 }
-const LATEST = 38;
+const LATEST = 39;
 
 // The task types v9 seeded (the rest of DEFAULT_OPTIONS.task_kind came with v13).
 const V9_TASK_KINDS = ["ligacao", "reuniao", "whatsapp", "email", "tarefa"];
@@ -63,8 +63,20 @@ const V9_TASK_KINDS = ["ligacao", "reuniao", "whatsapp", "email", "tarefa"];
 const V21_REASONS = ["preco", "desistencia", "sem_interesse", "contato_invalido", "desqualificado", "duplicado", "retornar", "aguardando_decisao", "aguardando_orcamento", "retomar_data"];
 const V9_REASON_LABELS = { sem_orcamento: "Sem orçamento", concorrente: "Escolheu outra empresa", sem_resposta: "Parou de responder", sem_perfil: "Sem perfil para o serviço", adiou: "Adiou o projeto", outro: "Outro" };
 
-// Back to v37: undo exactly what v38 (base de prospecção) added.
+// Back to v38: undo exactly what v39 (teste A/B nas campanhas) added.
+async function downgradeToV38(name) {
+  await query(
+    name,
+    `ALTER TABLE crm_campaigns DROP COLUMN ab_percent, DROP COLUMN ab_wait_minutes, DROP COLUMN ab_template_name, DROP COLUMN ab_template_language,
+       DROP COLUMN ab_template_body, DROP COLUMN ab_params, DROP COLUMN ab_header_image, DROP COLUMN ab_winner, DROP COLUMN ab_decided_at, DROP COLUMN ab_decision;
+     ALTER TABLE crm_campaign_recipients DROP COLUMN variant;
+     DELETE FROM schema_migrations WHERE version = 39;`
+  );
+}
+
+// Back to v37: undo exactly what v39 and v38 (base de prospecção) added.
 async function downgradeToV37(name) {
+  await downgradeToV38(name);
   await query(
     name,
     `DROP INDEX IF EXISTS crm_contacts_cold_idx;
@@ -650,6 +662,13 @@ const c38 = (await query(db25, `SELECT prospect_since, lead_at FROM crm_contacts
 ok(c38 && c38.prospect_since === null && c38.lead_at === null, "v38: an older contact isn't in the prospecting base");
 await query(db25, `DELETE FROM schema_migrations WHERE version = 38;`);
 ok(migrate(db25, { VERCEL_ENV: "production" }).version === LATEST, "v38 runs again without error");
+// v39: campaigns from before are ordinary ones (no Teste A/B).
+await downgradeToV38(db25);
+ok(migrate(db25, { VERCEL_ENV: "production" }).version === LATEST, "production upgrades v38 → v39");
+const k39 = (await query(db25, `SELECT ab_percent, ab_winner FROM crm_campaigns WHERE id = 'k-v36'`))[0];
+ok(k39 && k39.ab_percent === null && k39.ab_winner === null, "v39: an older campaign isn't an A/B test");
+await query(db25, `DELETE FROM schema_migrations WHERE version = 39;`);
+ok(migrate(db25, { VERCEL_ENV: "production" }).version === LATEST, "v39 runs again without error");
 await admin(`DROP DATABASE IF EXISTS ${db25} WITH (FORCE)`);
 
 await admin(`DROP DATABASE IF EXISTS ${A} WITH (FORCE)`);

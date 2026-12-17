@@ -41,7 +41,14 @@ import {
   type SavedAudience,
   CAMPAIGN_REPLY_WINDOW,
   CAMPAIGN_SCHEDULE_MAX_DAYS,
+  abWinner,
+  cleanAbConfig,
+  type AbVariant,
+  type AbVariantCounts,
+  type CampaignAb,
+  type CampaignAbConfig,
 } from "./crm-campaign-rules";
+import { writeAudit } from "./audit-log";
 import { WhatsAppConfigError, isRateLimited, sendTemplate, WhatsAppApiError } from "./whatsapp";
 import type { CrmTemplate } from "./crm-types";
 
@@ -109,6 +116,8 @@ export type CampaignInput = {
   coldOutreach?: unknown;
   /** "estudo" puts the per-contact card on top of a template with an image header. */
   headerImage?: unknown;
+  /** Teste A/B: { templateName, templateLanguage, templateBody, params, headerImage, percent, waitMinutes } — null/absent = ordinary campaign. */
+  ab?: unknown;
 };
 
 function cleanParams(raw: unknown): CampaignParam[] {
@@ -132,7 +141,21 @@ function cleanInput(input: CampaignInput) {
     audience: cleanAudience(input.audience),
     coldOutreach: input.coldOutreach === true,
     headerImage: isCampaignHeaderImage(input.headerImage) ? input.headerImage : null,
+    ab: cleanAbConfig(input.ab, cleanText, cleanParams),
   };
+}
+
+/** The Teste A/B columns, in the order the INSERT/UPDATE below use them. */
+function abColumns(ab: CampaignAbConfig | null): unknown[] {
+  return [
+    ab?.percent ?? null,
+    ab?.waitMinutes ?? null,
+    ab?.templateName ?? null,
+    ab?.templateLanguage ?? null,
+    ab?.templateBody ?? null,
+    ab ? JSON.stringify(ab.params) : null,
+    ab?.headerImage ?? null,
+  ];
 }
 
 /**
@@ -145,9 +168,10 @@ export async function createCampaign(input: CampaignInput, actor: NonNullable<Cr
   const id = randomUUID();
   const db = await getDb();
   await db.query(
-    `INSERT INTO crm_campaigns (id, name, template_name, template_language, template_body, params, audience, created_by, created_by_name, cold_outreach, header_image)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-    [id, c.name, c.templateName, c.templateLanguage, c.templateBody, JSON.stringify(c.params), JSON.stringify(c.audience), actor.userId, actor.userName, c.coldOutreach, c.headerImage]
+    `INSERT INTO crm_campaigns (id, name, template_name, template_language, template_body, params, audience, created_by, created_by_name, cold_outreach, header_image,
+                                ab_percent, ab_wait_minutes, ab_template_name, ab_template_language, ab_template_body, ab_params, ab_header_image)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`,
+    [id, c.name, c.templateName, c.templateLanguage, c.templateBody, JSON.stringify(c.params), JSON.stringify(c.audience), actor.userId, actor.userName, c.coldOutreach, c.headerImage, ...abColumns(c.ab)]
   );
   return id;
 }
@@ -163,9 +187,10 @@ export async function updateCampaign(id: string, input: CampaignInput, canSetCol
        cold_outreach = CASE WHEN $10 THEN $8 ELSE cold_outreach END, header_image = $9, updated_at = now(),
        scheduled_for = CASE WHEN $10 THEN scheduled_for END,
        scheduled_by = CASE WHEN $10 THEN scheduled_by END,
-       scheduled_by_name = CASE WHEN $10 THEN scheduled_by_name END
+       scheduled_by_name = CASE WHEN $10 THEN scheduled_by_name END,
+       ab_percent = $11, ab_wait_minutes = $12, ab_template_name = $13, ab_template_language = $14, ab_template_body = $15, ab_params = $16, ab_header_image = $17
      WHERE id = $1 AND status = 'rascunho'`,
-    [id, c.name, c.templateName, c.templateLanguage, c.templateBody, JSON.stringify(c.params), JSON.stringify(c.audience), c.coldOutreach, c.headerImage, canSetCold]
+    [id, c.name, c.templateName, c.templateLanguage, c.templateBody, JSON.stringify(c.params), JSON.stringify(c.audience), c.coldOutreach, c.headerImage, canSetCold, ...abColumns(c.ab)]
   );
   if (res.rowCount === 0) await assertDraft(id);
 }
@@ -339,6 +364,13 @@ type DraftRow = {
   audience: CampaignAudience;
   cold_outreach: boolean;
   header_image: string | null;
+  ab_percent: number | null;
+  ab_wait_minutes: number | null;
+  ab_template_name: string | null;
+  ab_template_language: string | null;
+  ab_template_body: string | null;
+  ab_params: CampaignParam[] | null;
+  ab_header_image: string | null;
 };
 
 export type Approved = Pick<CrmTemplate, "name" | "language" | "bodyText" | "bodyParamCount" | "header" | "optOutButton">[];
@@ -348,57 +380,109 @@ export type Approved = Pick<CrmTemplate, "name" | "language" | "bodyText" | "bod
  * earlier, when it's scheduled (so a schedule that can't work is refused on
  * the spot, not discovered at 8 am).
  */
-function readyToSend(k: DraftRow, approved: Approved): { body: string | null; params: CampaignParam[]; headerImage: CampaignHeaderImage | null } {
-  if (k.status !== "rascunho") throw new CrmInputError("Esta campanha já foi disparada.");
-  if (!k.template_name || !k.template_language) throw new CrmInputError("Escolha o modelo de mensagem antes de enviar.");
+type Ready = { body: string | null; params: CampaignParam[]; headerImage: CampaignHeaderImage | null };
+type ReadyAb = Ready & { templateName: string; templateLanguage: string; percent: number; waitMinutes: number };
 
-  let body = k.template_body;
+/** One template's checks (the campaign's own, or the Teste A/B's model B — `pre` names it in the messages). */
+function checkTemplate(
+  t0: { name: string | null; language: string | null; body: string | null; params: CampaignParam[] | null; headerImage: string | null },
+  cold: boolean,
+  approved: Approved,
+  pre = ""
+): Ready {
+  if (!t0.name || !t0.language) throw new CrmInputError(pre ? `${pre}: escolha o modelo de mensagem.` : "Escolha o modelo de mensagem antes de enviar.");
+  const say = (msg: string) => new CrmInputError(pre ? `${pre}: ${msg.charAt(0).toLowerCase()}${msg.slice(1)}` : msg);
+
+  let body = t0.body;
   let paramCount = (body?.match(/\{\{\d+\}\}/g) ?? []).length;
   let headerImage: CampaignHeaderImage | null = null;
-  const t = approved.find((a) => a.name === k.template_name && a.language === k.template_language);
+  const t = approved.find((a) => a.name === t0.name && a.language === t0.language);
   if (approved.length > 0) {
-    if (!t) throw new CrmInputError("Esse modelo não está mais aprovado pela Meta. Escolha outro.");
+    if (!t) throw say("Esse modelo não está mais aprovado pela Meta. Escolha outro.");
     body = t.bodyText;
     paramCount = t.bodyParamCount;
     if (t.header === "other") {
-      throw new CrmInputError("Este modelo tem no topo um vídeo, documento ou texto com variável, que o CRM ainda não envia. Escolha outro modelo.");
+      throw say("Este modelo tem no topo um vídeo, documento ou texto com variável, que o CRM ainda não envia. Escolha outro modelo.");
     }
     if (t.header === "image") {
-      if (!isCampaignHeaderImage(k.header_image)) throw new CrmInputError("Este modelo tem uma imagem no topo: escolha a imagem na etapa Mensagem.");
-      headerImage = k.header_image;
+      if (!isCampaignHeaderImage(t0.headerImage)) throw say("Este modelo tem uma imagem no topo: escolha a imagem na etapa Mensagem.");
+      headerImage = t0.headerImage;
     }
   }
   // Cold prospecting: whoever receives it must be able to leave with one tap.
-  if (k.cold_outreach) {
-    if (!t) throw new CrmInputError("Não deu para conferir na Meta se o modelo tem o botão de saída. Tente de novo em instantes.");
+  if (cold) {
+    if (!t) throw say("Não deu para conferir na Meta se o modelo tem o botão de saída. Tente de novo em instantes.");
     if (!t.optOutButton) {
-      throw new CrmInputError("Na prospecção fria, o modelo precisa ter um botão de resposta rápida para sair (“Não quero receber”, “Não quero” ou “Sair”). Escolha outro modelo.");
+      throw say("Na prospecção fria, o modelo precisa ter um botão de resposta rápida para sair (“Não quero receber”, “Não quero” ou “Sair”). Escolha outro modelo.");
     }
   }
-  const params = k.params ?? [];
-  if (params.length < paramCount) throw new CrmInputError("Preencha todos os campos do modelo.");
+  const params = t0.params ?? [];
+  if (params.length < paramCount) throw say("Preencha todos os campos do modelo.");
   // A name is never empty; a fixed text, a company or an owner needs its text (the fallback when the field is empty).
   const needsText = (p: CampaignParam) => p.source !== "first_name" && p.source !== "name";
   if (params.slice(0, paramCount).some((p) => needsText(p) && !p.text.trim())) {
-    throw new CrmInputError("Preencha os textos dos campos do modelo (inclusive o texto para quando o dado faltar).");
+    throw say("Preencha os textos dos campos do modelo (inclusive o texto para quando o dado faltar).");
   }
   return { body, params: params.slice(0, paramCount), headerImage };
 }
 
-const DRAFT_COLUMNS = `name, status, template_name, template_language, template_body, params, audience, cold_outreach, header_image`;
+/**
+ * Everything a draft needs before it can go out — checked when it starts and,
+ * earlier, when it's scheduled (so a schedule that can't work is refused on
+ * the spot, not discovered at 8 am). A Teste A/B checks its model B the same way.
+ */
+function readyToSend(k: DraftRow, approved: Approved): Ready & { ab: ReadyAb | null } {
+  if (k.status !== "rascunho") throw new CrmInputError("Esta campanha já foi disparada.");
+  const a = checkTemplate(
+    { name: k.template_name, language: k.template_language, body: k.template_body, params: k.params, headerImage: k.header_image },
+    k.cold_outreach,
+    approved
+  );
+  if (k.ab_percent === null || k.ab_percent === undefined) return { ...a, ab: null };
+  const b = checkTemplate(
+    { name: k.ab_template_name, language: k.ab_template_language, body: k.ab_template_body, params: k.ab_params, headerImage: k.ab_header_image },
+    k.cold_outreach,
+    approved,
+    "Teste A/B, modelo B"
+  );
+  if (k.ab_template_name === k.template_name && k.ab_template_language === k.template_language && b.headerImage === a.headerImage) {
+    throw new CrmInputError("No teste A/B, o modelo B precisa ser diferente do A (outro modelo, ou outra imagem no topo).");
+  }
+  return {
+    ...a,
+    ab: { ...b, templateName: k.ab_template_name!, templateLanguage: k.ab_template_language!, percent: k.ab_percent, waitMinutes: k.ab_wait_minutes ?? 60 },
+  };
+}
+
+/** Contacts without an uploaded image are left out at the start only when every template of the campaign needs one. */
+function freezeNeedsImage(r: Ready & { ab: ReadyAb | null }): boolean {
+  return r.headerImage === "contato" && (!r.ab || r.ab.headerImage === "contato");
+}
+
+const DRAFT_COLUMNS = `name, status, template_name, template_language, template_body, params, audience, cold_outreach, header_image,
+  ab_percent, ab_wait_minutes, ab_template_name, ab_template_language, ab_template_body, ab_params, ab_header_image`;
 
 export async function startCampaign(
   id: string,
   actor: NonNullable<CrmActor>,
   approved: Approved
-): Promise<{ name: string; recipients: number; skipped: number; coldOutreach: boolean; headerImage: CampaignHeaderImage | null }> {
+): Promise<{
+  name: string;
+  recipients: number;
+  skipped: number;
+  coldOutreach: boolean;
+  headerImage: CampaignHeaderImage | null;
+  /** Teste A/B: how many were drawn for each template, and how many wait for the winner. */
+  ab: { a: number; b: number; rest: number; waitMinutes: number } | null;
+}> {
   return withTransaction(async (client) => {
     const { rows } = await client.query<DraftRow>(`SELECT ${DRAFT_COLUMNS} FROM crm_campaigns WHERE id = $1 FOR UPDATE`, [id]);
     const k = rows[0];
     if (!k) throw new CrmNotFoundError("Campanha não encontrada.");
-    const { body, params, headerImage } = readyToSend(k, approved);
+    const ready = readyToSend(k, approved);
+    const { body, params, headerImage, ab } = ready;
 
-    const SKIP_SQL = skipSql(k.cold_outreach, headerImage === "contato");
+    const SKIP_SQL = skipSql(k.cold_outreach, freezeNeedsImage(ready));
     const { sql, values } = audienceFilters(cleanAudience(k.audience));
     const n = values.length;
     const inserted = await client.query<{ status: string; n: string }>(
@@ -415,14 +499,46 @@ export async function startCampaign(
     const recipients = count("pendente");
     if (recipients === 0) throw new CrmInputError("Ninguém deste público pode receber a campanha (veja quem ficou de fora).");
 
+    // Teste A/B: a random draw — the same number for A and for B; everyone else waits for the winner.
+    let abSizes: { a: number; b: number; rest: number; waitMinutes: number } | null = null;
+    if (ab) {
+      if (recipients < 2) throw new CrmInputError("O teste A/B precisa de pelo menos 2 pessoas que possam receber.");
+      const size = Math.min(Math.floor(recipients / 2), Math.max(1, Math.round((recipients * ab.percent) / 100)));
+      await client.query(
+        `WITH pool AS (
+           SELECT contact_id, row_number() OVER (ORDER BY random()) AS rn
+           FROM crm_campaign_recipients WHERE campaign_id = $1 AND status = 'pendente'
+         )
+         UPDATE crm_campaign_recipients r
+         SET variant = CASE WHEN p.rn <= $2 THEN 'a' WHEN p.rn <= $2 * 2 THEN 'b' ELSE 'resto' END,
+             status = CASE WHEN p.rn <= $2 * 2 THEN 'pendente' ELSE 'aguardando' END
+         FROM pool p WHERE r.campaign_id = $1 AND r.contact_id = p.contact_id`,
+        [id, size]
+      );
+      abSizes = { a: size, b: size, rest: recipients - size * 2, waitMinutes: ab.waitMinutes };
+    }
+
     // The images are fetched by Meta, with no session: this random key is what lets it in.
+    const usesEstudo = headerImage === "estudo" || ab?.headerImage === "estudo";
     await client.query(
       `UPDATE crm_campaigns SET status = 'enviando', template_body = $2, params = $3, started_at = now(), started_by_name = $4, started_by = $7, pause_reason = NULL,
-         header_image = $5, image_token = $6, schedule_error = NULL, updated_at = now()
+         header_image = $5, image_token = $6, schedule_error = NULL, updated_at = now(),
+         ab_template_body = $8, ab_params = $9, ab_header_image = $10, ab_winner = NULL, ab_decided_at = NULL, ab_decision = NULL
        WHERE id = $1`,
-      [id, body, JSON.stringify(params), actor.userName, headerImage, headerImage === "estudo" ? randomBytes(24).toString("base64url") : null, actor.userId]
+      [
+        id,
+        body,
+        JSON.stringify(params),
+        actor.userName,
+        headerImage,
+        usesEstudo ? randomBytes(24).toString("base64url") : null,
+        actor.userId,
+        ab ? ab.body : null,
+        ab ? JSON.stringify(ab.params) : null,
+        ab ? ab.headerImage : null,
+      ]
     );
-    return { name: k.name, recipients, skipped: count("pulada"), coldOutreach: k.cold_outreach, headerImage };
+    return { name: k.name, recipients, skipped: count("pulada"), coldOutreach: k.cold_outreach, headerImage, ab: abSizes };
   });
 }
 
@@ -443,9 +559,12 @@ export async function scheduleCampaign(id: string, actor: NonNullable<CrmActor>,
   const { rows } = await db.query<DraftRow>(`SELECT ${DRAFT_COLUMNS} FROM crm_campaigns WHERE id = $1`, [id]);
   const k = rows[0];
   if (!k) throw new CrmNotFoundError("Campanha não encontrada.");
-  const { headerImage, params, body } = readyToSend(k, approved);
-  const preview = await previewAudience(k.audience, params, body, k.cold_outreach, headerImage);
+  const ready = readyToSend(k, approved);
+  const { headerImage, params, body } = ready;
+  // A/B: who has no uploaded image may still get the other template.
+  const preview = await previewAudience(k.audience, params, body, k.cold_outreach, headerImage === "contato" && !freezeNeedsImage(ready) ? null : headerImage);
   if (preview.eligible === 0) throw new CrmInputError("Ninguém deste público pode receber a campanha (veja quem ficou de fora).");
+  if (ready.ab && preview.eligible < 2) throw new CrmInputError("O teste A/B precisa de pelo menos 2 pessoas que possam receber.");
   const res = await db.query(
     `UPDATE crm_campaigns SET scheduled_for = $2, scheduled_by = $3, scheduled_by_name = $4, schedule_error = NULL, updated_at = now()
      WHERE id = $1 AND status = 'rascunho'`,
@@ -505,7 +624,7 @@ export async function cancelCampaign(id: string): Promise<string> {
       [id]
     );
     if (!rows[0]) throw new CrmInputError("Só dá para cancelar uma campanha em envio ou pausada.");
-    await client.query(`UPDATE crm_campaign_recipients SET status = 'pulada', skip_reason = 'cancelada' WHERE campaign_id = $1 AND status = 'pendente'`, [id]);
+    await client.query(`UPDATE crm_campaign_recipients SET status = 'pulada', skip_reason = 'cancelada' WHERE campaign_id = $1 AND status IN ('pendente', 'aguardando')`, [id]);
     return rows[0].name;
   });
 }
@@ -519,10 +638,12 @@ type Claimed = {
   city: string | null;
   reason: string | null;
   image_media_id?: string | null;
+  /** Teste A/B: which template this one gets. */
+  variant: string | null;
 };
 
-async function claimOne(client: PoolClient, id: string, cold: boolean, needsContactImage: boolean): Promise<Claimed | null> {
-  const { rows } = await client.query<{ contact_id: string }>(
+async function claimOne(client: PoolClient, id: string, cold: boolean, needsContactImage: (variant: string | null) => boolean): Promise<Claimed | null> {
+  const { rows } = await client.query<{ contact_id: string; variant: string | null }>(
     `UPDATE crm_campaign_recipients r SET status = 'enviando', claimed_at = now()
      FROM (
        SELECT contact_id FROM crm_campaign_recipients
@@ -531,19 +652,20 @@ async function claimOne(client: PoolClient, id: string, cold: boolean, needsCont
        ORDER BY contact_id LIMIT 1 FOR UPDATE SKIP LOCKED
      ) x
      WHERE r.campaign_id = $1 AND r.contact_id = x.contact_id
-     RETURNING r.contact_id`,
+     RETURNING r.contact_id, r.variant`,
     [id]
   );
   if (!rows[0]) return null;
+  const variant = rows[0].variant;
   const c = await client.query<Claimed>(
     `SELECT c.id AS contact_id, c.name, c.phone, COALESCE(co.name, c.company) AS company, u.name AS owner_name, COALESCE(c.city, co.city) AS city,
-            ${skipSql(cold, needsContactImage)} AS reason,
+            ${skipSql(cold, needsContactImage(variant))} AS reason, $2::text AS variant,
             (SELECT ci.media_id FROM crm_contact_images ci WHERE ci.contact_id = c.id) AS image_media_id
      FROM crm_contacts c LEFT JOIN crm_companies co ON co.id = c.company_id LEFT JOIN internal_users u ON u.id = c.owner_id
      WHERE c.id = $1`,
-    [rows[0].contact_id]
+    [rows[0].contact_id, variant]
   );
-  return c.rows[0] ?? { contact_id: rows[0].contact_id, name: "", phone: null, company: null, owner_name: null, city: null, reason: "arquivado" };
+  return c.rows[0] ?? { contact_id: rows[0].contact_id, name: "", phone: null, company: null, owner_name: null, city: null, reason: "arquivado", variant };
 }
 
 /**
@@ -583,7 +705,7 @@ export async function estudoImageContact(
      JOIN crm_campaign_recipients r ON r.campaign_id = k.id AND r.contact_id = $2
      JOIN crm_contacts c ON c.id = r.contact_id
      LEFT JOIN crm_companies co ON co.id = c.company_id
-     WHERE k.id = $1 AND k.header_image = 'estudo'`,
+     WHERE k.id = $1 AND (k.header_image = 'estudo' OR k.ab_header_image = 'estudo')`,
     [campaignId, contactId]
   );
   const r = rows[0];
@@ -627,15 +749,36 @@ export async function sendBatch(id: string, actor: CrmActor, budgetMs = 5000, or
     cold_outreach: boolean;
     header_image: string | null;
     image_token: string | null;
-  }>(`SELECT status, template_name, template_language, template_body, params, cold_outreach, header_image, image_token FROM crm_campaigns WHERE id = $1`, [id]);
+    ab_percent: number | null;
+    ab_template_name: string | null;
+    ab_template_language: string | null;
+    ab_template_body: string | null;
+    ab_params: CampaignParam[] | null;
+    ab_header_image: string | null;
+    ab_winner: string | null;
+  }>(
+    `SELECT status, template_name, template_language, template_body, params, cold_outreach, header_image, image_token,
+            ab_percent, ab_template_name, ab_template_language, ab_template_body, ab_params, ab_header_image, ab_winner
+     FROM crm_campaigns WHERE id = $1`,
+    [id]
+  );
   const k = rows[0];
   if (!k) throw new CrmNotFoundError("Campanha não encontrada.");
+  // Teste A/B: model B for its group, and for everyone else once B wins.
+  type SendCfg = { templateName: string; templateLanguage: string; templateBody: string | null; params: CampaignParam[]; headerImage: string | null };
+  const cfgA: SendCfg = { templateName: k.template_name, templateLanguage: k.template_language, templateBody: k.template_body, params: k.params ?? [], headerImage: k.header_image };
+  const cfgB: SendCfg | null =
+    k.ab_percent !== null && k.ab_template_name && k.ab_template_language
+      ? { templateName: k.ab_template_name, templateLanguage: k.ab_template_language, templateBody: k.ab_template_body, params: k.ab_params ?? [], headerImage: k.ab_header_image }
+      : null;
+  let winner = k.ab_winner;
+  const cfgOf = (variant: string | null): SendCfg => (cfgB && (variant === "b" || (variant === "resto" && winner === "b")) ? cfgB : cfgA);
   // Meta fetches each contact's image from this server, so it needs the public address it was called on.
-  const imageBase = k.header_image === "estudo" && k.image_token ? estudoImageBase(origin, id) : null;
-  if (k.header_image === "estudo" && k.status === "enviando" && !imageBase) {
+  const usesEstudo = k.header_image === "estudo" || cfgB?.headerImage === "estudo";
+  const imageBase = usesEstudo && k.image_token ? estudoImageBase(origin, id) : null;
+  if (usesEstudo && k.status === "enviando" && !imageBase) {
     throw new CrmInputError("Não deu para montar o endereço das imagens da campanha. Atualize a página e tente de novo.");
   }
-  const contactImages = k.header_image === "contato";
 
   // Abandoned mid-send: maybe it went out, maybe not — a person checks; never resent.
   await db.query(
@@ -646,8 +789,11 @@ export async function sendBatch(id: string, actor: CrmActor, budgetMs = 5000, or
 
   let sentNow = 0;
   while (k.status === "enviando" && Date.now() - startedAt < budgetMs) {
-    const target = await withTransaction((client) => claimOne(client, id, k.cold_outreach, contactImages));
+    // A winner chosen while this batch runs: read it before the first "resto" goes out.
+    if (cfgB && !winner) winner = (await db.query<{ ab_winner: string | null }>(`SELECT ab_winner FROM crm_campaigns WHERE id = $1`, [id])).rows[0]?.ab_winner ?? null;
+    const target = await withTransaction((client) => claimOne(client, id, k.cold_outreach, (v) => cfgOf(v).headerImage === "contato"));
     if (!target) break;
+    const cfg = cfgOf(target.variant);
 
     // Re-checked at send time: whoever unsubscribed after the start is skipped.
     if (target.reason || !target.phone) {
@@ -659,18 +805,19 @@ export async function sendBatch(id: string, actor: CrmActor, budgetMs = 5000, or
       continue;
     }
 
-    const values = resolveParams(k.params ?? [], { name: target.name, company: target.company, ownerName: target.owner_name, city: target.city });
+    const values = resolveParams(cfg.params, { name: target.name, company: target.company, ownerName: target.owner_name, city: target.city });
     try {
-      const headerImageUrl = imageBase && k.image_token ? `${imageBase}/${encodeURIComponent(target.contact_id)}/?t=${encodeURIComponent(k.image_token)}` : undefined;
-      const headerImageId = contactImages ? (target.image_media_id ?? undefined) : undefined;
-      const waMessageId = await sendTemplate(target.phone, k.template_name, k.template_language, values, { headerImageUrl, headerImageId });
+      const headerImageUrl =
+        cfg.headerImage === "estudo" && imageBase && k.image_token ? `${imageBase}/${encodeURIComponent(target.contact_id)}/?t=${encodeURIComponent(k.image_token)}` : undefined;
+      const headerImageId = cfg.headerImage === "contato" ? (target.image_media_id ?? undefined) : undefined;
+      const waMessageId = await sendTemplate(target.phone, cfg.templateName, cfg.templateLanguage, values, { headerImageUrl, headerImageId });
       await db.query(
         `UPDATE crm_campaign_recipients SET status = 'enviada', wa_message_id = $3, sent_at = now(), error = NULL WHERE campaign_id = $1 AND contact_id = $2`,
         [id, target.contact_id, waMessageId]
       );
       await recordOutbound(
         target.contact_id,
-        { waMessageId, type: "template", body: k.template_body ? fillTemplate(k.template_body, values) : values.join(" · ") || null, templateName: k.template_name, campaignId: id },
+        { waMessageId, type: "template", body: cfg.templateBody ? fillTemplate(cfg.templateBody, values) : values.join(" · ") || null, templateName: cfg.templateName, campaignId: id },
         actor
       );
       sentNow += 1;
@@ -697,11 +844,11 @@ export async function sendBatch(id: string, actor: CrmActor, budgetMs = 5000, or
     k.status = now.rows[0]?.status ?? "cancelada";
   }
 
-  // Done when nobody is pending or mid-send.
+  // Done when nobody is pending, mid-send or (Teste A/B) waiting for the winner.
   const finished = await db.query<{ started_by: string | null }>(
     `UPDATE crm_campaigns SET status = 'concluida', finished_at = now(), updated_at = now()
      WHERE id = $1 AND status = 'enviando'
-       AND NOT EXISTS (SELECT 1 FROM crm_campaign_recipients WHERE campaign_id = $1 AND status IN ('pendente', 'enviando'))
+       AND NOT EXISTS (SELECT 1 FROM crm_campaign_recipients WHERE campaign_id = $1 AND status IN ('pendente', 'enviando', 'aguardando'))
      RETURNING started_by`,
     [id]
   );
@@ -740,6 +887,17 @@ type SummaryRow = {
   scheduled_for: Date | null;
   scheduled_by_name: string | null;
   schedule_error: string | null;
+  ab_percent: number | null;
+  ab_wait_minutes: number | null;
+  ab_template_name: string | null;
+  ab_template_language: string | null;
+  ab_template_body: string | null;
+  ab_params: CampaignParam[] | null;
+  ab_header_image: string | null;
+  ab_winner: string | null;
+  ab_decided_at: Date | null;
+  ab_decision: { text?: string } | null;
+  waiting: string;
   audience_n: string;
   skipped: string;
   pending: string;
@@ -774,6 +932,9 @@ const SUMMARY_SQL = `
   SELECT k.id, k.name, k.status, k.cold_outreach, k.header_image, k.template_name, k.template_language, k.template_body, k.params, k.audience,
          k.created_by_name, k.started_by_name, k.created_at, k.started_at, k.finished_at, k.pause_reason,
          k.scheduled_for, k.scheduled_by_name, k.schedule_error,
+         k.ab_percent, k.ab_wait_minutes, k.ab_template_name, k.ab_template_language, k.ab_template_body, k.ab_params, k.ab_header_image,
+         k.ab_winner, k.ab_decided_at, k.ab_decision,
+         count(*) FILTER (WHERE r.status = 'aguardando') AS waiting,
          count(r.contact_id) AS audience_n,
          count(*) FILTER (WHERE r.status = 'pulada') AS skipped,
          count(*) FILTER (WHERE r.status IN ('pendente', 'enviando')) AS pending,
@@ -812,6 +973,21 @@ function mapSummary(r: SummaryRow): CampaignSummary {
     scheduledFor: iso(r.scheduled_for),
     scheduledByName: r.scheduled_by_name,
     scheduleError: r.schedule_error,
+    ab:
+      r.ab_percent !== null && r.ab_percent !== undefined
+        ? ({
+            templateName: r.ab_template_name,
+            templateLanguage: r.ab_template_language,
+            templateBody: r.ab_template_body,
+            params: r.ab_params ?? [],
+            headerImage: isCampaignHeaderImage(r.ab_header_image) ? r.ab_header_image : null,
+            percent: r.ab_percent,
+            waitMinutes: r.ab_wait_minutes ?? 60,
+            winner: r.ab_winner === "a" || r.ab_winner === "b" ? r.ab_winner : null,
+            decidedAt: iso(r.ab_decided_at),
+            decisionText: typeof r.ab_decision?.text === "string" ? r.ab_decision.text : null,
+          } satisfies CampaignAb)
+        : null,
     counts: {
       audience: n(r.audience_n),
       skipped: n(r.skipped),
@@ -824,6 +1000,7 @@ function mapSummary(r: SummaryRow): CampaignSummary {
       optedOut: n(r.opted_out),
       newDeals: n(r.new_deals),
       interested: n(r.interested),
+      waiting: n(r.waiting),
     },
   };
 }
@@ -853,21 +1030,24 @@ export async function getCampaign(id: string): Promise<CampaignDetail> {
       sent_at: Date | null;
       replied: boolean;
       interested: boolean;
+      variant: string | null;
     }>(
       `SELECT r.contact_id, c.name, c.phone, r.status, r.skip_reason, r.error, m.status AS message_status, m.error AS message_error, r.sent_at,
-              ${REPLIED_SQL} AS replied, ${INTERESTED_SQL} AS interested
+              ${REPLIED_SQL} AS replied, ${INTERESTED_SQL} AS interested, r.variant
        FROM crm_campaign_recipients r JOIN crm_contacts c ON c.id = r.contact_id
        LEFT JOIN crm_messages m ON m.wa_message_id = r.wa_message_id
        WHERE r.campaign_id = $1
-       ORDER BY CASE r.status WHEN 'falhou' THEN 0 WHEN 'enviando' THEN 1 WHEN 'pendente' THEN 2 WHEN 'enviada' THEN 3 ELSE 4 END, lower(c.name)
+       ORDER BY CASE r.status WHEN 'falhou' THEN 0 WHEN 'enviando' THEN 1 WHEN 'pendente' THEN 2 WHEN 'enviada' THEN 3 WHEN 'aguardando' THEN 4 ELSE 5 END, lower(c.name)
        LIMIT 1000`,
       [id]
     ),
   ]);
   const row = summary.rows[0];
   if (!row) throw new CrmNotFoundError("Campanha não encontrada.");
+  const abResults = row.ab_percent !== null && row.ab_percent !== undefined && row.status !== "rascunho" ? await abNumbers(db, id) : null;
   return {
     ...mapSummary(row),
+    abResults,
     templateLanguage: row.template_language,
     templateBody: row.template_body,
     params: row.params ?? [],
@@ -885,6 +1065,168 @@ export async function getCampaign(id: string): Promise<CampaignDetail> {
       sentAt: iso(r.sent_at),
       replied: r.replied,
       interested: r.interested,
+      variant: r.variant === "a" || r.variant === "b" || r.variant === "resto" ? r.variant : null,
     })),
   };
+}
+
+// ---------- Teste A/B ----------
+
+type Q = Pick<PoolClient, "query">;
+
+/**
+ * Each group's numbers. "replies" = answered after receiving it and didn't
+ * then ask to leave (an answer that keeps the conversation going); "optedOut"
+ * = asked to leave ("SAIR", "Não quero") after receiving it.
+ */
+async function abNumbers(q: Q, id: string): Promise<NonNullable<CampaignDetail["abResults"]>> {
+  const { rows } = await q.query<{
+    variant: string;
+    recipients: string;
+    sent: string;
+    failed: string;
+    skipped: string;
+    delivered: string;
+    read: string;
+    replies: string;
+    opted_out: string;
+    waiting: string;
+    last_sent: Date | null;
+    pending: string;
+  }>(
+    `SELECT r.variant,
+            count(*) AS recipients,
+            count(*) FILTER (WHERE r.status = 'enviada' AND COALESCE(m.status, 'sent') <> 'failed') AS sent,
+            count(*) FILTER (WHERE r.status = 'falhou' OR m.status = 'failed') AS failed,
+            count(*) FILTER (WHERE r.status = 'pulada') AS skipped,
+            count(*) FILTER (WHERE m.status IN ('delivered', 'read')) AS delivered,
+            count(*) FILTER (WHERE m.status = 'read') AS read,
+            count(*) FILTER (WHERE r.sent_at IS NOT NULL AND (c.opted_out_at IS NULL OR c.opted_out_at < r.sent_at) AND EXISTS (
+              SELECT 1 FROM crm_messages i WHERE i.contact_id = r.contact_id AND i.direction = 'in'
+                AND i.created_at >= date_trunc('second', r.sent_at) AND i.created_at <= r.sent_at + interval '${REPLY_WINDOW}')) AS replies,
+            count(*) FILTER (WHERE r.sent_at IS NOT NULL AND c.opted_out_at >= r.sent_at) AS opted_out,
+            count(*) FILTER (WHERE r.status = 'aguardando') AS waiting,
+            count(*) FILTER (WHERE r.status IN ('pendente', 'enviando')) AS pending,
+            max(r.sent_at) AS last_sent
+     FROM crm_campaign_recipients r
+     JOIN crm_contacts c ON c.id = r.contact_id
+     LEFT JOIN crm_messages m ON m.wa_message_id = r.wa_message_id
+     WHERE r.campaign_id = $1 AND r.variant IS NOT NULL
+     GROUP BY r.variant`,
+    [id]
+  );
+  const empty: AbVariantCounts = { recipients: 0, sent: 0, failed: 0, skipped: 0, delivered: 0, read: 0, replies: 0, optedOut: 0 };
+  const of = (v: string): AbVariantCounts => {
+    const r = rows.find((x) => x.variant === v);
+    if (!r) return { ...empty };
+    return {
+      recipients: Number(r.recipients),
+      sent: Number(r.sent),
+      failed: Number(r.failed),
+      skipped: Number(r.skipped),
+      delivered: Number(r.delivered),
+      read: Number(r.read),
+      replies: Number(r.replies),
+      optedOut: Number(r.opted_out),
+    };
+  };
+  const test = rows.filter((r) => r.variant === "a" || r.variant === "b");
+  const testDone = test.every((r) => Number(r.pending) === 0);
+  const lastSent = test.reduce<Date | null>((acc, r) => (r.last_sent && (!acc || r.last_sent > acc) ? r.last_sent : acc), null);
+  const k = await q.query<{ ab_wait_minutes: number | null; ab_decided_at: Date | null; started_at: Date | null }>(
+    `SELECT ab_wait_minutes, ab_decided_at, started_at FROM crm_campaigns WHERE id = $1`,
+    [id]
+  );
+  const wait = k.rows[0]?.ab_wait_minutes ?? 60;
+  const base = lastSent ?? k.rows[0]?.started_at ?? null;
+  const decideAt = k.rows[0]?.ab_decided_at ?? (testDone && base ? new Date(base.getTime() + wait * 60_000) : null);
+  return { a: of("a"), b: of("b"), rest: of("resto"), waiting: Number(rows.find((r) => r.variant === "resto")?.waiting ?? 0), decideAt: iso(decideAt) };
+}
+
+const pct = (n: number, of: number) => (of > 0 ? `${((100 * n) / of).toFixed(1).replace(".", ",")}%` : "0%");
+const answers = (n: number) => `${n} ${n === 1 ? "resposta" : "respostas"}`;
+
+/**
+ * Chooses the winner of one Teste A/B whose wait is over and lets the rest
+ * go out with it (the scheduler sends them). Returns what it did, or null when
+ * there was nothing to decide (already decided, paused, cancelled).
+ */
+async function decideAb(id: string): Promise<{ name: string; startedBy: string | null; winner: AbVariant | null; text: string; released: number } | null> {
+  return withTransaction(async (client) => {
+    const { rows } = await client.query<{ name: string; status: string; ab_winner: string | null; started_by: string | null; template_name: string; ab_template_name: string | null }>(
+      `SELECT name, status, ab_winner, started_by, template_name, ab_template_name FROM crm_campaigns WHERE id = $1 AND ab_percent IS NOT NULL FOR UPDATE`,
+      [id]
+    );
+    const k = rows[0];
+    if (!k || k.ab_winner || k.status !== "enviando") return null;
+    const n = await abNumbers(client, id);
+    const result = abWinner(n.a, n.b);
+    const label = (v: AbVariant) => `${v.toUpperCase()} (${v === "a" ? k.template_name : k.ab_template_name})`;
+    if (!result) {
+      const reason = "Teste A/B: nenhum dos dois modelos chegou a ser enviado. Confira os erros na lista de envios antes de continuar.";
+      await client.query(`UPDATE crm_campaigns SET status = 'pausada', pause_reason = $2, updated_at = now() WHERE id = $1`, [id, reason]);
+      return { name: k.name, startedBy: k.started_by, winner: null, text: reason, released: 0 };
+    }
+    const w = result.winner;
+    const l: AbVariant = w === "a" ? "b" : "a";
+    const W = n[w];
+    const L = n[l];
+    const text =
+      result.why === "respostas"
+        ? `Venceu o modelo ${label(w)}: ${answers(W.replies)} ${W.replies === 1 ? "que seguiu" : "que seguiram"} a conversa em ${W.sent} enviadas (${pct(W.replies, W.sent)}), contra ${answers(L.replies)} em ${L.sent} (${pct(L.replies, L.sent)}) do modelo ${l.toUpperCase()}.`
+        : result.why === "saidas"
+          ? `Empate em respostas (${W.replies} × ${L.replies}); venceu o modelo ${label(w)} por ter menos pedidos para sair (${W.optedOut} × ${L.optedOut}).`
+          : `Empate em respostas (${W.replies} × ${L.replies}) e em pedidos para sair (${W.optedOut} × ${L.optedOut}): ficou o modelo ${label(w)}.`;
+    const snap = (x: AbVariantCounts) => ({ sent: x.sent, replies: x.replies, optedOut: x.optedOut, read: x.read });
+    await client.query(`UPDATE crm_campaigns SET ab_winner = $2, ab_decided_at = now(), ab_decision = $3, updated_at = now() WHERE id = $1`, [
+      id,
+      w,
+      JSON.stringify({ a: snap(n.a), b: snap(n.b), why: result.why, text }),
+    ]);
+    const released = await client.query(`UPDATE crm_campaign_recipients SET status = 'pendente' WHERE campaign_id = $1 AND status = 'aguardando'`, [id]);
+    return { name: k.name, startedBy: k.started_by, winner: w, text, released: released.rowCount ?? 0 };
+  });
+}
+
+/**
+ * Every Teste A/B whose test is over (nothing of A or B left to send) and
+ * whose wait has passed: the winner is chosen and the rest released. Run by
+ * the scheduler every minute, page open or not.
+ */
+export async function decideAbWinners(): Promise<number> {
+  const db = await getDb();
+  const due = await db.query<{ id: string }>(
+    `SELECT k.id FROM crm_campaigns k
+     WHERE k.ab_percent IS NOT NULL AND k.ab_winner IS NULL AND k.status = 'enviando'
+       AND NOT EXISTS (SELECT 1 FROM crm_campaign_recipients r WHERE r.campaign_id = k.id AND r.variant IN ('a', 'b') AND r.status IN ('pendente', 'enviando'))
+       AND COALESCE((SELECT max(r.sent_at) FROM crm_campaign_recipients r WHERE r.campaign_id = k.id AND r.variant IN ('a', 'b')), k.started_at)
+             + make_interval(mins => COALESCE(k.ab_wait_minutes, 60)) <= now()
+     ORDER BY k.started_at LIMIT 5`
+  );
+  let decided = 0;
+  for (const d of due.rows) {
+    const r = await decideAb(d.id);
+    if (!r) continue;
+    decided += 1;
+    if (!r.winner) {
+      await notifyCampaign(r.startedBy, `Campanha pausada: ${r.name}`, r.text);
+      continue;
+    }
+    await notifyCampaign(
+      r.startedBy,
+      `Teste A/B: venceu o modelo ${r.winner.toUpperCase()} · ${r.name}`,
+      `${r.text} ${r.released > 0 ? `Enviando agora para os outros ${r.released}.` : "Não havia mais ninguém para receber."}`
+    );
+    await writeAudit({
+      actorUserId: r.startedBy,
+      actorLabel: "Teste A/B (automático)",
+      actorKind: "admin",
+      action: "crm.campaign_ab_winner",
+      targetType: "crm_campaign",
+      targetId: d.id,
+      targetLabel: r.name,
+      metadata: { vencedor: r.winner, liberados: r.released, motivo: r.text },
+    });
+  }
+  return decided;
 }

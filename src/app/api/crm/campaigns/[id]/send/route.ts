@@ -40,6 +40,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
             skipped: started.skipped,
             ...(started.coldOutreach ? { prospeccaoFria: true } : {}),
             ...(started.headerImage ? { imagem: started.headerImage } : {}),
+            ...(started.ab ? { testeAB: started.ab } : {}),
           },
         });
         return NextResponse.json({ ok: true, ...started });

@@ -355,6 +355,8 @@ export type CampaignCounts = {
   optedOut: number;
   /** Opportunities opened within 30 days of receiving it. */
   newDeals: number;
+  /** Teste A/B: waiting for the winner. */
+  waiting: number;
   /** Answered and showed interest: the automation "Resposta de campanha" flagged it, or the contact is "quente". */
   interested: number;
 };
@@ -372,6 +374,78 @@ export type CampaignHeaderImage = (typeof CAMPAIGN_HEADER_IMAGES)[number]["id"];
 
 export function isCampaignHeaderImage(v: unknown): v is CampaignHeaderImage {
   return CAMPAIGN_HEADER_IMAGES.some((h) => h.id === v);
+}
+
+/**
+ * Teste A/B (asked by Vitor, dez/2026): a second template (B) beside the
+ * campaign's own (A). On start, `percent`% of who can receive it is drawn for
+ * A and as many for B; the rest waits. `waitMinutes` after the last test
+ * message went out, the template with more answers that keep the conversation
+ * going (proportional to the messages sent; "SAIR"/"Não quero" don't count)
+ * wins — a tie goes to the one fewer people left, then to A — and the server
+ * sends it to everyone else on its own.
+ */
+export type CampaignAbConfig = {
+  templateName: string | null;
+  templateLanguage: string | null;
+  templateBody: string | null;
+  params: CampaignParam[];
+  headerImage: CampaignHeaderImage | null;
+  /** Share of the audience for each template (A and B each get this much). */
+  percent: number;
+  /** How long after the test's last message the winner is chosen. */
+  waitMinutes: number;
+};
+
+export const AB_PERCENT = { min: 1, max: 45, default: 10 } as const;
+export const AB_WAIT_MINUTES = { min: 15, max: 1440, default: 60 } as const;
+
+export type AbVariant = "a" | "b";
+
+/** One template's numbers in a Teste A/B (answers that keep the conversation going; who asked to leave). */
+export type AbVariantCounts = { recipients: number; sent: number; failed: number; skipped: number; delivered: number; read: number; replies: number; optedOut: number };
+
+export type CampaignAb = CampaignAbConfig & {
+  winner: AbVariant | null;
+  decidedAt: string | null;
+  /** Why it won, in words (numbers at the moment of the decision). */
+  decisionText: string | null;
+};
+
+export function cleanAbConfig(raw: unknown, clean: (v: unknown, max: number) => string | null, cleanParams: (v: unknown) => CampaignParam[]): CampaignAbConfig | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  const num = (v: unknown, lim: { min: number; max: number; default: number }) => {
+    const n = typeof v === "number" ? v : typeof v === "string" && v.trim() ? Number(v) : NaN;
+    return Number.isInteger(n) ? Math.min(lim.max, Math.max(lim.min, n)) : lim.default;
+  };
+  return {
+    templateName: clean(r.templateName, 200),
+    templateLanguage: clean(r.templateLanguage, 20),
+    templateBody: clean(r.templateBody, 2000),
+    params: cleanParams(r.params),
+    headerImage: isCampaignHeaderImage(r.headerImage) ? r.headerImage : null,
+    percent: num(r.percent, AB_PERCENT),
+    waitMinutes: num(r.waitMinutes, AB_WAIT_MINUTES),
+  };
+}
+
+/**
+ * Who won a Teste A/B: more answers that keep the conversation going,
+ * relative to the messages each one sent (the groups are the same size, so in
+ * practice it's the larger number); a tie goes to fewer people asking to
+ * leave, then to A. null = neither got a message out.
+ */
+export function abWinner(a: Pick<AbVariantCounts, "sent" | "replies" | "optedOut">, b: Pick<AbVariantCounts, "sent" | "replies" | "optedOut">): { winner: AbVariant; why: "respostas" | "saidas" | "empate" } | null {
+  if (a.sent === 0 && b.sent === 0) return null;
+  if (a.sent === 0) return { winner: "b", why: "respostas" };
+  if (b.sent === 0) return { winner: "a", why: "respostas" };
+  // Cross-multiplied: replies/sent compared without rounding.
+  const byReplies = a.replies * b.sent - b.replies * a.sent;
+  if (byReplies !== 0) return { winner: byReplies > 0 ? "a" : "b", why: "respostas" };
+  const byLeaving = a.optedOut * b.sent - b.optedOut * a.sent;
+  if (byLeaving !== 0) return { winner: byLeaving < 0 ? "a" : "b", why: "saidas" };
+  return { winner: "a", why: "empate" };
 }
 
 export type CampaignSummary = {
@@ -397,6 +471,8 @@ export type CampaignSummary = {
   scheduledByName: string | null;
   /** Why the scheduled start didn't happen (the schedule was cleared). */
   scheduleError: string | null;
+  /** Teste A/B: the second template and the rules (null = an ordinary campaign). */
+  ab: CampaignAb | null;
   counts: CampaignCounts;
 };
 
@@ -407,7 +483,10 @@ export type CampaignRecipient = {
   contactId: string;
   name: string;
   phone: string | null;
-  status: "pendente" | "enviando" | "enviada" | "falhou" | "pulada";
+  /** "aguardando": in a Teste A/B, waiting for the winner. */
+  status: "pendente" | "enviando" | "enviada" | "falhou" | "pulada" | "aguardando";
+  /** Teste A/B: which template this person got (or gets) — "resto" = the winner, after the test. */
+  variant: AbVariant | "resto" | null;
   /** Delivery status reported by WhatsApp: sent, delivered, read, failed. */
   messageStatus: string | null;
   detail: string | null;
@@ -422,6 +501,8 @@ export type CampaignDetail = CampaignSummary & {
   params: CampaignParam[];
   audience: CampaignAudience;
   recipients: CampaignRecipient[];
+  /** Teste A/B: each template's numbers, and when the winner is (or was) chosen. */
+  abResults: { a: AbVariantCounts; b: AbVariantCounts; waiting: number; rest: AbVariantCounts; decideAt: string | null } | null;
 };
 
 export type AudiencePreview = {

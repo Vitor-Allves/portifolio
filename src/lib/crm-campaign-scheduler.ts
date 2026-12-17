@@ -10,7 +10,7 @@ import { getDb } from "./db";
 import { writeAudit } from "./audit-log";
 import { CrmInputError, type CrmActor } from "./crm-core";
 import { crmSessionFor, type CrmSession } from "./crm-access";
-import { notifyCampaign, sendBatch, startCampaign, type Approved } from "./crm-campaigns";
+import { decideAbWinners, notifyCampaign, sendBatch, startCampaign, type Approved } from "./crm-campaigns";
 import { WhatsAppApiError, WhatsAppConfigError, listApprovedTemplates } from "./whatsapp";
 import type { StaffRole } from "./session-scope";
 
@@ -25,7 +25,7 @@ async function sessionOf(userId: string | null): Promise<CrmSession | null> {
   return rows[0] ? crmSessionFor(userId, rows[0].name, rows[0].role) : null;
 }
 
-export type SchedulerRun = { started: number; notStarted: number; sending: number; sent: number };
+export type SchedulerRun = { started: number; notStarted: number; sending: number; sent: number; abDecided: number };
 
 /**
  * One run of the scheduler: starts what's due, then sends for about
@@ -35,7 +35,7 @@ export type SchedulerRun = { started: number; notStarted: number; sending: numbe
 export async function runCampaignScheduler(origin: string | null, budgetMs = 40_000): Promise<SchedulerRun> {
   const deadline = Date.now() + budgetMs;
   const db = await getDb();
-  const run: SchedulerRun = { started: 0, notStarted: 0, sending: 0, sent: 0 };
+  const run: SchedulerRun = { started: 0, notStarted: 0, sending: 0, sent: 0, abDecided: 0 };
 
   // ---- 1. scheduled starts that are due ----
   const due = await db.query<{ id: string; name: string; scheduled_by: string | null; scheduled_for: Date }>(
@@ -66,12 +66,15 @@ export async function runCampaignScheduler(origin: string | null, budgetMs = 40_
           agendada: true,
           ...(started.coldOutreach ? { prospeccaoFria: true } : {}),
           ...(started.headerImage ? { imagem: started.headerImage } : {}),
+          ...(started.ab ? { testeAB: started.ab } : {}),
         },
       });
       await notifyCampaign(
         who.userId,
         `Campanha começou: ${started.name}`,
-        `Envio agendado: ${started.recipients} ${started.recipients === 1 ? "pessoa" : "pessoas"} na fila. O servidor envia sozinho, sem precisar do CRM aberto.`
+        started.ab
+          ? `Teste A/B agendado: ${started.ab.a} recebem o modelo A e ${started.ab.b} o modelo B; ${started.ab.rest} recebem o vencedor ${started.ab.waitMinutes} minutos depois do teste. O servidor faz tudo sozinho, sem precisar do CRM aberto.`
+          : `Envio agendado: ${started.recipients} ${started.recipients === 1 ? "pessoa" : "pessoas"} na fila. O servidor envia sozinho, sem precisar do CRM aberto.`
       );
     } catch (err) {
       // Another run (or someone on the page) started it a moment ago: nothing to do.
@@ -94,7 +97,14 @@ export async function runCampaignScheduler(origin: string | null, budgetMs = 40_
     }
   }
 
-  // ---- 2. every campaign under way keeps going ----
+  // ---- 2. Teste A/B: the tests whose wait is over get their winner, and the rest is released ----
+  try {
+    run.abDecided = await decideAbWinners();
+  } catch (err) {
+    console.error("[crm-campaign-scheduler] A/B decision", err);
+  }
+
+  // ---- 3. every campaign under way keeps going ----
   const active = await db.query<{ id: string; started_by: string | null; created_by: string | null; started_by_name: string | null }>(
     `SELECT id, started_by, created_by, started_by_name FROM crm_campaigns WHERE status = 'enviando' ORDER BY started_at LIMIT 5`
   );

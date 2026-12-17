@@ -34,6 +34,7 @@ const ACTION_LABEL: Record<string, string> = {
   "crm.portfolio_assign": "Trocou responsável em lote",
   "crm.portfolio_transfer": "Transferiu carteira",
   "crm.campaign_send": "Disparou campanha",
+  "crm.campaign_ab_winner": "Teste A/B: vencedor escolhido",
   "crm.campaign_schedule": "Agendou campanha",
   "crm.whatsapp_file_send": "Enviou arquivo ou áudio no WhatsApp",
   "crm.campaign_cancel": "Cancelou campanha",

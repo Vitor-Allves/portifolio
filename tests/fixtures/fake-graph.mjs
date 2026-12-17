@@ -193,6 +193,18 @@ const TEMPLATES = [
       { type: "BUTTONS", buttons: [{ type: "QUICK_REPLY", text: "Quero receber" }, { type: "QUICK_REPLY", text: "Não quero" }] },
     ],
   },
+  // Its plain-text sibling (Teste A/B against the one with the image).
+  {
+    name: "prospeccao_15_12_sem_imag",
+    language: "pt_BR",
+    status: "APPROVED",
+    category: "MARKETING",
+    components: [
+      { type: "BODY", text: "Olá, {{1}}! Uma pergunta direta: sua empresa já investe em tráfego pago? Posso te mandar um estudo rápido?" },
+      { type: "FOOTER", text: "Legado Enterprise" },
+      { type: "BUTTONS", buttons: [{ type: "QUICK_REPLY", text: "Quero receber" }, { type: "QUICK_REPLY", text: "Não quero" }] },
+    ],
+  },
   { name: "video_topo", language: "pt_BR", status: "APPROVED", category: "MARKETING", components: [{ type: "HEADER", format: "VIDEO" }, { type: "BODY", text: "Veja o vídeo." }] },
 ];
 
