@@ -16,15 +16,41 @@ function plural(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`;
 }
 
-function Kpi({ label, value, tone, note, noteTone }: { label: string; value: number; tone?: string; note?: string | null; noteTone?: string }) {
-  return (
-    <div className="rounded-xl border border-crm-line bg-crm-sunken/70 px-3.5 py-2.5 min-w-0">
+function Kpi({
+  label,
+  value,
+  tone,
+  note,
+  noteTone,
+  onOpen,
+}: {
+  label: string;
+  value: number;
+  tone?: string;
+  note?: string | null;
+  noteTone?: string;
+  /** A shortcut (dez/2026): opens the list behind the number. */
+  onOpen?: () => void;
+}) {
+  const body = (
+    <>
       <p className={`${CRM_LABEL} leading-snug`}>{label}</p>
       <p className={`mt-0.5 text-[24px] leading-none font-semibold tabular-nums ${tone ?? "text-crm-text"}`}>{value}</p>
       <p className={`mt-1 h-4 text-[11px] font-medium truncate ${noteTone ?? "text-crm-red"}`}>{note ?? ""}</p>
-    </div>
+    </>
+  );
+  const box = "rounded-xl border border-crm-line bg-crm-sunken/70 px-3.5 py-2.5 min-w-0";
+  return onOpen ? (
+    <button type="button" onClick={onOpen} title={`Ver a lista: ${label}`} className={`${box} text-left transition-colors hover:border-crm-accent/50 hover:bg-crm-hover`}>
+      {body}
+    </button>
+  ) : (
+    <div className={box}>{body}</div>
   );
 }
+
+/** What each number of the summary opens (a list of the Painel's, `from`/`to` in São Paulo days). */
+export type WelcomeList = { metric: "open" | "due" | "meetingsToday" | "won"; title: string; from: string; to: string };
 
 /** The day at a glance: greeting, tasks due and the funnel in numbers, with Titan and Legacy. */
 export default function CrmWelcome({
@@ -33,6 +59,7 @@ export default function CrmWelcome({
   tasks,
   unread,
   now,
+  onOpenList,
 }: {
   userName: string;
   deals: CrmDealCard[];
@@ -41,18 +68,25 @@ export default function CrmWelcome({
   /** Unread WhatsApp messages across contacts. */
   unread: number;
   now: number;
+  /** The numbers become shortcuts to the list behind them. */
+  onOpenList?: (list: WelcomeList) => void;
 }) {
-  const month = spDate(now).slice(0, 7);
+  const today = spDate(now);
+  const month = today.slice(0, 7);
   const open = deals.filter((d) => !isClosedStage(d.stage));
   const openValue = open.reduce((sum, d) => sum + (d.valueCents ?? 0), 0);
   let dueToday = 0;
   let overdue = 0;
+  // Reuniões de hoje: tasks of the type Reunião due today. (It used to count the
+  // opportunities in the funnel stage whose id is still "reuniao" — renamed
+  // "Em qualificação" — and showed meetings nobody had: Vitor, dez/2026.)
+  let meetings = 0;
   for (const t of tasks) {
     const s = taskState(t.dueAt, t.allDay, now);
     if (s === "today") dueToday += 1;
     if (s === "overdue") overdue += 1;
+    if (s === "today" && t.kind === "reuniao") meetings += 1;
   }
-  const meetings = deals.filter((d) => d.stage === "reuniao").length;
   const won = deals.filter((d) => d.stage === "ganho" && d.closedAt && spDate(d.closedAt).startsWith(month));
   const wonValue = won.reduce((sum, d) => sum + (d.valueCents ?? 0), 0);
 
@@ -84,15 +118,30 @@ export default function CrmWelcome({
             value={open.length}
             note={openValue > 0 ? `${formatBRL(openValue, { compact: true })} no funil` : null}
             noteTone="text-crm-dim"
+            onOpen={onOpenList && (() => onOpenList({ metric: "open", title: "Negócios em aberto", from: today, to: today }))}
           />
-          <Kpi label="Tarefas para hoje" value={dueToday + overdue} tone="text-crm-accent" note={overdue > 0 ? `${overdue} atrasada${overdue === 1 ? "" : "s"}` : null} />
-          <Kpi label="Reuniões" value={meetings} tone="text-crm-violet" />
+          <Kpi
+            label="Tarefas para hoje"
+            value={dueToday + overdue}
+            tone="text-crm-accent"
+            note={overdue > 0 ? `${overdue} atrasada${overdue === 1 ? "" : "s"}` : null}
+            onOpen={onOpenList && (() => onOpenList({ metric: "due", title: "Tarefas para hoje (e as atrasadas)", from: today, to: today }))}
+          />
+          <Kpi
+            label="Reuniões hoje"
+            value={meetings}
+            tone="text-crm-violet"
+            note="tarefas do tipo Reunião"
+            noteTone="text-crm-faint"
+            onOpen={onOpenList && (() => onOpenList({ metric: "meetingsToday", title: "Reuniões de hoje", from: today, to: today }))}
+          />
           <Kpi
             label="Ganhos no mês"
             value={won.length}
             tone="text-crm-green"
             note={wonValue > 0 ? formatBRL(wonValue, { compact: true }) : null}
             noteTone="text-crm-green"
+            onOpen={onOpenList && (() => onOpenList({ metric: "won", title: "Ganhos no mês", from: `${month}-01`, to: today }))}
           />
         </div>
       </div>

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { crmActorFromRequest, crmErrorResponse } from "@/lib/crm-auth";
 import { conversationsOf } from "@/lib/crm-access";
-import { atendimentoCounts, atendimentoTeam, listConversations } from "@/lib/crm";
+import { atendimentoCounts, atendimentoTeam, isConversationSort, listConversations } from "@/lib/crm";
 import { CrmForbiddenError } from "@/lib/crm-core";
 
 export const runtime = "nodejs";
@@ -11,6 +11,8 @@ export const runtime = "nodejs";
  * Atendimento: &scope=mine|queue, and &counts=1 adds the tabs' badges.
  * &scope=team (&person=<id>): the others' conversations, for who sees every
  * conversation; with &counts=1 also each person's numbers.
+ * Atendimento's order and filters: &sort=recent|waiting_long|waiting_short|contact_long|name_asc|name_desc,
+ * &waiting_min=<minutes> (waiting for us at least that long), &awaiting=1 (ours is the newest).
  */
 export async function GET(req: NextRequest) {
   const actor = await crmActorFromRequest(req);
@@ -20,6 +22,7 @@ export async function GET(req: NextRequest) {
   try {
     const scope = p.get("scope");
     const team = scope === "team";
+    const sort = p.get("sort");
     if (team && conversationsOf(actor) !== null) throw new CrmForbiddenError("Seu perfil vê só as próprias conversas.");
     const result = await listConversations(
       {
@@ -34,6 +37,9 @@ export async function GET(req: NextRequest) {
         ended: p.get("ended") === "1",
         scope: scope === "mine" || scope === "queue" || scope === "team" ? scope : undefined,
         person: team ? get("person") : undefined,
+        waitingMin: Math.max(0, Math.min(60 * 24 * 30, Number(p.get("waiting_min")) || 0)) || undefined,
+        awaitingContact: p.get("awaiting") === "1",
+        sort: isConversationSort(sort) ? sort : undefined,
         visibleTo: conversationsOf(actor),
       },
       { before: get("before"), limit: Number(p.get("limit")) || undefined }

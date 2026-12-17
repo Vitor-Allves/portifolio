@@ -426,6 +426,33 @@ export async function addContactTagTx(client: PoolClient, contactId: string, tag
   return true;
 }
 
+/**
+ * A tag the CRM applies on its own (AUTO_TAGS) to these contacts: skipped
+ * when the tag was archived; one history line for each contact that didn't
+ * have it. Returns how many got it.
+ */
+export async function autoTagTx(client: PoolClient, contactIds: string[], tagId: string, via: TagVia, actor: CrmActor): Promise<number> {
+  if (contactIds.length === 0) return 0;
+  const { rows } = await client.query<{ contact_id: string; label: string }>(
+    `WITH t AS (SELECT id, label FROM crm_tags WHERE id = $2 AND archived_at IS NULL),
+          added AS (
+            INSERT INTO crm_contact_tags (contact_id, tag_id, applied_via, applied_by, applied_by_name)
+            SELECT c.id, t.id, $3, $4, $5 FROM unnest($1::text[]) AS c(id) CROSS JOIN t
+            ON CONFLICT DO NOTHING RETURNING contact_id
+          )
+     SELECT added.contact_id, t.label FROM added CROSS JOIN t`,
+    [contactIds, tagId, via, actor?.userId ?? null, actor?.userName ?? null]
+  );
+  if (rows.length === 0) return 0;
+  await client.query(
+    `INSERT INTO crm_events (id, contact_id, kind, payload, user_id, user_name)
+     SELECT gen_random_uuid()::text, c, 'tag', jsonb_build_object('action', 'added', 'tagId', $2::text, 'label', $3::text, 'via', $4::text), $5, $6
+     FROM unnest($1::text[]) AS c`,
+    [rows.map((r) => r.contact_id), tagId, rows[0].label, via, actor?.userId ?? null, actor?.userName ?? null]
+  );
+  return rows.length;
+}
+
 export async function addContactTag(contactId: string, tagId: string, actor: CrmActor, via: TagVia = "manual"): Promise<boolean> {
   return withTransaction((client) => addContactTagTx(client, contactId, tagId, actor, via));
 }

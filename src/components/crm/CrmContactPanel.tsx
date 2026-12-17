@@ -94,6 +94,17 @@ type CrmContactPanelProps = {
 
 const PANEL_REFRESH_MS = 5_000;
 
+/** The contact side panel's tabs (Conversas and the Atendimento). */
+const SIDE_TABS = [
+  { id: "geral", label: "Geral" },
+  { id: "etiquetas", label: "Etiquetas" },
+  { id: "tarefas", label: "Tarefas" },
+  { id: "dados", label: "Dados" },
+  { id: "encerrar", label: "Encerrar" },
+  { id: "historico", label: "Histórico" },
+] as const;
+type SideTab = (typeof SIDE_TABS)[number]["id"];
+
 
 async function errorFrom(res: Response, fallback: string): Promise<string> {
   const body = (await res.json().catch(() => null)) as { error?: string } | null;
@@ -326,6 +337,8 @@ export default function CrmContactPanel({
   const [panelError, setPanelError] = useState<string | null>(null);
   const setSideError = fromConversation ? setPanelError : setActionError;
   const sideCloseRef = useRef<HTMLButtonElement | null>(null);
+  /** The side panel's tab (Vitor, dez/2026: menus instead of one long scroll). */
+  const [sideTab, setSideTab] = useState<SideTab>("geral");
   const [tab, setTab] = useState<"conversa" | "negocio" | "detalhes">(initialTab);
   const [dealPick, setDealPick] = useState<string | null>(initialDealId);
   const [lostPending, setLostPending] = useState<string | null>(null);
@@ -351,6 +364,14 @@ export default function CrmContactPanel({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   /** WhatsApp's "Responder": the message the next one answers (quoted). */
   const [replyingTo, setReplyingTo] = useState<CrmMessage | null>(null);
+  /**
+   * Enter shows the message at once (Vitor, dez/2026: sending felt slow): it
+   * waits here, with a clock, until the conversation reloads with the real
+   * one (`realId`). The messages go out one after the other, in order.
+   */
+  const [outbox, setOutbox] = useState<(CrmMessage & { realId?: string })[]>([]);
+  const sendChain = useRef<Promise<unknown>>(Promise.resolve());
+  const tempSeq = useRef(0);
   const [recording, setRecording] = useState(false);
   const [dragging, setDragging] = useState(false);
   /** A quoted message just jumped to: highlighted for a moment. */
@@ -368,6 +389,8 @@ export default function CrmContactPanel({
     }
     const { contact } = (await res.json()) as { contact: CrmContactDetail };
     setDetail(contact);
+    // The ones already in the conversation leave the outbox.
+    setOutbox((o) => (o.some((t) => t.realId) ? o.filter((t) => !t.realId || !contact.messages.some((m) => m.id === t.realId)) : o));
     setLoadError(null);
     setNow(Date.now());
   }, [contactId, replying]);
@@ -433,15 +456,13 @@ export default function CrmContactPanel({
     return () => document.removeEventListener("keydown", onKey);
   }, [onClose, embedded, sideOpen, onSideOpenChange]);
 
-  /** Opens or closes the side panel (Conversas); `section` scrolls it there. */
-  function toggleSide(open: boolean, section?: string) {
+  /** Opens or closes the side panel (Conversas); `tab` opens it on that tab. */
+  function toggleSide(open: boolean, tab?: SideTab) {
     if (onSideOpenChange) onSideOpenChange(open);
     else setSideOpenOwn(open);
     if (!open) return;
-    requestAnimationFrame(() => {
-      if (section) document.getElementById(`crm-side-${contactId}-${section}`)?.scrollIntoView({ block: "start" });
-      else sideCloseRef.current?.focus({ preventScroll: true });
-    });
+    if (tab) setSideTab(tab);
+    requestAnimationFrame(() => sideCloseRef.current?.focus({ preventScroll: true }));
   }
 
   async function patch(body: Record<string, unknown>) {
@@ -518,10 +539,65 @@ export default function CrmContactPanel({
     }
     const body: Record<string, unknown> = { kind: "text", body: text };
     if (replyingTo) body.replyTo = replyingTo.id;
-    if (await send(body)) {
-      setText("");
-      setReplyingTo(null);
+    if (scheduleAt !== null) {
+      if (await send(body)) {
+        setText("");
+        setReplyingTo(null);
+      }
+      return;
     }
+    // Shown at once; sent in the background, after the ones before it.
+    const quoted = replyingTo;
+    const temp: CrmMessage & { realId?: string } = {
+      id: `tmp-${contactId}-${(tempSeq.current += 1)}`,
+      direction: "out",
+      type: "text",
+      body: text.trim(),
+      mediaId: null,
+      mediaMime: null,
+      fileId: null,
+      fileName: null,
+      templateName: null,
+      status: "pending",
+      error: null,
+      sentByName: null,
+      campaignName: null,
+      createdAt: new Date().toISOString(),
+      replyTo: quoted
+        ? { missing: false, id: quoted.id, direction: quoted.direction, type: quoted.type, body: quoted.body, fileName: quoted.fileName, templateName: quoted.templateName }
+        : null,
+      forwarded: false,
+      autoReply: false,
+      reactionIn: null,
+      reactionOut: null,
+      waActionable: false,
+    };
+    const takeover = attendedByOther;
+    setOutbox((o) => [...o, temp]);
+    setText("");
+    setReplyingTo(null);
+    setActionError(null);
+    setTakeoverHint(false);
+    sendChain.current = sendChain.current.then(async () => {
+      const res = await fetch(`/api/crm/contacts/${contactId}/messages/`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...body, takeover }),
+      }).catch(() => null);
+      if (!res || !res.ok) {
+        // Not sent: back to the box (before whatever was typed since), with the reason.
+        setActionError(res ? await errorFrom(res, "Não foi possível enviar.") : "Sem conexão: a mensagem não foi enviada.");
+        setOutbox((o) => o.filter((t) => t.id !== temp.id));
+        setText((t) => (t.trim() ? `${temp.body}\n${t}` : temp.body ?? ""));
+        if (quoted) setReplyingTo((r) => r ?? quoted);
+        return;
+      }
+      const { id: realId } = (await res.json().catch(() => ({}))) as { id?: string };
+      if (realId) setOutbox((o) => o.map((t) => (t.id === temp.id ? { ...t, realId } : t)));
+      else setOutbox((o) => o.filter((t) => t.id !== temp.id));
+      await load();
+      onChanged();
+    });
   }
 
   /**
@@ -689,6 +765,8 @@ export default function CrmContactPanel({
   }
 
   const attendedByOther = Boolean(detail?.attendantId && detail.attendantId !== currentUserId);
+  /** Someone else's conversation changes hands only by a transfer, or by an Administrador/Gestor (Vitor, dez/2026). */
+  const blockedByOther = attendedByOther && !caps.assignAnyOwner;
   const windowOpen = detail ? serviceWindowRemainingMs(detail.lastInboundAt, now) > 0 : false;
   const canSendHere = Boolean(replying && detail && caps.sendWhatsApp && detail.phone && whatsappConfigured && !detail.conversationHidden);
 
@@ -815,7 +893,23 @@ export default function CrmContactPanel({
             Voltou
           </span>
         )}
-        {detail.optedOutAt && <span className="text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-crm-red/10 text-crm-red border border-crm-red/25">Descadastrado</span>}
+        {detail.optedOutAt && (
+          <span className="inline-flex items-center gap-1.5 text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-crm-red/10 text-crm-red border border-crm-red/25">
+            Descadastrado
+            {/* Asked by Vitor, dez/2026: someone said "não quero" and then wanted it — undone right here, in the Atendimento too. */}
+            {caps.editContacts && (
+              <button
+                type="button"
+                onClick={() => void patch({ optedOut: false })}
+                aria-label="Remover descadastro"
+                title="A pessoa voltou a querer contato: tira o descadastro (volta a poder receber campanhas)"
+                className="underline underline-offset-2 hover:opacity-80"
+              >
+                remover
+              </button>
+            )}
+          </span>
+        )}
         {detail.archivedAt && <span className="text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-crm-sunken text-crm-dim border border-crm-line">Arquivado</span>}
       </>
     ) : null;
@@ -1059,11 +1153,12 @@ export default function CrmContactPanel({
   /** Assumir · Transferir para… · Liberar. */
   const attendanceActions = (
     <>
-      {caps.sendWhatsApp && detail.attendantId !== currentUserId && (
+      {caps.sendWhatsApp && detail.attendantId !== currentUserId && !blockedByOther && (
         <button type="button" disabled={busyAttendance} onClick={() => void attendance({ action: "assume" })} className={`${CRM_LINK_BTN} !text-[12px]`}>
           Assumir
         </button>
       )}
+      {caps.sendWhatsApp && blockedByOther && <span className="text-[12px] text-crm-dim">Para ficar com ela, peça para {detail.attendantName} transferir.</span>}
       {caps.sendWhatsApp && (detail.attendantId === currentUserId || !detail.attendantId || caps.assignAnyOwner) && (
         <select
           value=""
@@ -1155,7 +1250,7 @@ export default function CrmContactPanel({
             Solte aqui para enviar no WhatsApp
           </div>
         )}
-        {detail.messages.length === 0 ? (
+        {detail.messages.length === 0 && outbox.length === 0 ? (
           <div className="h-full flex flex-col items-center justify-center text-center gap-3 py-6">
             <Mascot name="legacyDoubt" decorative className="h-32 w-auto" />
             <p className="text-[12.5px] text-crm-dim max-w-xs">
@@ -1186,6 +1281,11 @@ export default function CrmContactPanel({
             />
           ))
         )}
+        {outbox
+          .filter((t) => !t.realId || !detail.messages.some((m) => m.id === t.realId))
+          .map((t) => (
+            <MessageBubble key={t.id} message={t} contactName={detail.name} highlighted={false} onJump={jumpTo} actions={null} onNotAuto={null} />
+          ))}
       </div>
       {!replying ? (
         <div className="border-t border-crm-line px-5 py-2.5 space-y-2">
@@ -1214,6 +1314,17 @@ export default function CrmContactPanel({
         </div>
       ) : (
         <div className="border-t border-crm-line px-5 py-2.5 space-y-2">
+          {/* Asked to leave, then wrote again (not the "SAIR" itself): ask whoever answers whether to undo it. */}
+          {detail.optedOutAt && detail.lastInboundAt && Date.parse(detail.lastInboundAt) - Date.parse(detail.optedOutAt) > 60_000 && caps.editContacts && (
+            <div role="note" aria-label="Pediu para sair e escreveu de novo" className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl border border-crm-amber/40 bg-crm-amber/10 px-3 py-2 text-[12.5px]">
+              <span className="min-w-0 flex-1 basis-56">
+                {detail.name.split(" ")[0]} tinha pedido para sair em {shortDate(detail.optedOutAt)} e escreveu de novo. Se voltou a querer contato, remova o descadastro.
+              </span>
+              <button type="button" onClick={() => void patch({ optedOut: false })} className={CRM_BTN_OUTLINE}>
+                Remover descadastro
+              </button>
+            </div>
+          )}
           {!caps.sendWhatsApp ? (
             <p className="text-[12px] text-crm-dim">Seu perfil acompanha as conversas, mas não envia mensagens pelo CRM.</p>
           ) : !detail.phone ? (
@@ -1312,7 +1423,11 @@ export default function CrmContactPanel({
               {attendedByOther && (
                 <p className={`text-[11.5px] text-crm-amber ${takeoverHint ? "font-semibold" : ""}`} role={takeoverHint ? "alert" : undefined}>
                   {detail.attendantName} está atendendo esta conversa.{" "}
-                  {takeoverHint ? "Para responder, clique em “Assumir e responder”: o Enter não assume a conversa de outra pessoa." : "Ao enviar, você assume o atendimento (fica no histórico)."}
+                  {blockedByOther
+                    ? `Para responder, peça para ${detail.attendantName} transferir a conversa para você.`
+                    : takeoverHint
+                      ? "Para responder, clique em “Assumir e responder”: o Enter não assume a conversa de outra pessoa."
+                      : "Ao enviar, você assume o atendimento (fica no histórico)."}
                 </p>
               )}
               {!recording && (
@@ -1372,7 +1487,7 @@ export default function CrmContactPanel({
                     )}
                     <button
                       type="submit"
-                      disabled={sending || (!text.trim() && pendingFiles.length === 0)}
+                      disabled={sending || blockedByOther || (!text.trim() && pendingFiles.length === 0)}
                       className={CRM_BTN_PRIMARY}
                     >
                       {scheduleAt !== null ? (sending ? "Agendando..." : "Agendar envio") : sending ? "Enviando..." : attendedByOther ? "Assumir e responder" : "Enviar"}
@@ -1582,17 +1697,29 @@ export default function CrmContactPanel({
   // histórico — is in the side panel, opened by the icon in the header (Vitor,
   // dez/2026). Beside the chat when there is room for both, over it otherwise.
   const sideId = `crm-side-${detail.id}`;
-  const sections = [
-    { id: "atendimento", label: "Atendimento" },
-    { id: "encerramento", label: "Encerrar" },
-    { id: "etiquetas", label: "Etiquetas" },
-    { id: "funil", label: "Funil" },
-    { id: "tarefas", label: "Tarefas" },
-    { id: "dados", label: "Dados" },
-    { id: "historico", label: "Histórico" },
-  ];
-  const goTo = (id: string) => document.getElementById(`${sideId}-${id}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
-  const sideSection = "px-4 py-4 space-y-2.5 scroll-mt-2";
+  const sideSection = "px-4 py-4 space-y-2.5";
+  /** Arrow keys move between the tabs (the tablist pattern). */
+  function onTabKey(e: React.KeyboardEvent<HTMLDivElement>) {
+    const i = SIDE_TABS.findIndex((t) => t.id === sideTab);
+    const next = e.key === "ArrowRight" ? i + 1 : e.key === "ArrowLeft" ? i - 1 : e.key === "Home" ? 0 : e.key === "End" ? SIDE_TABS.length - 1 : null;
+    if (next === null) return;
+    e.preventDefault();
+    const t = SIDE_TABS[(next + SIDE_TABS.length) % SIDE_TABS.length];
+    setSideTab(t.id);
+    document.getElementById(`${sideId}-tab-${t.id}`)?.focus();
+  }
+  /** Who answers for this contact, always at the top of the side panel. */
+  const people = (
+    <dl aria-label="Responsáveis" className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 text-[12px]">
+      <dt className="text-crm-faint">Responsável</dt>
+      <dd className="font-medium min-w-0 truncate">{detail.ownerId === currentUserId ? "Você" : detail.ownerName ?? "Ninguém (na Fila)"}</dd>
+      <dt className="text-crm-faint">Atendendo</dt>
+      <dd className={`min-w-0 truncate ${attendedByOther ? "text-crm-amber font-medium" : "font-medium"}`}>
+        {!detail.attendantId ? "Ninguém" : detail.attendantId === currentUserId ? "Você" : detail.attendantName}
+        {detail.attendantSince ? <span className="font-normal text-crm-faint"> · desde {dateTime(detail.attendantSince)}</span> : null}
+      </dd>
+    </dl>
+  );
 
   // The dialogs stay outside the @container: a size container is the containing block of fixed boxes.
   return frame(
@@ -1639,12 +1766,14 @@ export default function CrmContactPanel({
             <p className="px-4 py-1.5 border-b border-crm-line text-[12px] flex flex-wrap items-center gap-x-2">
               {attendanceText}
               {caps.sendWhatsApp &&
-                (replying ? (
+                (blockedByOther ? (
+                  <span className="text-crm-dim">Para responder, peça para {detail.attendantName} transferir.</span>
+                ) : replying ? (
                   <button type="button" disabled={busyAttendance} onClick={() => void attendance({ action: "assume" })} className={`${CRM_LINK_BTN} !text-[12px]`}>
                     Assumir
                   </button>
                 ) : (
-                  <button type="button" onClick={() => toggleSide(true, "atendimento")} className={`${CRM_LINK_BTN} !text-[12px]`}>
+                  <button type="button" onClick={() => toggleSide(true, "geral")} className={`${CRM_LINK_BTN} !text-[12px]`}>
                     Assumir ou transferir
                   </button>
                 ))}
@@ -1680,128 +1809,147 @@ export default function CrmContactPanel({
                   ×
                 </button>
               </div>
-              <nav aria-label="Seções do painel" className="flex flex-wrap gap-1 px-4 pb-2.5 border-b border-crm-line">
-                {sections.map((s) => (
+              <div className="px-4 pb-3 space-y-2.5 border-b border-crm-line">
+                <div className="flex items-start gap-3">
+                  <span className="h-11 w-11 shrink-0 rounded-full bg-crm-navy text-white text-[14px] font-semibold flex items-center justify-center ring-2 ring-crm-silver/60">
+                    {initials(detail.name)}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[15px] font-semibold break-words leading-snug">{detail.name}</p>
+                    {detail.phone && <p className="text-[12.5px] text-crm-dim">{formatPhone(detail.phone)}</p>}
+                    {detail.company && <p className="text-[12.5px] text-crm-dim truncate">{detail.company}</p>}
+                  </div>
+                  {summaryButton}
+                </div>
+                {people}
+              </div>
+              <div role="tablist" aria-label="Seções do painel" onKeyDown={onTabKey} className="flex px-2 border-b border-crm-line overflow-x-auto [scrollbar-width:none]">
+                {SIDE_TABS.map((t) => (
                   <button
-                    key={s.id}
+                    key={t.id}
+                    id={`${sideId}-tab-${t.id}`}
                     type="button"
-                    onClick={() => goTo(s.id)}
-                    className="rounded-full border border-crm-line bg-crm-card px-2 py-0.5 text-[11.5px] text-crm-dim hover:text-crm-text hover:border-crm-line-strong"
+                    role="tab"
+                    aria-selected={sideTab === t.id}
+                    aria-controls={`${sideId}-panel`}
+                    tabIndex={sideTab === t.id ? 0 : -1}
+                    onClick={() => setSideTab(t.id)}
+                    className={`flex-1 shrink-0 px-1 py-2 text-[11.5px] whitespace-nowrap border-b-2 -mb-px transition-colors ${
+                      sideTab === t.id ? "border-crm-accent text-crm-text font-semibold" : "border-transparent text-crm-dim hover:text-crm-text"
+                    }`}
                   >
-                    {s.label}
+                    {t.label}
                   </button>
                 ))}
-              </nav>
+              </div>
               {panelError && (
                 <div className={`mx-4 mt-3 ${CRM_ALERT}`} role="alert">
                   {panelError}
                 </div>
               )}
-              <div className="flex-1 min-h-0 overflow-y-auto divide-y divide-crm-line">
-                <div className="px-4 py-4 space-y-3">
-                  <div className="flex items-start gap-3">
-                    <span className="h-12 w-12 shrink-0 rounded-full bg-crm-navy text-white text-[15px] font-semibold flex items-center justify-center ring-2 ring-crm-silver/60">
-                      {initials(detail.name)}
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <p className="text-[15px] font-semibold break-words">{detail.name}</p>
-                      {detail.phone && <p className="text-[12.5px] text-crm-dim">{formatPhone(detail.phone)}</p>}
-                      {detail.email && <p className="text-[12.5px] text-crm-dim break-all">{detail.email}</p>}
-                      {detail.company && <p className="text-[12.5px] text-crm-dim">{detail.company}</p>}
-                    </div>
-                    {summaryButton}
-                  </div>
-                  {(infoChips(false) || statusBadges) && (
-                    <p className="flex flex-wrap items-center gap-1">
-                      {infoChips(false)}
-                      {statusBadges}
-                    </p>
-                  )}
-                  <p className="text-[11.5px] text-crm-faint">Última interação: {detail.lastInteractionAt ? shortDate(detail.lastInteractionAt) : "nenhuma ainda"}</p>
-                  {transferBox}
-                </div>
-
-                <section id={`${sideId}-atendimento`} aria-label="Atendimento" className={`${sideSection} text-[12px]`}>
-                  <h3 className={CRM_LABEL}>Atendimento</h3>
-                  <p>{attendanceText}</p>
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-2">{attendanceActions}</div>
-                  <p className="text-[11.5px]">{windowChip}</p>
-                </section>
-
-                <section id={`${sideId}-encerramento`} aria-label="Encerramento" className={sideSection}>
-                  <h3 className={CRM_LABEL}>Encerrar atendimento (tabulação)</h3>
-                  {endedBanner ??
-                    (caps.editPipeline ? (
-                      <>
-                        <p className="text-[12px] text-crm-dim">
-                          Registra como terminou e tira o contato das listas até ele escrever de novo.
+              <div
+                id={`${sideId}-panel`}
+                role="tabpanel"
+                aria-labelledby={`${sideId}-tab-${sideTab}`}
+                className="flex-1 min-h-0 overflow-y-auto divide-y divide-crm-line"
+              >
+                {sideTab === "geral" && (
+                  <>
+                    <section aria-label="Atendimento" className={`${sideSection} text-[12px]`}>
+                      <h3 className={CRM_LABEL}>Atendimento</h3>
+                      <p>{attendanceText}</p>
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">{attendanceActions}</div>
+                      <p className="text-[11.5px]">{windowChip}</p>
+                    </section>
+                    <div className={`${sideSection} text-[12px]`}>
+                      {detail.email && <p className="text-crm-dim break-all">{detail.email}</p>}
+                      {(infoChips(false) || statusBadges) && (
+                        <p className="flex flex-wrap items-center gap-1">
+                          {infoChips(false)}
+                          {statusBadges}
                         </p>
-                        <button
-                          type="button"
-                          onClick={() => setEndOpen(true)}
-                          className={`${CRM_BTN_OUTLINE} !text-[12.5px] !font-semibold !text-crm-text hover:!border-crm-red/40 hover:!text-crm-red`}
-                        >
-                          Encerrar atendimento
-                        </button>
-                      </>
-                    ) : (
-                      <p className="text-[12px] text-crm-dim">Seu perfil não encerra atendimentos.</p>
-                    ))}
-                </section>
-
-                <div id={`${sideId}-etiquetas`} className={sideSection}>
-                  <CrmTagsEditor links={detail.tagLinks} endpoint={`/api/crm/contacts/${detail.id}/tags/`} canEdit={caps.editContacts} onChanged={reload} firstGroup="atendimento" />
-                </div>
-
-                <section id={`${sideId}-funil`} aria-label="Oportunidade no funil" className={sideSection}>
-                  <h3 className={CRM_LABEL}>Oportunidade no funil</h3>
-                  {dealCard(true)}
-                </section>
-
-                <div id={`${sideId}-tarefas`} className={sideSection}>
-                  <CrmDealsTasksTab
-                    detail={detail}
-                    readOnly={!caps.editPipeline}
-                    team={caps.assignAnyOwner ? team : team.filter((m) => m.id === currentUserId)}
-                    currentUserId={currentUserId}
-                    selectedDealId={deal?.id ?? null}
-                    onSelectDeal={setDealPick}
-                    now={now}
-                    onOpenTask={onOpenTask}
-                    tasksOnly
-                    bare
-                    tasksAction={
-                      onNewTask && caps.editPipeline ? (
-                        <button
-                          type="button"
-                          onClick={() => onNewTask({ contactId: detail.id, contactName: detail.name })}
-                          title="Formulário completo: descrição, prioridade, lembrete"
-                          className={`${CRM_LINK_BTN} !text-[12px]`}
-                        >
-                          + Tarefa
-                        </button>
-                      ) : undefined
-                    }
-                    onReload={async () => {
-                      await load();
-                      onChanged();
-                    }}
-                  />
-                </div>
-
-                <div id={`${sideId}-dados`} className={`${sideSection} !space-y-6`}>
-                  {record(true)}
-                </div>
-                <div className={sideSection}>{files}</div>
-                {lgpd && <div className={sideSection}>{lgpd}</div>}
-                {detail.adReferral && (
+                      )}
+                      <p className="text-[11.5px] text-crm-faint">Última interação: {detail.lastInteractionAt ? shortDate(detail.lastInteractionAt) : "nenhuma ainda"}</p>
+                      {transferBox}
+                    </div>
+                    <section aria-label="Oportunidade no funil" className={sideSection}>
+                      <h3 className={CRM_LABEL}>Oportunidade no funil</h3>
+                      {dealCard(true)}
+                    </section>
+                  </>
+                )}
+                {sideTab === "etiquetas" && (
                   <div className={sideSection}>
-                    <ContactAdReferral referral={detail.adReferral} />
+                    <CrmTagsEditor links={detail.tagLinks} endpoint={`/api/crm/contacts/${detail.id}/tags/`} canEdit={caps.editContacts} onChanged={reload} firstGroup="atendimento" />
                   </div>
                 )}
-                <div id={`${sideId}-historico`} className={sideSection}>
-                  {notes}
-                </div>
+                {sideTab === "tarefas" && (
+                  <div className={sideSection}>
+                    <CrmDealsTasksTab
+                      detail={detail}
+                      readOnly={!caps.editPipeline}
+                      team={caps.assignAnyOwner ? team : team.filter((m) => m.id === currentUserId)}
+                      currentUserId={currentUserId}
+                      selectedDealId={deal?.id ?? null}
+                      onSelectDeal={setDealPick}
+                      now={now}
+                      onOpenTask={onOpenTask}
+                      tasksOnly
+                      bare
+                      tasksAction={
+                        onNewTask && caps.editPipeline ? (
+                          <button
+                            type="button"
+                            onClick={() => onNewTask({ contactId: detail.id, contactName: detail.name })}
+                            title="Formulário completo: descrição, prioridade, lembrete"
+                            className={`${CRM_LINK_BTN} !text-[12px]`}
+                          >
+                            + Tarefa
+                          </button>
+                        ) : undefined
+                      }
+                      onReload={async () => {
+                        await load();
+                        onChanged();
+                      }}
+                    />
+                  </div>
+                )}
+                {sideTab === "dados" && (
+                  <>
+                    <div className={`${sideSection} !space-y-6`}>{record(true)}</div>
+                    <div className={sideSection}>{files}</div>
+                    {lgpd && <div className={sideSection}>{lgpd}</div>}
+                    {detail.adReferral && (
+                      <div className={sideSection}>
+                        <ContactAdReferral referral={detail.adReferral} />
+                      </div>
+                    )}
+                  </>
+                )}
+                {sideTab === "encerrar" && (
+                  <section aria-label="Encerramento" className={sideSection}>
+                  <h3 className={CRM_LABEL}>Encerrar atendimento (tabulação)</h3>
+                    {endedBanner ??
+                      (caps.editPipeline ? (
+                        <>
+                          <p className="text-[12px] text-crm-dim">
+                            Registra como terminou e tira o contato das listas até ele escrever de novo.
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => setEndOpen(true)}
+                            className={`${CRM_BTN_OUTLINE} !text-[12.5px] !font-semibold !text-crm-text hover:!border-crm-red/40 hover:!text-crm-red`}
+                          >
+                            Encerrar atendimento
+                          </button>
+                        </>
+                      ) : (
+                        <p className="text-[12px] text-crm-dim">Seu perfil não encerra atendimentos.</p>
+                      ))}
+                  </section>
+                )}
+                {sideTab === "historico" && <div className={sideSection}>{notes}</div>}
               </div>
             </section>
           </>

@@ -15,7 +15,9 @@ const open = async (page) => {
     .click();
   const panel = page.getByRole("region", { name: "Contato Bruno Souza" });
   await panel.getByRole("button", { name: "Painel do contato", exact: true }).click(); // the contact's side panel
-  return panel.getByRole("region", { name: "Painel do contato" });
+  const side = panel.getByRole("region", { name: "Painel do contato" });
+  await side.getByRole("tab", { name: "Dados" }).click(); // Dados do contato, anexos, LGPD
+  return side;
 };
 
 // ---- a Gestor: no LGPD tools ----

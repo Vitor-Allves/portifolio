@@ -54,7 +54,7 @@ export function withExplicitSslMode(connectionString: string): string {
 // — on Vercel Hobby's 10s function timeout, running the whole sequence on
 // every cold start was enough by itself to time out requests (observed in
 // production as 504s on GET /analise/, no code involved past getDb()).
-const SCHEMA_VERSION = 41;
+const SCHEMA_VERSION = 42;
 
 /**
  * Whether this deployment may change the database structure. Vercel preview
@@ -1790,6 +1790,35 @@ async function ensureSchema(): Promise<void> {
     const r = await cleanUpAutoReplies(db);
     console.info("[db] v41 respostas automáticas", r);
     await done(41);
+  }
+
+  if (current < 42) {
+    // v42 (asked by Vitor, dez/2026) — no structure change:
+    // - the tabulação "Só mensagem automática", to see how much the phones'
+    //   own answers weigh on the campaigns;
+    // - the prospecting base's contacts (the cold campaigns' people, today's
+    //   included) get the origin tag "Prospecção manual", like every new one
+    //   imported there from now on. Only if the tag is in use (not archived);
+    //   one history line each.
+    await db.query(
+      `INSERT INTO crm_options (kind, id, label, locked, meta, sort)
+       VALUES ('lost_reason', 'resposta_automatica', 'Só mensagem automática', false, '{"group": "sem_conversao"}'::jsonb,
+               (SELECT COALESCE(max(sort), -1) + 1 FROM crm_options WHERE kind = 'lost_reason'))
+       ON CONFLICT (kind, id) DO NOTHING`
+    );
+    const tagged = await db.query(
+      `WITH t AS (SELECT id, label FROM crm_tags WHERE id = 'origem-prospeccao-manual' AND archived_at IS NULL),
+            added AS (
+              INSERT INTO crm_contact_tags (contact_id, tag_id, applied_via)
+              SELECT c.id, t.id, 'automacao' FROM crm_contacts c CROSS JOIN t WHERE c.prospect_since IS NOT NULL
+              ON CONFLICT DO NOTHING RETURNING contact_id
+            )
+       INSERT INTO crm_events (id, contact_id, kind, payload)
+       SELECT gen_random_uuid()::text, added.contact_id, 'tag', jsonb_build_object('action', 'added', 'tagId', t.id, 'label', t.label, 'via', 'automacao')
+       FROM added CROSS JOIN t`
+    );
+    console.info("[db] v42 origem Prospecção manual", { contacts: tagged.rowCount });
+    await done(42);
   }
 }
 

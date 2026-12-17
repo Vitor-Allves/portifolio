@@ -226,7 +226,8 @@ async function sendOne(r: Row): Promise<string> {
   try {
     await claimForSending(s, r.contact_id, false);
   } catch (err) {
-    if (err instanceof CrmConflictError) throw new NotSent(err.message.replace(" Para responder, assuma o atendimento.", ""));
+    // Someone else is attending: a scheduled message never goes over them (nor asks for a transfer by itself).
+    if (err instanceof CrmConflictError || err instanceof CrmForbiddenError) throw new NotSent(err.message.replace(/ (Para responder, assuma o atendimento|Peça para .+ transferir para você)\.$/, ""));
     throw err;
   }
   const waMessageId =

@@ -112,6 +112,8 @@ export const DEFAULT_OPTIONS: Record<OptionKind, Seed[]> = {
     { id: "retomar_data", label: "Retomar em data programada", meta: { group: "futuro" } },
     // v31: the client stopped answering after the proposal — a loss with contact, not "não respondeu".
     { id: "parou_apos_proposta", label: "Parou de responder depois da proposta", meta: { group: "negativo" } },
+    // v42 (Vitor, dez/2026): only the phone answered (greeting, away message, a bot) — to see how much it weighs on the campaigns.
+    { id: "resposta_automatica", label: "Só mensagem automática", meta: { group: "sem_conversao" } },
   ],
   won_reason: [
     { id: "resultado", label: "Confiança nos resultados apresentados" },
@@ -227,6 +229,20 @@ export const TAG_VIA = [
 ] as const;
 
 export type TagVia = (typeof TAG_VIA)[number]["id"];
+
+/**
+ * Tags the CRM applies on its own (Vitor, dez/2026). If someone archives one
+ * in Personalização, it stops being applied.
+ * - awaitingContact: on while our message is the newest (we wrote, the contact
+ *   hasn't answered); comes off when the contact writes. Not in the history:
+ *   it is the conversation's state, not an event.
+ * - prospectOrigin: every contact in the prospecting base (imported for the
+ *   cold campaigns) has its origin as "Prospecção manual".
+ */
+export const AUTO_TAGS = {
+  awaitingContact: "atendimento-aguardando-cliente",
+  prospectOrigin: "origem-prospeccao-manual",
+} as const;
 
 export type CrmOption = {
   kind: OptionKind;

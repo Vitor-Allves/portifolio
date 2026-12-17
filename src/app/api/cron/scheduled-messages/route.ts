@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { dispatchDueMessages } from "@/lib/crm-scheduled-messages";
+import { returnWaitingToQueue } from "@/lib/crm-conversations";
 import { cronDenied } from "@/lib/cron-auth";
 
 export const runtime = "nodejs";
@@ -14,7 +15,9 @@ export async function GET(req: NextRequest) {
   const denied = cronDenied(req, "Envio de mensagens agendadas não configurado.");
   if (denied) return denied;
   try {
-    return NextResponse.json({ scheduledMessages: await dispatchDueMessages() }, { headers: { "Cache-Control": "no-store" } });
+    // Also every minute: conversations waiting too long go back to the Fila (Atendimento).
+    const [scheduledMessages, backToQueue] = await Promise.all([dispatchDueMessages(), returnWaitingToQueue()]);
+    return NextResponse.json({ scheduledMessages, backToQueue }, { headers: { "Cache-Control": "no-store" } });
   } catch (err) {
     console.error("[cron/scheduled-messages] failed", err);
     return NextResponse.json({ error: "Falha no envio das mensagens agendadas." }, { status: 500 });

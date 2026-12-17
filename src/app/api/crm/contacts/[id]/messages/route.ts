@@ -21,10 +21,16 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   if (!body) return NextResponse.json({ error: "Requisição inválida." }, { status: 400 });
 
   try {
-    await requireContact(actor, id);
     requireCap(actor, "sendWhatsApp");
-    const contact = await getContactForSending(id);
+    // Both lookups at once (Enter should feel instant); who may see it decides first.
+    const [access, found] = await Promise.allSettled([requireContact(actor, id), getContactForSending(id)]);
+    if (access.status === "rejected") throw access.reason;
+    if (found.status === "rejected") throw found.reason;
+    const contact = found.value;
     if (!contact) return NextResponse.json({ error: "Contato não encontrado." }, { status: 404 });
+    // Atendimento: answering takes a free conversation; someone else's needs an explicit takeover (409 otherwise).
+    // Already this person's: nothing to claim (saves a transaction on every message).
+    const claim = () => (contact.attendantId === actor.userId ? Promise.resolve() : claimForSending(actor, id, body.takeover === true));
 
     if (body.kind === "text") {
       const text = typeof body.body === "string" ? body.body.trim() : "";
@@ -38,11 +44,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       const replyTo = typeof body.replyTo === "string" && body.replyTo ? body.replyTo : null;
       const quoted = replyTo ? await actionableMessage(id, replyTo) : null;
       if (replyTo && !quoted) throw new CrmInputError("Essa mensagem não pode mais ser respondida pelo WhatsApp (mais de 30 dias ou não entregue).");
-      // Atendimento: answering takes a free conversation; someone else's needs an explicit takeover (409 otherwise).
-      await claimForSending(actor, id, body.takeover === true);
+      await claim();
       const waMessageId = await sendText(contact.phone, text, { replyTo: quoted?.waMessageId ?? null });
-      await recordOutbound(id, { waMessageId, type: "text", body: text, templateName: null, replyToWaId: quoted?.waMessageId ?? null }, actor);
-      return NextResponse.json({ ok: true });
+      const messageId = await recordOutbound(id, { waMessageId, type: "text", body: text, templateName: null, replyToWaId: quoted?.waMessageId ?? null }, actor);
+      return NextResponse.json({ ok: true, id: messageId });
     }
 
     if (body.kind === "template") {
@@ -51,10 +56,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       if (!name || !language) throw new CrmInputError("Escolha um modelo.");
       const values = Array.isArray(body.params) ? body.params.map((p) => String(p ?? "").trim()) : [];
       if (values.some((v) => !v)) throw new CrmInputError("Preencha todos os campos do modelo.");
-      await claimForSending(actor, id, body.takeover === true);
+      await claim();
       const waMessageId = await sendTemplate(contact.phone, name, language, values);
-      await recordOutbound(id, { waMessageId, type: "template", body: values.length ? values.join(" · ") : null, templateName: name }, actor);
-      return NextResponse.json({ ok: true });
+      const messageId = await recordOutbound(id, { waMessageId, type: "template", body: values.length ? values.join(" · ") : null, templateName: name }, actor);
+      return NextResponse.json({ ok: true, id: messageId });
     }
 
     return NextResponse.json({ error: "Tipo de mensagem inválido." }, { status: 400 });

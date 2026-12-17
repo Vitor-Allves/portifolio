@@ -54,7 +54,7 @@ async function structure(name) {
   const cons = await query(name, `SELECT conname, pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE connamespace = 'public'::regnamespace ORDER BY 1`);
   return JSON.stringify({ cols, idx, cons });
 }
-const LATEST = 41;
+const LATEST = 42;
 
 // The task types v9 seeded (the rest of DEFAULT_OPTIONS.task_kind came with v13).
 const V9_TASK_KINDS = ["ligacao", "reuniao", "whatsapp", "email", "tarefa"];
@@ -63,8 +63,20 @@ const V9_TASK_KINDS = ["ligacao", "reuniao", "whatsapp", "email", "tarefa"];
 const V21_REASONS = ["preco", "desistencia", "sem_interesse", "contato_invalido", "desqualificado", "duplicado", "retornar", "aguardando_decisao", "aguardando_orcamento", "retomar_data"];
 const V9_REASON_LABELS = { sem_orcamento: "Sem orçamento", concorrente: "Escolheu outra empresa", sem_resposta: "Parou de responder", sem_perfil: "Sem perfil para o serviço", adiou: "Adiou o projeto", outro: "Outro" };
 
-// Back to v40: undo exactly what v41 (respostas automáticas) added.
+// Back to v41: undo exactly what v42 (tabulação "Só mensagem automática", origem dos da base de prospecção) added.
+async function downgradeToV41(name) {
+  await query(
+    name,
+    `DELETE FROM crm_options WHERE kind = 'lost_reason' AND id = 'resposta_automatica';
+     DELETE FROM crm_events WHERE kind = 'tag' AND payload->>'via' = 'automacao' AND payload->>'tagId' = 'origem-prospeccao-manual';
+     DELETE FROM crm_contact_tags WHERE tag_id = 'origem-prospeccao-manual' AND applied_via = 'automacao';
+     DELETE FROM schema_migrations WHERE version = 42;`
+  );
+}
+
+// Back to v40: undo exactly what v42 and v41 (respostas automáticas) added.
 async function downgradeToV40(name) {
+  await downgradeToV41(name);
   await query(name, `ALTER TABLE crm_messages DROP COLUMN auto_reply, DROP COLUMN delivered_at; DELETE FROM schema_migrations WHERE version = 41;`);
 }
 
@@ -466,7 +478,7 @@ ok(
 );
 ok(stagesV21.filter((r) => r.locked).map((r) => r.id).join(",") === "novo,ganho,perdido" && stagesV21.every((r) => r.color), "v21: Novo lead, Venda fechada and Venda perdida are fixed; every stage has a color");
 const reasonsV21 = Object.fromEntries((await query(B, `SELECT id, label, meta->>'group' AS g FROM crm_options WHERE kind = 'lost_reason'`)).map((r) => [r.id, r]));
-ok(Object.keys(reasonsV21).length === 18, `v21 + v31: seventeen closing reasons plus the team's own (${Object.keys(reasonsV21).length})`);
+ok(Object.keys(reasonsV21).length === 19, `v21 + v31 + v42: eighteen closing reasons plus the team's own (${Object.keys(reasonsV21).length})`);
 ok(reasonsV21.sem_orcamento.label === "Cliente sem verba" && reasonsV21.concorrente.label === "Fechamento com concorrente", "v21: a reason the team renamed keeps its name; the others take the spec's");
 ok(reasonsV21.sem_resposta.g === "sem_conversao" && reasonsV21.retornar.g === "futuro" && reasonsV21.preco.g === "negativo" && reasonsV21.faliu.g === "negativo", "v21: every reason has its tabulação group (the team's own: perda comercial)");
 const closedV21 = Object.fromEntries((await query(B, `SELECT id, stage, close_group, probability, closed_by, won_result FROM crm_deals WHERE id IN ('d-won', 'd-silent', 'd-custom', 'keep-deal')`)).map((r) => [r.id, r]));
@@ -705,6 +717,18 @@ ok((await query(db25, `SELECT unread_count FROM crm_contacts WHERE id = 'c-v37'`
 await query(db25, `DELETE FROM schema_migrations WHERE version = 41;`);
 ok(migrate(db25, { VERCEL_ENV: "production" }).version === LATEST, "v41 runs again without error");
 ok((await query(db25, `SELECT unread_count FROM crm_contacts WHERE id = 'c-v37'`))[0]?.unread_count === 1, "v41: …and changes nothing the second time");
+
+// v42: the tabulação "Só mensagem automática"; the prospecting base gets the origin "Prospecção manual".
+await downgradeToV41(db25);
+await query(db25, `INSERT INTO crm_contacts (id, phone, name, prospect_since) VALUES ('c-v42', '5515990000042', 'Da base', now() - interval '2 hours')`);
+ok(migrate(db25, { VERCEL_ENV: "production" }).version === LATEST, "production upgrades v41 → v42");
+ok((await query(db25, `SELECT meta->>'group' AS g FROM crm_options WHERE kind = 'lost_reason' AND id = 'resposta_automatica'`))[0]?.g === "sem_conversao", "v42: the tabulação \"Só mensagem automática\" (Sem contato)");
+const tags42 = await query(db25, `SELECT contact_id FROM crm_contact_tags WHERE tag_id = 'origem-prospeccao-manual' ORDER BY 1`);
+ok(tags42.map((r) => r.contact_id).join() === "c-v42", `v42: only the prospecting base's contact gets the origin tag (${tags42.map((r) => r.contact_id)})`);
+ok((await query(db25, `SELECT count(*)::int AS n FROM crm_events WHERE contact_id = 'c-v42' AND kind = 'tag'`))[0].n === 1, "v42: …with a line in its history");
+await query(db25, `DELETE FROM schema_migrations WHERE version = 42;`);
+ok(migrate(db25, { VERCEL_ENV: "production" }).version === LATEST, "v42 runs again without error");
+ok((await query(db25, `SELECT count(*)::int AS n FROM crm_events WHERE contact_id = 'c-v42' AND kind = 'tag'`))[0].n === 1, "v42: …and changes nothing the second time");
 await admin(`DROP DATABASE IF EXISTS ${db25} WITH (FORCE)`);
 
 await admin(`DROP DATABASE IF EXISTS ${A} WITH (FORCE)`);

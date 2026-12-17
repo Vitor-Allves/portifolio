@@ -30,7 +30,7 @@ export function crmSegment(active: boolean): string {
 }
 
 /** Compact pill-shaped filter select/input for toolbars. */
-export const CRM_FILTER = `${CRM_INPUT} !w-auto !rounded-full !py-1.5`;
+export const CRM_FILTER = `${CRM_INPUT} !w-auto max-w-full !rounded-full !py-1.5`;
 
 export const CRM_TH = "px-3 py-2.5 text-left text-[10.5px] font-semibold tracking-[0.08em] uppercase text-crm-faint whitespace-nowrap";
 export const CRM_TD = "px-3 py-2.5 align-top";
