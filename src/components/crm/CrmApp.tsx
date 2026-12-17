@@ -603,7 +603,8 @@ function CrmAppInner({
 
       <div className="flex-1 min-w-0">
         <header className="sticky top-0 z-20 bg-crm-bg/90 backdrop-blur border-b border-crm-line">
-          <div className="px-4 sm:px-6 py-3 flex items-center gap-3">
+          {/* On a phone the Central | Atendimento switch takes its own line, so the title keeps its room. */}
+          <div className="px-4 sm:px-6 py-3 flex flex-wrap items-center gap-x-3 gap-y-2">
             <button
               type="button"
               onClick={() => setMobileNavOpen(true)}
@@ -617,13 +618,16 @@ function CrmAppInner({
             <span className="hidden sm:inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-crm-accent/[0.1] text-crm-accent">
               <CrmSectionIcon id={view} />
             </span>
-            <div className="min-w-0">
-              <h1 className="crm-display text-[19px] leading-tight">{section.label}</h1>
+            <div className="min-w-0 flex-1">
+              <h1 className="crm-display text-[19px] leading-tight truncate">{section.label}</h1>
               <p className="hidden sm:block text-[12.5px] text-crm-dim truncate">{section.description}</p>
             </div>
-            <div className="ml-auto flex items-center gap-2 shrink-0">
               {caps.useCentral && hasAtendimento && (
-                <div className={CRM_SEGMENT_TRACK} role="group" aria-label="Tela do CRM">
+                <div
+                  className={`${CRM_SEGMENT_TRACK} order-last basis-full sm:order-none sm:basis-auto [&>button]:flex-1 sm:[&>button]:flex-none`}
+                  role="group"
+                  aria-label="Tela do CRM"
+                >
                   <button
                     type="button"
                     aria-pressed={view !== "atendimento"}
@@ -649,6 +653,7 @@ function CrmAppInner({
                   </button>
                 </div>
               )}
+            <div className="flex items-center gap-2 shrink-0">
               <CrmReminderBell
                 version={dataVersion}
                 onOpenTask={openTask}

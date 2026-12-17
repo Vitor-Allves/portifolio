@@ -172,25 +172,30 @@ ok(await list.getByRole("button", { name: /Eva Prado/ }).isVisible(), "filter: m
 
 // ---- phone + dark (a real phone: touch only) ----
 const { page: p } = await login(browser, "vitor", { width: 390, height: 844, dark: true, mobile: true, errors });
-await p.getByRole("button", { name: "Abrir menu" }).click();
-await go(p, "Atendimento");
+// The Central | Atendimento switch takes its own line on a phone: the title keeps its room.
+const titleBox = await p.getByRole("heading", { level: 1 }).boundingBox();
+const switchBox = await p.getByRole("group", { name: "Tela do CRM" }).boundingBox();
+ok(titleBox.width >= 60 && switchBox.y >= titleBox.y + titleBox.height - 1, `phone: the title keeps its room, the switch goes below (title ${Math.round(titleBox.width)}px)`);
+// A phone is touched, never clicked: a mouse click would make the emulated phone count a mouse (where Enter sends).
+await p.getByRole("button", { name: "Abrir menu" }).tap();
+await p.getByRole("navigation", { name: "Seções do CRM" }).getByRole("button", { name: /^Atendimento/ }).tap();
 const phoneList = p.getByRole("region", { name: "Tela de atendimento" });
 await phoneList.getByRole("button", { name: /Eva Prado/ }).waitFor();
 ok((await p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0, "Atendimento: no horizontal scroll on the phone");
-await phoneList.getByRole("button", { name: /Eva Prado/ }).click();
+await phoneList.getByRole("button", { name: /Eva Prado/ }).tap();
 const phonePanel = p.getByRole("dialog", { name: "Contato Eva Prado" });
 await phonePanel.getByLabel("Mensagem", { exact: true }).waitFor();
 await p.waitForTimeout(300);
 ok((await p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0, "conversation: no horizontal scroll on the phone");
 await shot(p, "f4e1-conversa-celular-escuro");
-await phonePanel.getByRole("button", { name: "Painel do contato", exact: true }).click();
+await phonePanel.getByRole("button", { name: "Painel do contato", exact: true }).tap();
 const phoneSide = phonePanel.getByRole("region", { name: "Painel do contato" });
 await phoneSide.getByRole("region", { name: "Atendimento" }).waitFor();
 const phoneSideBox = await phoneSide.boundingBox();
 ok(phoneSideBox && phoneSideBox.width >= 385 && phoneSideBox.x <= 5, "phone: the side panel covers the conversation");
 ok((await p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0, "side panel: no horizontal scroll on the phone");
 await shot(p, "conversa-painel-lateral-celular-escuro");
-await phoneSide.getByRole("button", { name: "Fechar painel do contato" }).click();
+await phoneSide.getByRole("button", { name: "Fechar painel do contato" }).tap();
 await phoneSide.waitFor({ state: "detached" });
 // On a phone's keyboard there's no Shift: Enter breaks the line and the Enviar button sends.
 const phoneBox = phonePanel.getByLabel("Mensagem", { exact: true });
