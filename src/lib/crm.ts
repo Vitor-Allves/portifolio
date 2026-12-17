@@ -53,6 +53,8 @@ import {
   parseTemperature,
   resolveCompanyId,
   type CrmActor,
+  LISTED_SQL,
+  ONLY_LEFT_SQL,
 } from "./crm-core";
 import { createDealTx, listContactDeals, setContactStageTx, updateDealTx } from "./crm-deals";
 import { createTaskTx, listContactTasks } from "./crm-tasks";
@@ -558,21 +560,11 @@ export function isConversationSort(v: unknown): v is ConversationSort {
  * the Conversas lists (asked by Vitor, dez/2026: they filled the screen). A
  * search still finds them; writing again brings them back.
  */
-const ONLY_LEFT = `(c.opted_out_at IS NOT NULL AND c.attendant_id IS NULL
-   AND COALESCE(c.last_inbound_at, '-infinity') <= c.opted_out_at + interval '5 seconds'
-   AND NOT EXISTS (SELECT 1 FROM crm_messages so WHERE so.contact_id = c.id AND so.direction = 'out' AND so.campaign_id IS NULL
-                     AND so.created_at > c.opted_out_at + interval '1 minute'))`;
-
-/**
- * What the conversation lists show (without a search): someone wrote, or the
- * team wrote outside a campaign, and it isn't only a request to leave. Every
- * unread count uses it too (Vitor, dez/2026: "mostra uma não lida, mas não tem
- * nenhuma" — someone who wrote and then asked to leave was counted, not listed).
- */
-const LISTED = `(c.last_message_at IS NOT NULL
-   AND (c.last_inbound_at IS NOT NULL OR EXISTS (
-     SELECT 1 FROM crm_messages om WHERE om.contact_id = c.id AND om.direction = 'out' AND om.campaign_id IS NULL))
-   AND NOT ${ONLY_LEFT})`;
+// The lists' rules (crm-core): every unread count uses LISTED too (Vitor, dez/2026:
+// "mostra uma não lida, mas não tem nenhuma" — someone who wrote and then asked
+// to leave was counted, not listed).
+const ONLY_LEFT = ONLY_LEFT_SQL;
+const LISTED = LISTED_SQL;
 
 /** The contact's first message after our last one (null when we answered last, or nothing came from them). */
 const waitingSince = (alias: string) => `(SELECT min(m.created_at) FROM crm_messages m
@@ -1417,7 +1409,9 @@ async function applyInboundTx(client: PoolClient, contactId: string, e: InboundE
   if (!isNew) await client.query(`DELETE FROM crm_contact_tags WHERE contact_id = $1 AND tag_id = $2`, [contactId, AUTO_TAGS.awaitingContact]);
 
   // A lead answering the team: its opportunities still in "Novo lead" move to "Primeiro contato".
-  if (!isNew) {
+  // Not on "SAIR" / "Não quero" (Vitor, dez/2026: 22 in Primeiro contato and
+  // no conversation anywhere): asking to leave isn't a first contact.
+  if (!isNew && !optingOut) {
     const fresh = await client.query<{ id: string }>(`SELECT id FROM crm_deals WHERE contact_id = $1 AND stage = 'novo'`, [contactId]);
     if (fresh.rows.length > 0) {
       const outbound = await client.query(`SELECT 1 FROM crm_messages WHERE contact_id = $1 AND direction = 'out' LIMIT 1`, [contactId]);

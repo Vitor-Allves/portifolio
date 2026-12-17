@@ -974,6 +974,16 @@ prospecção.
   `crm.ts`): a bolinha do menu e do topo, a aba "Não lidas" e "Meus · N" não
   contam quem só pediu para sair (escreveu e depois mandou SAIR / "Não quero"),
   que não aparece nas listas. A busca continua achando o contato.
+- **"Aguardando resposta agora"** (Conversas) conta as mesmas conversas da aba
+  Aguardando, e clicar no número abre essa aba. Antes contava também quem só
+  pediu para sair e atendimentos encerrados.
+- **"Negócios em aberto"** (Resumo do dia) diz "oportunidades do funil": são
+  as oportunidades do Funil de vendas, não conversas.
+- **Primeiro contato só com conversa:** SAIR / "Não quero" não move mais a
+  oportunidade de "Novo lead" para "Primeiro contato". A v43 devolveu para
+  "Novo lead" as que o CRM tinha movido sozinho sem haver conversa (resposta
+  automática antes da v41, ou só o pedido para sair), com uma linha no
+  histórico (`revertEmptyFirstContacts` em `crm-deals.ts`).
 - **Mensagem automática:**
   - nova tabulação "Só mensagem automática", no grupo
     Sem contato;

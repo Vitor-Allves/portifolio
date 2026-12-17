@@ -175,6 +175,14 @@ ok((await inbound("5515990000777", "SAIR", "Zé")) === 200, "…then asks to lea
 unread1 = await unreadNow();
 ok(unread1.inbox === unread0.inbox && unread1.total === unread0.total, `only asked to leave: out of the lists, and out of every unread badge too (${JSON.stringify(unread1)})`);
 ok((await get(vitor, "/api/crm/conversations/?q=Z%C3%A9")).body.rows.some((c) => c.unreadCount > 0), "…still found by a search, with the message unread");
+const waitingTab = (await get(vitor, "/api/crm/conversations/?waiting=1&limit=200")).body.rows.length;
+const stats = (await get(vitor, "/api/crm/conversations/stats/?days=7")).body;
+ok(stats.waitingNow === waitingTab, `"Aguardando resposta agora" counts what the Aguardando tab shows (${stats.waitingNow} = ${waitingTab})`);
+// Asking to leave isn't a first contact: the opportunity stays in Novo lead.
+await sql(`INSERT INTO crm_deals (id, contact_id, title, stage) VALUES ('d-sair', 'c4', 'Teste sair', 'novo')`);
+await sql(`INSERT INTO crm_messages (id, contact_id, wa_message_id, direction, type, body, status, campaign_id) VALUES ('m-sair-out', 'c4', 'wamid.sair.out', 'out', 'template', 'Olá', 'delivered', NULL)`);
+const c4 = await sql(`SELECT phone FROM crm_contacts WHERE id = 'c4'`);
+ok((await inbound(c4, "SAIR", "x")) === 200 && (await sql(`SELECT stage FROM crm_deals WHERE id = 'd-sair'`)) === "novo", "a SAIR doesn't move the opportunity to Primeiro contato");
 
 // ---- exceptions on the Usuários e permissões screen ----
 ok((await send(admin, "PATCH", "/api/crm/team/u-joao/", { permissions: { useCentral: true } })).status === 200, "the Administrador grants the Central to João");

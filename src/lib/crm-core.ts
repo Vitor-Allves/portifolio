@@ -13,6 +13,26 @@ export type CrmWriter = { userId: string | null; userName: string } | null;
 
 /** A contact still in the prospecting base: imported for a campaign, hasn't answered yet (v38). Not a lead. */
 export const COLD_SQL = (alias = "c") => `(${alias}.prospect_since IS NOT NULL AND ${alias}.lead_at IS NULL)`;
+
+/**
+ * Asked to leave and nothing since (v41): the CRM answered it, nobody on the
+ * team has to. Out of the conversation lists unless searched.
+ */
+export const ONLY_LEFT_SQL = `(c.opted_out_at IS NOT NULL AND c.attendant_id IS NULL
+   AND COALESCE(c.last_inbound_at, '-infinity') <= c.opted_out_at + interval '5 seconds'
+   AND NOT EXISTS (SELECT 1 FROM crm_messages so WHERE so.contact_id = c.id AND so.direction = 'out' AND so.campaign_id IS NULL
+                     AND so.created_at > c.opted_out_at + interval '1 minute'))`;
+
+/**
+ * What the conversation lists show (without a search): someone wrote, or the
+ * team wrote outside a campaign, and it isn't only a request to leave. Every
+ * count of conversations uses it too, so a number never counts one nobody
+ * can open from a list (Vitor, dez/2026).
+ */
+export const LISTED_SQL = `(c.last_message_at IS NOT NULL
+   AND (c.last_inbound_at IS NOT NULL OR EXISTS (
+     SELECT 1 FROM crm_messages om WHERE om.contact_id = c.id AND om.direction = 'out' AND om.campaign_id IS NULL))
+   AND NOT ${ONLY_LEFT_SQL})`;
 /** When the contact became a lead: the day it answered, for one from the prospecting base; else when it was created. */
 export const LEAD_AT_SQL = (alias = "c") => `COALESCE(${alias}.lead_at, ${alias}.created_at)`;
 
