@@ -10,7 +10,14 @@ TEST_DATABASE_URL=postgresql://postgres@localhost:5432/crm_test npm test
 TEST_DATABASE_URL=... tests/run.sh campaigns-api       # um conjunto só
 CRM_TEST_SERVER=dev tests/run.sh                       # com `next dev`
 CRM_TEST_SHOTS=.crm-preview tests/run.sh campaigns-e2e # salva screenshots
+CRM_TEST_SHARD=2/4 tests/run.sh                        # só o grupo 2 de 4
 ```
+
+No CI os conjuntos rodam em **4 grupos em paralelo** (`CRM_TEST_SHARD`), cada
+um com o seu Postgres. `tests/lib/shard.mjs` divide os grupos pelo tempo de
+cada conjunto (os demorados estão listados lá; os outros contam como comuns).
+Os 4 grupos juntos rodam todos os conjuntos. O resultado do PR continua sendo
+um só, **check**, verde só quando os 4 passam.
 
 Requisitos: Postgres local (usuário `postgres` sem senha), Node 20+ e o
 Chromium do Playwright (`npx playwright install chromium`, ou
