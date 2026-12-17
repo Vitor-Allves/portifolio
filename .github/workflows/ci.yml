@@ -16,9 +16,16 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  check:
+  # The CRM test suites run in 4 parallel groups (dez/2026: one after the
+  # other they took ~14 min, now ~4), each with its own throwaway Postgres.
+  tests:
+    name: tests (${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     services:
       postgres:
         # The official image from the AWS ECR Public mirror: Docker Hub refused
@@ -40,9 +47,12 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      # Types and lint once (group 1); every group builds the app it tests.
       - name: Types
+        if: matrix.shard == 1
         run: npm run typecheck
       - name: Lint
+        if: matrix.shard == 1
         run: npm run lint
       - name: Build
         run: npm run build
@@ -53,10 +63,21 @@ jobs:
         env:
           TEST_DATABASE_URL: postgresql://postgres@localhost:5432/crm_test
           CRM_TEST_LOGS: ${{ runner.temp }}/crm-test-logs
+          CRM_TEST_SHARD: ${{ matrix.shard }}/4
       - name: Server logs (on failure)
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: crm-test-logs
+          name: crm-test-logs-${{ matrix.shard }}
           path: ${{ runner.temp }}/crm-test-logs
           if-no-files-found: ignore
+
+  # The single result the pull request looks at (same name as before): green
+  # only when every group passed.
+  check:
+    runs-on: ubuntu-latest
+    needs: tests
+    if: always()
+    steps:
+      - name: All test groups passed
+        run: test "${{ needs.tests.result }}" = "success"
