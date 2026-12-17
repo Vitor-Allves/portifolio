@@ -38,6 +38,27 @@ async function setAttendant(client: PoolClient, contactId: string, userId: strin
 }
 
 /**
+ * "O responsável é quem puxa o cliente" (asked by Vitor, dez/2026): taking a
+ * conversation whose lead has no owner (a campaign answer, the Fila) makes
+ * this person the owner too — of the contact and of its open opportunities
+ * without one. A lead that already has an owner keeps it.
+ */
+async function ownIfUnowned(client: PoolClient, cur: Current, contactId: string, s: CrmSession): Promise<void> {
+  if (cur.owner_id) return;
+  await client.query(`UPDATE crm_contacts SET owner_id = $2, updated_at = now() WHERE id = $1 AND owner_id IS NULL`, [contactId, s.userId]);
+  await client.query(
+    `UPDATE crm_deals SET owner_id = $2, updated_at = now() WHERE contact_id = $1 AND owner_id IS NULL AND stage NOT IN ('ganho', 'perdido')`,
+    [contactId, s.userId]
+  );
+  // The open tasks nobody has (the "Primeiro contato" of automation 1) come along.
+  await client.query(
+    `UPDATE crm_tasks SET owner_id = $2, updated_at = now() WHERE contact_id = $1 AND owner_id IS NULL AND done_at IS NULL AND canceled_at IS NULL`,
+    [contactId, s.userId]
+  );
+  await addEvent(client, contactId, "owner", { from: null, to: s.userName, via: "assumir" }, s);
+}
+
+/**
  * Before a message goes out: a free conversation becomes this person's; one
  * they already attend stays theirs; someone else's is refused (409) unless
  * `takeover` — then it changes hands, in the history. Atomic, so two people
@@ -58,6 +79,7 @@ export async function claimForSending(s: CrmSession, contactId: string, takeover
       cur.attendant_id ? { action: "takeover", from: cur.attendant_name, to: s.userName } : { action: "assumed", to: s.userName, via: "resposta" },
       s
     );
+    await ownIfUnowned(client, cur, contactId, s);
   });
 }
 
@@ -68,6 +90,7 @@ export async function assumeConversation(s: CrmSession, contactId: string): Prom
     if (cur.attendant_id === s.userId) return;
     await setAttendant(client, contactId, s.userId);
     await addEvent(client, contactId, "attendance", cur.attendant_id ? { action: "takeover", from: cur.attendant_name, to: s.userName } : { action: "assumed", to: s.userName }, s);
+    await ownIfUnowned(client, cur, contactId, s);
   });
 }
 
@@ -88,12 +111,27 @@ export async function transferConversation(s: CrmSession, contactId: string, toU
     if (cur.attendant_id && cur.attendant_id !== s.userId && !s.caps.assignAnyOwner) {
       throw new CrmForbiddenError(`${cur.attendant_name} está atendendo: só essa pessoa (ou um Gestor) transfere a conversa.`);
     }
-    if (!target.caps.actOnAllLeads && cur.owner_id && cur.owner_id !== target.userId) {
+    // The one attending it is also the lead's owner (who took it from the Fila
+    // owns it, dez/2026): handing the conversation over hands the lead too.
+    const handsOver = Boolean(cur.owner_id && cur.owner_id === cur.attendant_id && cur.owner_id !== target.userId);
+    if (!handsOver && !target.caps.actOnAllLeads && cur.owner_id && cur.owner_id !== target.userId) {
       throw new CrmInputError(`${target.userName} não trabalha neste lead (está na carteira de outra pessoa). Troque o responsável do lead antes.`);
     }
     if (cur.attendant_id === target.userId) return;
     await setAttendant(client, contactId, target.userId);
     await addEvent(client, contactId, "attendance", { action: "transferred", from: cur.attendant_name, to: target.userName }, s);
+    if (handsOver) {
+      await client.query(`UPDATE crm_contacts SET owner_id = $2, updated_at = now() WHERE id = $1`, [contactId, target.userId]);
+      await client.query(
+        `UPDATE crm_deals SET owner_id = $3, updated_at = now() WHERE contact_id = $1 AND owner_id = $2 AND stage NOT IN ('ganho', 'perdido')`,
+        [contactId, cur.owner_id, target.userId]
+      );
+      await client.query(
+        `UPDATE crm_tasks SET owner_id = $3, updated_at = now() WHERE contact_id = $1 AND owner_id = $2 AND done_at IS NULL AND canceled_at IS NULL`,
+        [contactId, cur.owner_id, target.userId]
+      );
+      await addEvent(client, contactId, "owner", { from: cur.attendant_name, to: target.userName, via: "atendimento" }, s);
+    }
     if (target.userId !== s.userId) {
       await client.query(`INSERT INTO crm_notifications (id, user_id, kind, title, body, contact_id) VALUES ($1, $2, 'atendimento', $3, $4, $5)`, [
         randomUUID(),

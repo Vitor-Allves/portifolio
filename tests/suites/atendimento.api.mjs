@@ -86,6 +86,8 @@ ok((await send(joao, "POST", "/api/crm/contacts/c5/attendance/", { action: "assu
 mine = await ids(joao, "mine");
 queue = await ids(joao, "queue");
 ok(mine.rows.map((c) => c.id).sort().join() === "c2,c5" && queue.rows.length === 0, "…she moves to his Meus; the Fila is empty");
+ok((await sql(`SELECT owner_id FROM crm_contacts WHERE id = 'c5'`)) === "u-joao", "…and she's his lead now: who takes it from the Fila becomes the owner");
+ok((await sql(`SELECT owner_id FROM crm_contacts WHERE id = 'c1'`)) === "u-vitor", "a lead with an owner keeps it (Ana stays Vitor's)");
 ok((await ids(vitor, "queue")).rows.length === 0, "…for everyone");
 ok((await send(joao, "POST", "/api/crm/contacts/c5/messages/", { kind: "text", body: "Oi Eva! Posso te mandar os planos?" })).status === 200, "João answers Eva");
 const tag = await sql(`SELECT id FROM crm_tags WHERE category = 'atendimento' ORDER BY sort LIMIT 1`);

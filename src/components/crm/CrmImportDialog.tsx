@@ -200,7 +200,7 @@ function DialogBody({
     : !mapped.has("phone") && !mapped.has("email")
       ? "Indique a coluna de WhatsApp ou de e-mail."
       : null;
-  const defaults = { source: defaultSource, ownerId: ownerId || null, consentStatus, consentSource, createDeals: createDeals && !prospect, prospect };
+  const defaults = { source: defaultSource, ownerId: prospect ? null : ownerId || null, consentStatus, consentSource, createDeals: createDeals && !prospect, prospect };
 
   async function runPreview() {
     setBusy(true);
@@ -374,17 +374,25 @@ function DialogBody({
                   ))}
                 </select>
               </label>
-              <label className="block">
-                <span className={CRM_LABEL}>Responsável pelos novos contatos</span>
-                <select value={ownerId} onChange={(e) => setOwnerId(e.target.value)} className={`${CRM_INPUT} mt-1`}>
-                  <option value="">Sem responsável</option>
-                  {team.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              {prospect ? (
+                <div className="block">
+                  <span className={CRM_LABEL}>Responsável pelos novos contatos</span>
+                  {/* Asked by Vitor, dez/2026: whoever takes the conversation when they answer becomes the owner. */}
+                  <p className="mt-1 text-[12px] text-crm-dim leading-relaxed">Sem responsável: quem responder cai na Fila, e quem assumir a conversa fica responsável.</p>
+                </div>
+              ) : (
+                <label className="block">
+                  <span className={CRM_LABEL}>Responsável pelos novos contatos</span>
+                  <select value={ownerId} onChange={(e) => setOwnerId(e.target.value)} className={`${CRM_INPUT} mt-1`}>
+                    <option value="">Sem responsável</option>
+                    {team.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
               <label className="block">
                 <span className={CRM_LABEL}>Consentimento (quando a planilha não diz)</span>
                 <select value={consentStatus} onChange={(e) => setConsentStatus(e.target.value)} className={`${CRM_INPUT} mt-1`}>
@@ -416,7 +424,7 @@ function DialogBody({
                 <span>
                   Base de prospecção (só vira lead quando responder)
                   <span className="block text-[11.5px] text-crm-faint">
-                    Para contatos que vão receber uma campanha: não contam como leads no Painel, no Funil e nos relatórios. Quem responder no WhatsApp vira lead nesse dia, com oportunidade em Novo lead.
+                    Para contatos que vão receber uma campanha: não contam como leads no Painel, no Funil e nos relatórios. Quem responder no WhatsApp vira lead nesse dia, com oportunidade em Novo lead, e cai na Fila sem responsável.
                   </span>
                 </span>
               </label>

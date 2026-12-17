@@ -107,6 +107,8 @@ await list.getByRole("button", { name: /Eva Prado/ }).click();
 await side.getByRole("region", { name: "Atendimento" }).getByLabel("Transferir atendimento").selectOption({ label: "João" });
 await side.getByRole("region", { name: "Atendimento" }).getByText(/João está atendendo desde/).waitFor();
 ok(true, "transferred to João (from the Central's side panel)");
+// Vitor took Eva from nobody by answering, so she was his: she goes to João with the conversation.
+ok((await sql(`SELECT owner_id FROM crm_contacts WHERE id = 'c5'`)) === "u-joao", "…the lead goes with it (Vitor had it because he took it)");
 const { page: j } = await login(browser, "joao", { errors });
 await j.getByRole("button", { name: /^Lembretes: \d+ novos?$/ }).click();
 await j.getByRole("dialog", { name: "Lembretes" }).getByText("Conversa transferida para você: Eva Prado").click();

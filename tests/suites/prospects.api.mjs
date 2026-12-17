@@ -48,6 +48,7 @@ const sheet = [
 ];
 ok((await post(joao, "/api/crm/import/", { fileName: "base.xlsx", rows: sheet, defaults: { prospect: true } })).status === 403, "a Comercial can't import");
 const imp = await post(vitor, "/api/crm/import/", { fileName: "base.xlsx", rows: sheet, defaults: { prospect: true, ownerId: "u-joao", createDeals: true } });
+ok((await sql(`SELECT count(*) FROM crm_contacts WHERE import_id = $1 AND owner_id IS NOT NULL`, [imp.body.importId])) === "0", "the base gets no owner (even when one is sent): whoever takes the answer does");
 ok(imp.status === 201 && imp.body.counts.novo === 3, `3 contacts imported into the base (${JSON.stringify(imp.body?.counts)})`);
 const [alfa, beta, gama] = [await idOf("5515991110001"), await idOf("5515991110002"), await idOf("5515991110003")];
 ok(alfa && beta && gama, "the three are in the CRM");
@@ -82,7 +83,18 @@ const alfaRow = (await sql(`SELECT (lead_at IS NOT NULL AND lead_at > now() - in
 ok(alfaRow === "true", "Alfa became a lead now");
 ok((await sql(`SELECT string_agg(stage, ',') FROM crm_deals WHERE contact_id = $1`, [alfa])) === "novo", "…with an opportunity in Novo lead");
 ok((await sql(`SELECT count(*) FROM crm_events WHERE contact_id = $1 AND kind = 'prospect' AND payload->>'action' = 'lead'`, [alfa])) === "1", "…and a line in the history");
-ok((await sql(`SELECT count(*) FROM crm_tasks WHERE contact_id = $1 AND title = 'Primeiro contato'`, [alfa])) === "1", "the \"novo lead\" automation gives Joao the first-contact task");
+ok((await sql(`SELECT count(*) FROM crm_tasks WHERE contact_id = $1 AND title = 'Primeiro contato'`, [alfa])) === "1", "the \"novo lead\" automation creates the first-contact task");
+// "Toda ação que teve resposta chega sem responsável, o responsável é quem puxa o cliente" (Vitor, dez/2026).
+ok((await sql(`SELECT (owner_id IS NULL)::text FROM crm_contacts WHERE id = $1`, [alfa])) === "true", "…and Alfa arrives without an owner (the base was imported for João: not kept)");
+ok((await get(vitor, "/api/crm/conversations/?scope=queue")).body.rows.some((c) => c.id === alfa), "…in the Fila, for anyone to take");
+ok((await post(joao, `/api/crm/contacts/${alfa}/attendance/`, { action: "assume" })).status === 200, "João takes Alfa's conversation");
+ok(
+  (await sql(`SELECT owner_id FROM crm_contacts WHERE id = $1`, [alfa])) === "u-joao" &&
+    (await sql(`SELECT string_agg(DISTINCT owner_id, ',') FROM crm_deals WHERE contact_id = $1`, [alfa])) === "u-joao",
+  "…and becomes the owner: of the contact and of the opportunity"
+);
+ok((await sql(`SELECT owner_id FROM crm_tasks WHERE contact_id = $1 AND title = 'Primeiro contato'`, [alfa])) === "u-joao", "…the first-contact task comes along");
+ok((await sql(`SELECT count(*) FROM crm_events WHERE contact_id = $1 AND kind = 'owner' AND payload->>'via' = 'assumir' AND payload->>'to' = 'João'`, [alfa])) === "1", "…in the history");
 ok((await newLeads()) === leads0 + 1, "the Painel counts Alfa today");
 ok((await origensLeads()) === origens0 + 1, "…and so does the Origens report");
 ok((await leadIds()).includes(alfa), "…in the list behind the number");

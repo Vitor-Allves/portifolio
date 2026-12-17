@@ -669,6 +669,28 @@ atendimentos que estão sendo realizados pelos outros usuários".
   conversas recebe 403.
 - **Testes:** `atendimento-api` e `atendimento-e2e`.
 
+### Resposta de campanha chega sem responsável; o responsável é quem puxa
+
+Pedido do Vitor (dez/2026): "toda a ação que teve resposta chega sem
+responsável, o responsável é quem puxa o cliente". Vale daqui para frente; as
+respostas que já tinham chegado ficam como estão (decisão dele).
+
+- **Importar como base de prospecção:** os contatos ficam sem responsável. O
+  campo some do diálogo, e o servidor ignora um responsável enviado.
+- **Quando o contato da base responde e vira lead:** fica sem responsável, a
+  oportunidade em Novo lead também, e a conversa cai na **Fila**. Se a base
+  era de antes da regra (com responsável), o histórico registra a saída.
+- **Assumir, ou responder uma conversa livre:** quem puxa vira responsável
+  pelo lead, pelas oportunidades abertas sem responsável e pelas tarefas
+  abertas sem dono (a "Primeiro contato" da automação 1). Lead que já tem
+  responsável continua com ele.
+- **Transferir uma conversa de um lead que é seu e que você está atendendo:**
+  o lead vai junto (contato, oportunidades abertas e tarefas abertas), para
+  quem triou poder passar ao vendedor. Lead da carteira de outra pessoa
+  continua exigindo trocar o responsável antes, como já era.
+- **Testes:** `prospects-api`, `atendimento-api`, `conversations-e2e` e
+  `auto-reply-api` (respostas de campanha na Fila).
+
 ### Respostas automáticas e quem só pediu para sair (schema v41)
 
 Pedido do Vitor (dez/2026), depois da campanha de prospecção, com 350 envios e

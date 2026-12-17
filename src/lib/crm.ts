@@ -1354,7 +1354,15 @@ async function applyInboundTx(client: PoolClient, contactId: string, e: InboundE
   // Novo lead. Not on "SAIR" / "Não quero" (still only in the base). After
   // the move above, so the new one starts in Novo lead.
   if (!isNew && e.wasCold && !optingOut) {
-    await client.query(`UPDATE crm_contacts SET lead_at = $2, updated_at = now() WHERE id = $1 AND lead_at IS NULL`, [contactId, at]);
+    // Without an owner (asked by Vitor, dez/2026: "toda ação que teve resposta
+    // chega sem responsável, o responsável é quem puxa o cliente"): it goes to
+    // the Fila, and whoever takes the conversation becomes the owner.
+    const before = await client.query<{ owner_name: string | null }>(
+      `SELECT u.name AS owner_name FROM crm_contacts c LEFT JOIN internal_users u ON u.id = c.owner_id WHERE c.id = $1`,
+      [contactId]
+    );
+    await client.query(`UPDATE crm_contacts SET lead_at = $2, owner_id = NULL, updated_at = now() WHERE id = $1 AND lead_at IS NULL`, [contactId, at]);
+    if (before.rows[0]?.owner_name) await addEvent(client, contactId, "owner", { from: before.rows[0].owner_name, to: null, via: "resposta" }, null);
     const open = await client.query(`SELECT 1 FROM crm_deals WHERE contact_id = $1 AND stage NOT IN ('ganho', 'perdido') LIMIT 1`, [contactId]);
     if (open.rows.length === 0) await createDealTx(client, { contactId }, null);
     await addEvent(client, contactId, "prospect", { action: "lead", via: "resposta", newDeal: open.rows.length === 0 }, null);
