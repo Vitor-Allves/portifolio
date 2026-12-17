@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import {
   STAGE_REQUIREMENTS,
   TASK_REMINDERS_ALL_DAY,
@@ -371,6 +371,8 @@ export default function CrmDealsTasksTab({
   canAuthorizeParallel = false,
   onOpenProposal,
   tasksOnly = false,
+  bare = false,
+  tasksAction,
 }: {
   detail: CrmContactDetail;
   /** Profiles that can't touch the funnel (Marketing) see opportunities and tasks without editing them. */
@@ -393,6 +395,10 @@ export default function CrmDealsTasksTab({
   onOpenProposal?: (id: string) => void;
   /** Only the tasks (the panel opened from Conversas): no opportunities, no diagnóstico. */
   tasksOnly?: boolean;
+  /** Inside the side panel of Conversas: no scroll area of its own. */
+  bare?: boolean;
+  /** Shown beside the "Tarefas" heading (the side panel's "+ Tarefa"). */
+  tasksAction?: ReactNode;
 }) {
   const { label, stageDot } = useCatalog();
   const [error, setError] = useState<string | null>(null);
@@ -437,7 +443,7 @@ export default function CrmDealsTasksTab({
   }
 
   return (
-    <div className="flex-1 overflow-y-auto px-5 py-4 space-y-6">
+    <div className={bare ? "space-y-6" : "flex-1 overflow-y-auto px-5 py-4 space-y-6"}>
       {error && (
         <div className={CRM_ALERT} role="alert">
           <p>{error}</p>
@@ -554,7 +560,10 @@ export default function CrmDealsTasksTab({
       {!tasksOnly && <CrmDiagnosisSection contactId={detail.id} deals={detail.deals} canEdit={!readOnly} onSaved={() => void onReload()} />}
 
       <section className="space-y-2">
-        <h3 className={CRM_LABEL}>Tarefas</h3>
+        <div className="flex items-center justify-between gap-2">
+          <h3 className={CRM_LABEL}>Tarefas</h3>
+          {tasksAction}
+        </div>
         {!readOnly && (
           <NewTaskForm
             contactId={detail.id}

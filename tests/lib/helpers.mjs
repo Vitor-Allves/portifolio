@@ -52,7 +52,7 @@ export function launchBrowser() {
 }
 
 /** Logs in and opens /crm/. Returns the page (or null with open:false) and its API request context. */
-export async function login(browser, username, { width = 1440, height = 900, dark = false, open = true, errors = [], mobile = false } = {}) {
+export async function login(browser, username, { width = 1440, height = 900, dark = false, open = true, errors = [], mobile = false, atendimento = false } = {}) {
   const ctx = await browser.newContext({
     viewport: { width, height },
     // A real phone: touch only, no mouse or touchpad.
@@ -77,6 +77,12 @@ export async function login(browser, username, { width = 1440, height = 900, dar
   page.on("pageerror", (e) => errors.push(`${username}: ${e.message}`));
   page.on("console", (m) => m.type() === "error" && !/400|403|404|409|502|503/.test(m.text()) && errors.push(`${username}: ${m.text()}`));
   await page.goto(`${BASE}/crm/`);
+  // Who works only in the Atendimento (dez/2026) lands there, not on the Painel.
+  if (atendimento) {
+    await page.getByRole("heading", { level: 1, name: "Atendimento" }).waitFor();
+    await page.getByRole("region", { name: "Tela de atendimento" }).getByText("Carregando conversas...").waitFor({ state: "detached" });
+    return { ctx, page, api: ctx.request };
+  }
   await page.getByRole("heading", { level: 1, name: "Painel" }).waitFor();
   // The heading comes in the server's HTML; the Painel's numbers only after
   // React takes over the page. A choice made before that (a select, a typed

@@ -17,9 +17,10 @@ const inHours = (page, hours) =>
   }, hours);
 
 const { page: j } = await login(browser, "joao", { errors, width: 1500 });
-await go(j, "Conversas");
+// Answering (and scheduling) happens in the Atendimento (dez/2026): Bruno is João's, in his Meus.
+await go(j, "Atendimento");
 await j
-  .getByRole("region", { name: "Conversas" })
+  .getByRole("region", { name: "Tela de atendimento" })
   .getByRole("button", { name: /Bruno Souza/ })
   .click();
 const panel = j.getByRole("region", { name: "Contato Bruno Souza" });
@@ -62,9 +63,9 @@ await sql(
    VALUES ('m-falhou', 'c2', 'text', 'Oi', now() - interval '1 hour', 'falhou', 'O contato se descadastrou.', 'u-joao', 'João', now())`,
 );
 await j.reload();
-await go(j, "Conversas");
+await go(j, "Atendimento");
 await j
-  .getByRole("region", { name: "Conversas" })
+  .getByRole("region", { name: "Tela de atendimento" })
   .getByRole("button", { name: /Bruno Souza/ })
   .click();
 const again = j.getByRole("region", { name: "Contato Bruno Souza" }).getByRole("region", { name: "Mensagens agendadas" });
@@ -74,7 +75,7 @@ await again.getByText("O contato se descadastrou.", { exact: false }).waitFor();
 ok(true, "a failure is counted, and shows its reason");
 await shot(j, "ev8-agendadas");
 
-// ---- the Gestor sees who scheduled; phone + dark ----
+// ---- the Gestor sees who scheduled (in the Central, which follows the conversation); phone + dark ----
 const { page: m } = await login(browser, "vitor", { errors, width: 390, height: 844, dark: true });
 await m.getByRole("button", { name: "Abrir menu" }).click();
 await go(m, "Conversas");
@@ -87,8 +88,12 @@ const mine = dialog.getByRole("region", { name: "Mensagens agendadas" });
 await mine.getByRole("button", { name: /agendada/ }).click();
 await mine.getByText("· por João").waitFor();
 ok(true, "the Gestor sees João's scheduled message");
-await dialog.getByRole("button", { name: "Agendar", exact: true }).click();
-await dialog.getByLabel("Data e hora do envio").waitFor();
+ok((await dialog.getByRole("button", { name: "Agendar", exact: true }).count()) === 0, "…without a composer: the Central only follows");
+// Scheduling, like answering, is in the Atendimento.
+await dialog.getByRole("button", { name: "Responder no Atendimento" }).click();
+const reply = m.getByRole("dialog", { name: "Contato Bruno Souza" });
+await reply.getByRole("button", { name: "Agendar", exact: true }).click();
+await reply.getByLabel("Data e hora do envio").waitFor();
 await m.waitForTimeout(300);
 ok((await m.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0, "no horizontal scroll on the phone");
 await shot(m, "ev8-agendar-celular-escuro");

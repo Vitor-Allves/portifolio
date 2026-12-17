@@ -1,9 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
-  CRM_CONSENT,
-  CRM_POTENTIALS,
   formatBRL,
   formatPhone,
   isClosedStage,
@@ -19,7 +17,6 @@ import {
 import { CRM_ALERT, CRM_BTN_OUTLINE, CRM_BTN_PRIMARY, CRM_INPUT, CRM_LABEL, CRM_LINK_BTN, CRM_POPOVER, CRM_SEGMENT_TRACK, crmSegment } from "./crm-styles";
 import { TASK_STATE_TONE, dateTime, initials, shortDate, taskDueLabel, taskState, todaySp, windowLabel } from "./crm-format";
 import { Mascot } from "./crm-brand";
-import CrmCompanyField from "./CrmCompanyField";
 import CrmDealsTasksTab from "./CrmDealsTasksTab";
 import type { CrmCapabilities } from "@/lib/crm-permissions";
 import CrmLostDialog from "./CrmLostDialog";
@@ -28,11 +25,11 @@ import CrmFiles from "./CrmFiles";
 import { WON_RESULTS, closeGroupLabel, type LostCloseGroup } from "@/lib/crm-catalog";
 import CrmEndDialog from "./CrmEndDialog";
 import CrmStageDialog, { needsStageDialog } from "./CrmStageDialog";
-import { ServiceSelect, TemperatureChip, TemperatureSelect, brDay } from "./crm-fields";
+import { TemperatureChip, brDay } from "./crm-fields";
 import CrmTagsEditor from "./CrmTagsEditor";
-import { SegmentSelect, TagChip, TagChips, useCatalog } from "./crm-catalog-context";
+import { TagChip, TagChips, useCatalog } from "./crm-catalog-context";
 import type { TaskDraft } from "./CrmTaskDialog";
-import { describeEvent } from "./crm-event-text";
+import { ContactAdReferral, ContactNotes, ContactRecord, type ContactDraft } from "./CrmContactInfo";
 import CrmAnalysisDialog from "./CrmAnalysisDialog";
 import CrmScheduledMessages, { defaultScheduleValue } from "./CrmScheduledMessages";
 import CrmLgpdBox from "./CrmLgpdBox";
@@ -80,29 +77,21 @@ type CrmContactPanelProps = {
   tasksVersion?: number;
   /** Opens a client of Clientes ativos (from a won opportunity). */
   onOpenClient?: (clientId: string) => void;
+  /** Conversas: the side panel open (kept by the page while switching conversations). */
+  sideOpen?: boolean;
+  onSideOpenChange?: (open: boolean) => void;
+  /**
+   * Where the panel is (dez/2026): the Central follows the conversation
+   * without answering it (no composer, and reading it doesn't clear the
+   * unread count); the Atendimento is where messages are sent.
+   */
+  mode?: "central" | "atendimento";
+  /** Central: "Responder no Atendimento" — the same conversation, on the screen that answers it. */
+  onReplyInAtendimento?: () => void;
 };
 
 const PANEL_REFRESH_MS = 5_000;
 
-type ContactForm = {
-  name: string;
-  phone: string;
-  email: string;
-  jobTitle: string;
-  company: string;
-  segment: string;
-  city: string;
-  source: string;
-  referredBy: string;
-  consentSource: string;
-  temperature: string;
-  serviceInterest: string;
-  returnAt: string;
-  isDecisionMaker: boolean;
-  altPhone: string;
-  potential: string;
-  need: string;
-};
 
 async function errorFrom(res: Response, fallback: string): Promise<string> {
   const body = (await res.json().catch(() => null)) as { error?: string } | null;
@@ -308,8 +297,13 @@ export default function CrmContactPanel({
   tasksVersion = 0,
   onOpenClient,
   onOpenProposal,
+  sideOpen: sideOpenProp,
+  onSideOpenChange,
+  mode = "central",
+  onReplyInAtendimento,
 }: CrmContactPanelProps) {
-  const { label, options, tag: tagById, tagGroups, stages, stageDot } = useCatalog();
+  const replying = mode === "atendimento";
+  const { label, tag: tagById, tagGroups, stages, stageDot } = useCatalog();
   const [newDealFromChat, setNewDealFromChat] = useState(false);
   const [busyAttendance, setBusyAttendance] = useState(false);
   const [detail, setDetail] = useState<CrmContactDetail | null>(null);
@@ -320,6 +314,15 @@ export default function CrmContactPanel({
     ? baseCaps
     : { ...baseCaps, editPipeline: false, sendWhatsApp: false, editContacts: false, archiveContacts: false, editClients: false, useAi: false };
   const [actionError, setActionError] = useState<string | null>(null);
+  /** Dados do contato being edited, not saved yet. */
+  const [recordDraft, setRecordDraft] = useState<ContactDraft | null>(null);
+  const [note, setNote] = useState("");
+  /** Conversas: the side panel with everything about the contact (and the errors of what is done there). */
+  const [sideOpenOwn, setSideOpenOwn] = useState(false);
+  const sideOpen = sideOpenProp ?? sideOpenOwn;
+  const [panelError, setPanelError] = useState<string | null>(null);
+  const setSideError = fromConversation ? setPanelError : setActionError;
+  const sideCloseRef = useRef<HTMLButtonElement | null>(null);
   const [tab, setTab] = useState<"conversa" | "negocio" | "detalhes">(initialTab);
   const [dealPick, setDealPick] = useState<string | null>(initialDealId);
   const [lostPending, setLostPending] = useState<string | null>(null);
@@ -337,8 +340,6 @@ export default function CrmContactPanel({
   /** Mensagem agendada: null = send now; else the datetime-local value to send at. */
   const [scheduleAt, setScheduleAt] = useState<string | null>(null);
   const [scheduledVersion, setScheduledVersion] = useState(0);
-  const [note, setNote] = useState("");
-  const [form, setForm] = useState<ContactForm | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const messagesRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
@@ -357,7 +358,7 @@ export default function CrmContactPanel({
   const readMarked = useRef<string | null>(null);
 
   const load = useCallback(async () => {
-    const res = await fetch(`/api/crm/contacts/${contactId}/`);
+    const res = await fetch(`/api/crm/contacts/${contactId}/${replying ? "" : "?peek=1"}`);
     if (!res.ok) {
       setLoadError(await errorFrom(res, "Não foi possível abrir o contato."));
       return;
@@ -366,7 +367,7 @@ export default function CrmContactPanel({
     setDetail(contact);
     setLoadError(null);
     setNow(Date.now());
-  }, [contactId]);
+  }, [contactId, replying]);
 
   useEffect(() => {
     let cancelled = false;
@@ -402,15 +403,34 @@ export default function CrmContactPanel({
     if (el) el.scrollTop = el.scrollHeight;
   }, [messageCount, tab]);
 
-  // Escape closes the slide-over; an embedded panel is part of the page.
+  // Escape closes the side panel first (Conversas), then the slide-over; an embedded panel is part of the page.
+  // A dialog over it (encerrar, tarefa, resumo…) takes its own Escape.
+  const asideRef = useRef<HTMLElement | null>(null);
   useEffect(() => {
-    if (embedded) return;
+    if (embedded && !sideOpen) return;
     function onKey(e: globalThis.KeyboardEvent) {
-      if (e.key === "Escape") onClose();
+      if (e.key !== "Escape") return;
+      const overUs = Array.from(document.querySelectorAll('[role="dialog"][aria-modal="true"]')).some((d) => d !== asideRef.current);
+      if (overUs) return;
+      if (sideOpen) {
+        if (onSideOpenChange) onSideOpenChange(false);
+        else setSideOpenOwn(false);
+      } else onClose();
     }
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [onClose, embedded]);
+  }, [onClose, embedded, sideOpen, onSideOpenChange]);
+
+  /** Opens or closes the side panel (Conversas); `section` scrolls it there. */
+  function toggleSide(open: boolean, section?: string) {
+    if (onSideOpenChange) onSideOpenChange(open);
+    else setSideOpenOwn(open);
+    if (!open) return;
+    requestAnimationFrame(() => {
+      if (section) document.getElementById(`crm-side-${contactId}-${section}`)?.scrollIntoView({ block: "start" });
+      else sideCloseRef.current?.focus({ preventScroll: true });
+    });
+  }
 
   async function patch(body: Record<string, unknown>) {
     const res = await fetch(`/api/crm/contacts/${contactId}/`, {
@@ -419,10 +439,10 @@ export default function CrmContactPanel({
       body: JSON.stringify(body),
     });
     if (!res.ok) {
-      setActionError(await errorFrom(res, "Não foi possível salvar."));
+      setSideError(await errorFrom(res, "Não foi possível salvar."));
       return false;
     }
-    setActionError(null);
+    setSideError(null);
     await load();
     onChanged();
     return true;
@@ -616,18 +636,6 @@ export default function CrmContactPanel({
     }).catch(() => {});
   }
 
-  async function addNote(e: FormEvent) {
-    e.preventDefault();
-    const res = await fetch(`/api/crm/contacts/${contactId}/notes/`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: note }),
-    });
-    if (!res.ok) return setActionError(await errorFrom(res, "Não foi possível salvar a nota."));
-    setNote("");
-    setActionError(null);
-    await load();
-  }
 
   /** Atendimento: assume / transfer / end. */
   async function attendance(body: Record<string, unknown>) {
@@ -638,8 +646,8 @@ export default function CrmContactPanel({
       body: JSON.stringify(body),
     });
     setBusyAttendance(false);
-    if (!res.ok) return setActionError(await errorFrom(res, "Não foi possível mudar o atendimento."));
-    setActionError(null);
+    if (!res.ok) return setSideError(await errorFrom(res, "Não foi possível mudar o atendimento."));
+    setSideError(null);
     await load();
     onChanged();
   }
@@ -650,15 +658,15 @@ export default function CrmContactPanel({
       headers: method === "POST" ? { "Content-Type": "application/json" } : undefined,
       body: method === "POST" ? JSON.stringify({ tagId }) : undefined,
     });
-    if (!res.ok) return setActionError(await errorFrom(res, "Não foi possível mudar a etiqueta."));
-    setActionError(null);
+    if (!res.ok) return setSideError(await errorFrom(res, "Não foi possível mudar a etiqueta."));
+    setSideError(null);
     await load();
     onChanged();
   }
 
   const attendedByOther = Boolean(detail?.attendantId && detail.attendantId !== currentUserId);
   const windowOpen = detail ? serviceWindowRemainingMs(detail.lastInboundAt, now) > 0 : false;
-  const canSendHere = Boolean(detail && caps.sendWhatsApp && detail.phone && whatsappConfigured && !detail.conversationHidden);
+  const canSendHere = Boolean(replying && detail && caps.sendWhatsApp && detail.phone && whatsappConfigured && !detail.conversationHidden);
 
   // Like WhatsApp Web with the chat open: the contact's new messages get the
   // blue ticks on their phone — only while this tab is in view, and only for
@@ -676,30 +684,6 @@ export default function CrmContactPanel({
     return () => document.removeEventListener("visibilitychange", mark);
   }, [canSendHere, newestUnread, contactId]);
   const win = detail ? windowLabel(detail.lastInboundAt, now) : null;
-  const fields: ContactForm | null =
-    form ??
-    (detail
-      ? {
-          name: detail.name,
-          phone: detail.phone ? formatPhone(detail.phone) : "",
-          email: detail.email ?? "",
-          jobTitle: detail.jobTitle ?? "",
-          company: detail.company ?? "",
-          segment: detail.segment ?? "",
-          city: detail.city ?? "",
-          source: detail.source,
-          referredBy: detail.referredBy ?? "",
-          consentSource: detail.consentSource ?? "",
-          temperature: detail.temperature ?? "",
-          serviceInterest: detail.serviceInterest ?? "",
-          returnAt: detail.returnAt ?? "",
-          isDecisionMaker: detail.isDecisionMaker,
-          altPhone: detail.altPhone ?? "",
-          potential: detail.potential ?? "",
-          need: detail.need ?? "",
-        }
-      : null);
-  const edit = (changes: Partial<ContactForm>) => fields && setForm({ ...fields, ...changes });
   // The opportunity the header acts on: the one picked, else the first open one, else the latest.
   const deal =
     detail?.deals.find((d) => d.id === dealPick) ?? detail?.deals.find((d) => !isClosedStage(d.stage)) ?? detail?.deals[0] ?? null;
@@ -713,19 +697,19 @@ export default function CrmContactPanel({
       body: JSON.stringify(fields),
     });
     if (!res.ok) {
-      setActionError(await errorFrom(res, "Não foi possível encerrar o atendimento."));
+      setSideError(await errorFrom(res, "Não foi possível encerrar o atendimento."));
       return;
     }
     setEndOpen(false);
-    setActionError(null);
+    setSideError(null);
     await load();
     onChanged();
   }
 
   async function reopenContact() {
     const res = await fetch(`/api/crm/contacts/${contactId}/ending/`, { method: "DELETE" });
-    if (!res.ok) return setActionError(await errorFrom(res, "Não foi possível reabrir."));
-    setActionError(null);
+    if (!res.ok) return setSideError(await errorFrom(res, "Não foi possível reabrir."));
+    setSideError(null);
     await load();
     onChanged();
   }
@@ -738,19 +722,20 @@ export default function CrmContactPanel({
       body: JSON.stringify(body),
     });
     if (!res.ok) {
-      setActionError(await errorFrom(res, "Não foi possível salvar."));
+      setSideError(await errorFrom(res, "Não foi possível salvar."));
       return false;
     }
-    setActionError(null);
+    setSideError(null);
     await load();
     onChanged();
     return true;
   }
 
-  return (
+  const frame = (content: ReactNode) => (
     <>
       {!embedded && <div className="fixed inset-0 z-30 bg-black/40" onClick={onClose} aria-hidden="true" />}
       <aside
+        ref={asideRef}
         role={embedded ? "region" : "dialog"}
         aria-modal={embedded ? undefined : true}
         aria-label={detail ? `Contato ${detail.name}` : "Contato"}
@@ -760,894 +745,1028 @@ export default function CrmContactPanel({
             : "fixed inset-y-0 right-0 z-40 w-full sm:w-[540px] bg-crm-raised text-crm-text border-l border-crm-line shadow-[var(--crm-shadow-lg)] flex flex-col"
         }
       >
-        {!detail ? (
-          <div className="p-6 flex-1 flex flex-col">
-            <button type="button" onClick={onClose} className="self-start text-[12.5px] text-crm-dim hover:text-crm-text">
-              ← Fechar
+        {content}
+      </aside>
+    </>
+  );
+
+  if (!detail) {
+    return frame(
+      <div className="p-6 flex-1 flex flex-col">
+        <button type="button" onClick={onClose} className="self-start text-[12.5px] text-crm-dim hover:text-crm-text">
+          ← Fechar
+        </button>
+        <div className="flex-1 flex flex-col items-center justify-center text-center gap-3">
+          <Mascot name={loadError ? "titanDoubt" : "titanLoading"} decorative className={`h-36 w-auto ${loadError ? "" : "animate-pulse"}`} />
+          <p className={`text-[13px] ${loadError ? "text-crm-red" : "text-crm-dim"}`}>{loadError ?? "Carregando contato..."}</p>
+        </div>
+      </div>
+    );
+  }
+
+  const reload = () => {
+    void load();
+    onChanged();
+  };
+  const recentlyBack = Boolean(!detail.endedAt && detail.returnedAt && now - Date.parse(detail.returnedAt) < 7 * 86_400_000);
+
+  /** Encerrado · Voltou · Descadastrado · Arquivado. */
+  const statusBadges =
+    detail.endedAt || recentlyBack || detail.optedOutAt || detail.archivedAt ? (
+      <>
+        {detail.endedAt && <span className="text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-crm-sunken text-crm-dim border border-crm-line">Encerrado</span>}
+        {recentlyBack && (
+          <span title="Escreveu de novo depois de encerrado" className="text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-crm-green/10 text-crm-green border border-crm-green/25">
+            Voltou
+          </span>
+        )}
+        {detail.optedOutAt && <span className="text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-crm-red/10 text-crm-red border border-crm-red/25">Descadastrado</span>}
+        {detail.archivedAt && <span className="text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-crm-sunken text-crm-dim border border-crm-line">Arquivado</span>}
+      </>
+    ) : null;
+
+  /** Temperatura · Decisor · Retorno (· etiquetas). */
+  const infoChips = (withTags: boolean) =>
+    (withTags && detail.tagIds.length > 0) || detail.temperature || detail.returnAt || detail.isDecisionMaker ? (
+      <>
+        <TemperatureChip value={detail.temperature} />
+        {detail.isDecisionMaker && <span className="text-[10.5px] font-semibold px-1.5 py-px rounded-full bg-crm-violet/10 text-crm-violet border border-crm-violet/25">Decisor</span>}
+        {detail.returnAt && (
+          <span
+            className={`text-[10.5px] font-medium px-1.5 py-px rounded-full border ${
+              detail.returnAt < todaySp() ? "bg-crm-amber/10 text-crm-amber border-crm-amber/30" : "bg-crm-sunken text-crm-dim border-crm-line"
+            }`}
+          >
+            Retorno {brDay(detail.returnAt)}
+          </span>
+        )}
+        {withTags && <TagChips ids={detail.tagIds} max={4} />}
+      </>
+    ) : null;
+
+  // The lead summary (IA) lives with the Central's tools: not for who works only in the Atendimento.
+  const summaryButton = mayAct && caps.useCentral ? (
+    <button
+      type="button"
+      onClick={() => setAnalysisOpen(true)}
+      aria-label="Resumo do lead"
+      title="Resumo do lead: dados, cálculos e leitura da IA"
+      className="shrink-0 text-[11.5px] font-semibold px-2.5 py-1 rounded-full border border-crm-violet/40 text-crm-violet hover:bg-crm-violet/[0.06]"
+    >
+      Resumo
+    </button>
+  ) : null;
+
+  const transferBox = <CrmTransferBox detail={detail} currentUserId={currentUserId} caps={baseCaps} mayAct={mayAct} team={team} onChanged={reload} />;
+
+  const endedBanner = detail.endedAt ? (
+    <div role="status" aria-label="Atendimento encerrado" className="rounded-xl border border-crm-line bg-crm-sunken px-3 py-2 text-[12px] flex flex-wrap items-center gap-x-3 gap-y-1">
+      <span className="min-w-0 flex-1">
+        <strong className="font-semibold">Atendimento encerrado</strong> em {dateTime(detail.endedAt)}
+        {detail.endedByName ? ` por ${detail.endedByName}` : ""} · {closeGroupLabel(detail.endedGroup)}
+        {detail.endedReason ? ` · ${label(detail.endedGroup === "positivo" ? "won_reason" : "lost_reason", detail.endedReason)}` : ""}
+        {detail.endedNote ? ` (${detail.endedNote})` : ""}
+        <span className="block text-crm-dim">Fora de Contatos, do funil e de Conversas até escrever de novo.</span>
+      </span>
+      {caps.editPipeline && (
+        <button type="button" onClick={() => void reopenContact()} className={`${CRM_LINK_BTN} !text-[12px]`}>
+          Reabrir
+        </button>
+      )}
+    </div>
+  ) : null;
+
+  /** The opportunity the panel acts on: stage, owner, value and how it closed. `stacked`: one field per line (the side panel). */
+  const dealCard = (stacked: boolean) => {
+    if (!deal) {
+      return (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-dashed border-crm-line-strong px-3 py-2.5">
+          <span className="text-[12.5px] text-crm-dim">Sem oportunidade no funil.</span>
+          {caps.editPipeline && !fromConversation && (
+            <button type="button" onClick={() => setTab("negocio")} className={CRM_LINK_BTN}>
+              + Criar oportunidade
             </button>
-            <div className="flex-1 flex flex-col items-center justify-center text-center gap-3">
-              <Mascot name={loadError ? "titanDoubt" : "titanLoading"} decorative className={`h-36 w-auto ${loadError ? "" : "animate-pulse"}`} />
-              <p className={`text-[13px] ${loadError ? "text-crm-red" : "text-crm-dim"}`}>{loadError ?? "Carregando contato..."}</p>
-            </div>
+          )}
+        </div>
+      );
+    }
+    const fieldLabel = stacked ? `${CRM_LABEL} block mb-1` : `${CRM_LABEL} hidden 2xl:inline`;
+    const field = stacked ? "block" : "flex items-center gap-1.5";
+    const select = stacked
+      ? `${CRM_INPUT} !py-1.5 !text-[12.5px] disabled:opacity-70`
+      : `${CRM_INPUT} !w-auto max-w-[11rem] !py-1 !text-[12.5px] disabled:opacity-70`;
+    return (
+      <div className="rounded-xl border border-crm-line bg-crm-sunken px-2.5 py-2 space-y-1.5">
+        <div className={stacked ? "space-y-2" : "flex flex-wrap items-center gap-x-3 gap-y-2"}>
+          <div className="flex items-center gap-2 min-w-[8rem] flex-1">
+            <span className={`h-2.5 w-2.5 rounded-full shrink-0 ${stageDot(deal.stage)}`} aria-hidden="true" />
+            {detail.deals.length > 1 ? (
+              <select
+                value={deal.id}
+                onChange={(e) => setDealPick(e.target.value)}
+                aria-label="Oportunidade"
+                className="min-w-0 flex-1 bg-transparent text-[13px] font-semibold text-crm-text focus:outline-none truncate"
+              >
+                {detail.deals.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.title} · {stageLabel(d.stage)}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <span className="min-w-0 flex-1 text-[13px] font-semibold truncate">{deal.title}</span>
+            )}
+            <span className="text-[13px] font-semibold tabular-nums" title={deal.negotiatedCents !== null ? "Valor negociado" : "Valor estimado"}>
+              {formatBRL(deal.negotiatedCents ?? deal.valueCents) || <span className="text-crm-faint font-normal">sem valor</span>}
+            </span>
+          </div>
+          <label className={field}>
+            <span className={fieldLabel}>Etapa</span>
+            <select
+              value={deal.stage}
+              onChange={async (e) => {
+                const stage = e.target.value;
+                if (stage === "perdido") return setLostPending(deal.id);
+                if (needsStageDialog(deal, stage)) return setStagePending(stage);
+                await patchDeal({ stage });
+              }}
+              aria-label="Etapa da oportunidade"
+              title="Etapa da oportunidade"
+              disabled={!caps.editPipeline || !caps.useCentral}
+              className={select}
+            >
+              {stages(deal.stage).map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className={field}>
+            <span className={fieldLabel}>Responsável</span>
+            <select
+              value={deal.ownerId ?? ""}
+              onChange={(e) => void patchDeal({ ownerId: e.target.value || null })}
+              aria-label="Responsável pela oportunidade"
+              title="Responsável pela oportunidade"
+              disabled={!caps.editPipeline || !caps.useCentral}
+              className={select}
+            >
+              <option value="">Sem responsável</option>
+              {(caps.assignAnyOwner ? team : team.filter((m) => m.id === currentUserId || m.id === deal.ownerId)).map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        {(deal.service || deal.temperature !== detail.temperature || (deal.negotiatedCents !== null && deal.valueCents !== null)) && (
+          <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px] text-crm-dim">
+            {/* the deal's own temperature, when it differs from the contact's (shown above) */}
+            {deal.temperature !== detail.temperature && <TemperatureChip value={deal.temperature} />}
+            {deal.service && <span>{label("service", deal.service)}</span>}
+            {deal.negotiatedCents !== null && deal.valueCents !== null && <span className="tabular-nums">estimado {formatBRL(deal.valueCents)}</span>}
+          </p>
+        )}
+        {deal.stage === "ganho" && (
+          <p className="text-[11.5px] text-crm-green">
+            {WON_RESULTS.find((r) => r.id === deal.wonResult)?.label ?? "Venda realizada"}
+            {deal.wonReason ? `: ${label("won_reason", deal.wonReason)}` : ""}
+            {deal.wonNote ? ` · ${deal.wonNote}` : ""}
+            {deal.closedByName ? <span className="text-crm-faint"> · encerrada por {deal.closedByName}</span> : null}
+          </p>
+        )}
+        {deal.stage === "perdido" && deal.lostReason && (
+          <p className={`text-[11.5px] ${deal.closeGroup === "futuro" ? "text-crm-amber" : "text-crm-red"}`}>
+            {closeGroupLabel(deal.closeGroup)}: {label("lost_reason", deal.lostReason)}
+            {deal.closeGroup === "futuro" && deal.returnOn ? ` · retomar em ${brDay(deal.returnOn)}` : ""}
+            {deal.lostNote ? ` · ${deal.lostNote}` : ""}
+            {deal.closedByName ? <span className="text-crm-faint"> · encerrada por {deal.closedByName}</span> : null}
+          </p>
+        )}
+      </div>
+    );
+  };
+
+  const dialogs = (
+    <>
+      {analysisOpen && <CrmAnalysisDialog request={{ kind: "lead", contactId }} onClose={() => setAnalysisOpen(false)} />}
+      {stagePending && deal && (
+        <CrmStageDialog
+          deal={deal}
+          stage={stagePending}
+          canCustomize={caps.customize}
+          endContact={forceEnd ? "force" : "ask"}
+          onCancel={() => {
+            setStagePending(null);
+            setForceEnd(false);
+          }}
+          onConfirm={async (fields) => {
+            const stage = stagePending;
+            setStagePending(null);
+            setForceEnd(false);
+            if ((await patchDeal({ stage, ...fields })) && stage === "ganho") onWon?.(deal.title);
+          }}
+        />
+      )}
+      {lostPending && deal && (
+        <CrmLostDialog
+          dealTitle={deal.title}
+          reopening={deal.stage === "ganho"}
+          initialGroup={lostGroup}
+          endContact={forceEnd ? "force" : "ask"}
+          onCancel={() => {
+            setLostPending(null);
+            setForceEnd(false);
+            setLostGroup(undefined);
+          }}
+          onConfirm={async (fields) => {
+            setLostPending(null);
+            setForceEnd(false);
+            setLostGroup(undefined);
+            await patchDeal({ stage: "perdido", ...fields });
+          }}
+        />
+      )}
+      {endOpen && (
+        <CrmEndDialog
+          contactName={detail.name}
+          hasOpenDeal={Boolean(openDeal)}
+          onCancel={() => setEndOpen(false)}
+          onEnd={endContact}
+          onPick={(group) => {
+            setEndOpen(false);
+            if (!openDeal) return;
+            setDealPick(openDeal.id);
+            setForceEnd(true);
+            if (group === "positivo") setStagePending("ganho");
+            else {
+              setLostGroup(group);
+              setLostPending(openDeal.id);
+            }
+          }}
+        />
+      )}
+    </>
+  );
+
+  const attendanceText = (
+    <span className={attendedByOther ? "text-crm-amber font-medium" : "text-crm-dim"}>
+      {!detail.attendantId
+        ? "Ninguém está atendendo."
+        : `${detail.attendantId === currentUserId ? "Você está atendendo" : `${detail.attendantName} está atendendo`}${
+            detail.attendantSince ? ` desde ${dateTime(detail.attendantSince)}` : ""
+          }.`}
+    </span>
+  );
+
+  /** Assumir · Transferir para… · Liberar. */
+  const attendanceActions = (
+    <>
+      {caps.sendWhatsApp && detail.attendantId !== currentUserId && (
+        <button type="button" disabled={busyAttendance} onClick={() => void attendance({ action: "assume" })} className={`${CRM_LINK_BTN} !text-[12px]`}>
+          Assumir
+        </button>
+      )}
+      {caps.sendWhatsApp && (detail.attendantId === currentUserId || !detail.attendantId || caps.assignAnyOwner) && (
+        <select
+          value=""
+          disabled={busyAttendance}
+          onChange={(e) => e.target.value && void attendance({ action: "transfer", toUserId: e.target.value })}
+          aria-label="Transferir atendimento"
+          className="rounded-full border border-crm-line bg-crm-card px-2 py-0.5 text-[12px] text-crm-dim max-w-[9.5rem]"
+        >
+          <option value="">Transferir para…</option>
+          {team
+            .filter((m) => m.id !== detail.attendantId)
+            .map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name}
+              </option>
+            ))}
+        </select>
+      )}
+      {caps.sendWhatsApp && detail.attendantId && (detail.attendantId === currentUserId || caps.assignAnyOwner) && (
+        <button
+          type="button"
+          disabled={busyAttendance}
+          onClick={() => void attendance({ action: "end" })}
+          title="Deixa a conversa sem ninguém atendendo (continua nas listas)"
+          className="text-[12px] text-crm-dim hover:text-crm-text"
+        >
+          Liberar
+        </button>
+      )}
+    </>
+  );
+
+  const windowChip = win ? (
+    <span className="px-2.5 py-1 rounded-full bg-crm-green/10 text-crm-green border border-crm-green/25 font-medium whitespace-nowrap">Janela de 24h: {win}</span>
+  ) : (
+    <span className="px-2.5 py-1 rounded-full bg-crm-sunken text-crm-dim border border-crm-line whitespace-nowrap">Janela de 24h fechada</span>
+  );
+
+  const contactLine = `${detail.phone ? formatPhone(detail.phone) : detail.email ?? "Sem contato"}${detail.company ? ` · ${detail.company}` : ""}`;
+
+  const files = (
+    <CrmFiles
+      target={{ contactId: detail.id }}
+      canEdit={caps.editContacts}
+      onSendWhatsApp={
+        canSendHere && windowOpen
+          ? async (fileId) => ((await sendFile({ fileId })) ? null : "Não foi possível enviar. Veja o aviso na conversa.")
+          : undefined
+      }
+    />
+  );
+  const record = (compact: boolean) => (
+    <ContactRecord
+      detail={detail}
+      canEdit={caps.editContacts}
+      canArchive={caps.archiveContacts}
+      patch={patch}
+      onArchived={onClose}
+      draft={recordDraft}
+      onDraft={setRecordDraft}
+      compact={compact}
+    />
+  );
+  const lgpd = caps.manageTeam ? <CrmLgpdBox contactId={detail.id} anonymizedAt={detail.anonymizedAt} onAnonymized={reload} /> : null;
+  const notes = <ContactNotes detail={detail} note={note} onNote={setNote} onError={setSideError} onSaved={load} />;
+
+  const chat = (
+    <>
+      <div
+        ref={messagesRef}
+        className="relative flex-1 overflow-y-auto bg-crm-sunken px-5 py-4 space-y-2.5"
+        onDragOver={(e) => {
+          if (!canSendHere || !windowOpen || !e.dataTransfer.types.includes("Files")) return;
+          e.preventDefault();
+          setDragging(true);
+        }}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false);
+        }}
+        onDrop={(e) => {
+          if (!canSendHere || !windowOpen) return;
+          e.preventDefault();
+          setDragging(false);
+          void addFiles(Array.from(e.dataTransfer.files));
+        }}
+      >
+        {dragging && (
+          <div className="pointer-events-none sticky top-0 z-10 -mx-5 -mt-4 mb-2 flex h-24 items-center justify-center border-2 border-dashed border-crm-accent bg-crm-raised/90 text-[13px] font-semibold text-crm-accent">
+            Solte aqui para enviar no WhatsApp
+          </div>
+        )}
+        {detail.messages.length === 0 ? (
+          <div className="h-full flex flex-col items-center justify-center text-center gap-3 py-6">
+            <Mascot name="legacyDoubt" decorative className="h-32 w-auto" />
+            <p className="text-[12.5px] text-crm-dim max-w-xs">
+              Nenhuma mensagem ainda. O primeiro contato precisa ser um modelo aprovado: use &quot;Enviar modelo&quot; abaixo.
+            </p>
           </div>
         ) : (
-          <>
-            <header className="px-5 pt-3 pb-2.5 border-b border-crm-line space-y-2.5">
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex items-center gap-3 min-w-0">
-                  <span className="h-10 w-10 shrink-0 rounded-full bg-crm-navy text-white text-[13px] font-semibold flex items-center justify-center ring-2 ring-crm-silver/60">
-                    {initials(detail.name)}
-                  </span>
-                  <div className="min-w-0">
-                    <h2 className="text-[16px] font-semibold text-crm-text truncate">{detail.name}</h2>
-                    <p className="text-[12px] text-crm-dim truncate">
-                      {detail.phone ? formatPhone(detail.phone) : detail.email ?? "Sem contato"}
-                      {detail.company ? ` · ${detail.company}` : ""}
+          detail.messages.map((m) => (
+            <MessageBubble
+              key={m.id}
+              message={m}
+              contactName={detail.name}
+              highlighted={highlightId === m.id}
+              onJump={jumpTo}
+              actions={
+                canSendHere && windowOpen
+                  ? {
+                      onReply: (msg) => {
+                        setReplyingTo(msg);
+                        setShowTemplates(false);
+                        composerRef.current?.focus();
+                      },
+                      onReact: (msg, emoji) => void react(msg, emoji),
+                    }
+                  : null
+              }
+            />
+          ))
+        )}
+      </div>
+      {!replying ? (
+        <div className="border-t border-crm-line px-5 py-2.5 space-y-2">
+          {caps.sendWhatsApp && detail.phone && whatsappConfigured && (
+            <CrmScheduledMessages
+              contactId={detail.id}
+              refreshKey={`${scheduledVersion}:${detail.messages.length}:${detail.messages.at(-1)?.status ?? ""}`}
+              canCancel={caps.sendWhatsApp}
+              onChanged={() => void load()}
+            />
+          )}
+          <div role="note" aria-label="Responder" className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-crm-line bg-crm-sunken px-3 py-2.5 text-[12.5px]">
+            <span className="min-w-0 flex-1 basis-56 text-crm-dim">
+              {caps.sendWhatsApp ? "Aqui você acompanha a conversa. Para responder ao contato, use o Atendimento." : "Aqui você acompanha a conversa. Seu perfil não envia mensagens."}
+            </span>
+            {caps.sendWhatsApp && onReplyInAtendimento && detail.phone && !detail.conversationHidden && (
+              <button type="button" onClick={onReplyInAtendimento} className={CRM_BTN_PRIMARY}>
+                Responder no Atendimento
+              </button>
+            )}
+          </div>
+        </div>
+      ) : (
+        <div className="border-t border-crm-line px-5 py-2.5 space-y-2">
+          {!caps.sendWhatsApp ? (
+            <p className="text-[12px] text-crm-dim">Seu perfil acompanha as conversas, mas não envia mensagens pelo CRM.</p>
+          ) : !detail.phone ? (
+            <p className="text-[12px] text-crm-dim">
+              Este contato não tem WhatsApp cadastrado. Adicione o número em <strong>{fromConversation ? "Dados do contato, no painel do contato" : "Detalhes e histórico"}</strong> para conversar por aqui.
+            </p>
+          ) : !whatsappConfigured ? (
+            <p className="text-[12px] text-crm-dim">O WhatsApp ainda não está conectado — enviar mensagens começa quando o número for ligado ao CRM.</p>
+          ) : null}
+          {caps.sendWhatsApp && detail.phone && whatsappConfigured && (
+            <>
+              <CrmScheduledMessages
+                contactId={detail.id}
+                refreshKey={`${scheduledVersion}:${detail.messages.length}:${detail.messages.at(-1)?.status ?? ""}`}
+                canCancel={caps.sendWhatsApp}
+                onChanged={() => void load()}
+              />
+              {scheduleAt !== null && (
+                <div className="flex flex-wrap items-center gap-2 rounded-lg border border-crm-line bg-crm-sunken px-3 py-2">
+                  <label htmlFor="crm-schedule-at" className="text-[12px] font-medium text-crm-text">
+                    Enviar em
+                  </label>
+                  <input
+                    id="crm-schedule-at"
+                    type="datetime-local"
+                    value={scheduleAt}
+                    onChange={(e) => setScheduleAt(e.target.value)}
+                    aria-label="Data e hora do envio"
+                    className={`${CRM_INPUT} w-auto max-w-full`}
+                  />
+                  <button type="button" onClick={() => setScheduleAt(null)} className="text-[12px] text-crm-dim hover:text-crm-text">
+                    Não agendar
+                  </button>
+                  {windowOpen && !showTemplates && scheduleAt && detail.lastInboundAt && Date.parse(scheduleAt) > Date.parse(detail.lastInboundAt) + 86_400_000 && (
+                    <p className="basis-full text-[11.5px] text-crm-amber">
+                      A janela de 24h fecha em {dateTime(new Date(Date.parse(detail.lastInboundAt) + 86_400_000).toISOString())}: se o contato não
+                      escrever de novo até lá, a mensagem livre não sai. Para depois disso, agende um modelo aprovado.
                     </p>
-                    {(detail.tagIds.length > 0 || detail.temperature || detail.returnAt || detail.isDecisionMaker) && (
-                      <p className="mt-1 flex flex-wrap items-center gap-1">
-                        <TemperatureChip value={detail.temperature} />
-                        {detail.isDecisionMaker && (
-                          <span className="text-[10.5px] font-semibold px-1.5 py-px rounded-full bg-crm-violet/10 text-crm-violet border border-crm-violet/25">Decisor</span>
-                        )}
-                        {detail.returnAt && (
-                          <span
-                            className={`text-[10.5px] font-medium px-1.5 py-px rounded-full border ${
-                              detail.returnAt < todaySp() ? "bg-crm-amber/10 text-crm-amber border-crm-amber/30" : "bg-crm-sunken text-crm-dim border-crm-line"
-                            }`}
-                          >
-                            Retorno {brDay(detail.returnAt)}
-                          </span>
-                        )}
-                        <TagChips ids={detail.tagIds} max={4} />
-                      </p>
-                    )}
-                    {(detail.optedOutAt || detail.archivedAt || detail.endedAt || (detail.returnedAt && now - Date.parse(detail.returnedAt) < 7 * 86_400_000)) && (
-                      <p className="mt-1 flex flex-wrap gap-1.5">
-                        {detail.endedAt && (
-                          <span className="text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-crm-sunken text-crm-dim border border-crm-line">Encerrado</span>
-                        )}
-                        {!detail.endedAt && detail.returnedAt && now - Date.parse(detail.returnedAt) < 7 * 86_400_000 && (
-                          <span title="Escreveu de novo depois de encerrado" className="text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-crm-green/10 text-crm-green border border-crm-green/25">
-                            Voltou
-                          </span>
-                        )}
-                        {detail.optedOutAt && (
-                          <span className="text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-crm-red/10 text-crm-red border border-crm-red/25">Descadastrado</span>
-                        )}
-                        {detail.archivedAt && (
-                          <span className="text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-crm-sunken text-crm-dim border border-crm-line">Arquivado</span>
-                        )}
-                      </p>
-                    )}
-                  </div>
+                  )}
                 </div>
-                {mayAct && (
-                <button
-                  type="button"
-                  onClick={() => setAnalysisOpen(true)}
-                  aria-label="Resumo do lead"
-                  title="Resumo do lead: dados, cálculos e leitura da IA"
-                  className="shrink-0 text-[11.5px] font-semibold px-2.5 py-1 rounded-full border border-crm-violet/40 text-crm-violet hover:bg-crm-violet/[0.06]"
-                >
-                  Resumo
+              )}
+            </>
+          )}
+          {!caps.sendWhatsApp || !detail.phone || !whatsappConfigured ? null : windowOpen && !showTemplates ? (
+            <form onSubmit={sendText} className="space-y-2">
+              {replyingTo && <ReplyBar message={replyingTo} contactName={detail.name} onCancel={() => setReplyingTo(null)} />}
+              {pendingFiles.length > 0 && <PendingFiles files={pendingFiles} onRemove={(i) => setPendingFiles((cur) => cur.filter((_, j) => j !== i))} />}
+              {recording ? (
+                <VoiceRecorder sending={sending} onClose={() => setRecording(false)} onSend={(audio) => sendFile({ voice: audio })} />
+              ) : (
+                <textarea
+                  value={text}
+                  onChange={(e) => {
+                    setText(e.target.value);
+                    if (e.target.value.trim() && scheduleAt === null) showTyping();
+                  }}
+                  onPaste={(e) => {
+                    // A copied photo or print screen becomes an attachment, like WhatsApp Web. Text (even
+                    // from Excel or Word, which also put a picture in the clipboard) is pasted as text.
+                    const files = Array.from(e.clipboardData.files);
+                    if (files.length === 0 || e.clipboardData.getData("text/plain").trim()) return;
+                    e.preventDefault();
+                    void addFiles(files);
+                  }}
+                  onKeyDown={(e) => {
+                    // Enter sends, like WhatsApp Web; Shift+Enter breaks the line. Not while an
+                    // accent / IME composition is open, and not on a phone or tablet without a
+                    // mouse or touchpad (no Shift on a touch keyboard: its Enter keeps breaking
+                    // the line, and the Enviar button sends). A notebook with a touch screen
+                    // still has a touchpad, so Enter sends there.
+                    if (e.key === "Escape" && replyingTo) {
+                      setReplyingTo(null);
+                      return;
+                    }
+                    if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
+                    if (!e.ctrlKey && !e.metaKey && !window.matchMedia("(any-pointer: fine)").matches) return;
+                    e.preventDefault();
+                    // Taking over someone else's conversation stays a click on "Assumir e responder" — Enter points at it.
+                    if (attendedByOther) {
+                      setTakeoverHint(true);
+                      return;
+                    }
+                    if (!sending) void sendText();
+                  }}
+                  ref={composerRef}
+                  rows={2}
+                  placeholder={
+                    pendingFiles.length > 0
+                      ? "Legenda (opcional)"
+                      : "Escreva a resposta (Enter envia · Shift+Enter quebra a linha)"
+                  }
+                  aria-label="Mensagem"
+                  className={`${CRM_INPUT} resize-none overflow-y-auto`}
+                />
+              )}
+              {attendedByOther && (
+                <p className={`text-[11.5px] text-crm-amber ${takeoverHint ? "font-semibold" : ""}`} role={takeoverHint ? "alert" : undefined}>
+                  {detail.attendantName} está atendendo esta conversa.{" "}
+                  {takeoverHint ? "Para responder, clique em “Assumir e responder”: o Enter não assume a conversa de outra pessoa." : "Ao enviar, você assume o atendimento (fica no histórico)."}
+                </p>
+              )}
+              {!recording && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <EmojiButton onPick={insertEmoji} disabled={sending} />
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={sending}
+                    aria-label="Anexar foto, vídeo ou documento"
+                    title="Foto, vídeo (MP4) ou documento (PDF, Word, Excel, PowerPoint, TXT, CSV), até 4 MB cada. Também dá para colar (Ctrl+V) ou arrastar para a conversa."
+                    className={CRM_BTN_OUTLINE}
+                  >
+                    📎
+                  </button>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    multiple
+                    accept={CHAT_FILE_ACCEPT}
+                    className="hidden"
+                    aria-label="Escolher foto, vídeo ou documento"
+                    onChange={(e) => {
+                      const files = Array.from(e.target.files ?? []);
+                      e.target.value = "";
+                      void addFiles(files);
+                    }}
+                  />
+                  <QuickReplies quickReplies={quickReplies} onPick={(b) => setText((t) => (t ? `${t}\n${b}` : b))} onChange={onQuickRepliesChange} />
+                  <button
+                    type="button"
+                    onClick={() => setShowTemplates(true)}
+                    className={CRM_BTN_OUTLINE}
+                  >
+                    Enviar modelo
+                  </button>
+                  {scheduleAt === null && !detail.optedOutAt && (
+                    <button type="button" onClick={() => setScheduleAt(defaultScheduleValue())} className={CRM_BTN_OUTLINE}>
+                      Agendar
+                    </button>
+                  )}
+                  <span className="ml-auto flex items-center gap-2">
+                    {scheduleAt === null && pendingFiles.length === 0 && !text.trim() && canRecordVoice() && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActionError(null);
+                          setRecording(true);
+                        }}
+                        disabled={sending}
+                        aria-label="Gravar áudio"
+                        title="Gravar áudio (chega como mensagem de voz)"
+                        className={CRM_BTN_OUTLINE}
+                      >
+                        🎤
+                      </button>
+                    )}
+                    <button
+                      type="submit"
+                      disabled={sending || (!text.trim() && pendingFiles.length === 0)}
+                      className={CRM_BTN_PRIMARY}
+                    >
+                      {scheduleAt !== null ? (sending ? "Agendando..." : "Agendar envio") : sending ? "Enviando..." : attendedByOther ? "Assumir e responder" : "Enviar"}
+                    </button>
+                  </span>
+                </div>
+              )}
+            </form>
+          ) : (
+            <div className="space-y-2">
+              {!windowOpen && (
+                <p className="text-[12px] font-medium text-crm-amber">
+                  A janela de 24h está fechada: para falar com este contato, envie um modelo aprovado (cobrado por mensagem).
+                </p>
+              )}
+              <TemplatePicker
+                templatesConfigured={templatesConfigured}
+                actionLabel={scheduleAt !== null ? "Agendar modelo" : "Enviar modelo"}
+                onSend={async (t, params) => {
+                  if (await send({ kind: "template", name: t.name, language: t.language, params })) setShowTemplates(false);
+                }}
+              />
+              {scheduleAt === null && !detail.optedOutAt && (
+                <button type="button" onClick={() => setScheduleAt(defaultScheduleValue())} className="text-[12px] text-crm-dim hover:text-crm-text">
+                  Agendar o envio do modelo
                 </button>
-                )}
-                <button type="button" onClick={onClose} aria-label="Fechar painel" className="text-crm-dim hover:text-crm-text text-[20px] leading-none px-1">
+              )}
+              {windowOpen && (
+                <button type="button" onClick={() => setShowTemplates(false)} className="text-[12px] text-crm-dim hover:text-crm-text">
+                  ← Voltar para mensagem livre
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </>
+  );
+
+  if (!fromConversation) {
+    // Funnel, Contatos, Clientes…: the slide-over with tabs.
+    return frame(
+      <>
+        <header className="px-5 pt-3 pb-2.5 border-b border-crm-line space-y-2.5">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <span className="h-10 w-10 shrink-0 rounded-full bg-crm-navy text-white text-[13px] font-semibold flex items-center justify-center ring-2 ring-crm-silver/60">
+                {initials(detail.name)}
+              </span>
+              <div className="min-w-0">
+                <h2 className="text-[16px] font-semibold text-crm-text truncate">{detail.name}</h2>
+                <p className="text-[12px] text-crm-dim truncate">{contactLine}</p>
+                {infoChips(true) && <p className="mt-1 flex flex-wrap items-center gap-1">{infoChips(true)}</p>}
+                {statusBadges && <p className="mt-1 flex flex-wrap gap-1.5">{statusBadges}</p>}
+              </div>
+            </div>
+            {summaryButton}
+            <button type="button" onClick={onClose} aria-label="Fechar painel" className="text-crm-dim hover:text-crm-text text-[20px] leading-none px-1">
+              ×
+            </button>
+          </div>
+          {transferBox}
+          {endedBanner}
+          {dealCard(false)}
+          {dialogs}
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <div className={`${CRM_SEGMENT_TRACK} w-fit`} role="tablist">
+              {(["conversa", "negocio", "detalhes"] as const).map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === t}
+                  onClick={() => {
+                    setNewDealFromChat(false);
+                    setTab(t);
+                  }}
+                  className={crmSegment(tab === t)}
+                >
+                  {t === "conversa" ? "Conversa" : t === "negocio" ? "Negócio e tarefas" : "Detalhes e histórico"}
+                </button>
+              ))}
+            </div>
+            <div className="ml-auto flex flex-wrap items-center justify-end gap-2 text-[11.5px]">
+              {windowChip}
+              {nextTask ? (
+                <button type="button" onClick={() => setTab("negocio")} className="text-crm-dim hover:text-crm-text text-left">
+                  Próxima tarefa: <span className="text-crm-text">{nextTask.title}</span>{" "}
+                  <span className={TASK_STATE_TONE[taskState(nextTask.dueAt, nextTask.allDay, now)]}>· {taskDueLabel(nextTask.dueAt, nextTask.allDay, now)}</span>
+                </button>
+              ) : null}
+              <span className="text-crm-faint hidden 2xl:inline">Última interação: {detail.lastInteractionAt ? shortDate(detail.lastInteractionAt) : "nenhuma ainda"}</span>
+            </div>
+          </div>
+        </header>
+
+        {actionError && (
+          <div className={`mx-5 mt-3 ${CRM_ALERT}`} role="alert">
+            {actionError}
+          </div>
+        )}
+
+        {tab === "negocio" ? (
+          <CrmDealsTasksTab
+            detail={detail}
+            readOnly={!caps.editPipeline}
+            team={caps.assignAnyOwner ? team : team.filter((m) => m.id === currentUserId)}
+            currentUserId={currentUserId}
+            selectedDealId={deal?.id ?? null}
+            onSelectDeal={setDealPick}
+            now={now}
+            onOpenTask={onOpenTask}
+            startNewDeal={newDealFromChat}
+            canAuthorizeParallel={caps.assignAnyOwner}
+            onOpenProposal={onOpenProposal}
+            clients={onOpenClient && caps.viewClients ? { canCreate: caps.editClients, onOpen: onOpenClient } : undefined}
+            onReload={async () => {
+              await load();
+              onChanged();
+            }}
+          />
+        ) : tab === "conversa" && detail.conversationHidden ? (
+          <section aria-label="Conversa" className="flex-1 flex flex-col items-center justify-center gap-2 px-6 py-10 text-center">
+            <Mascot name="legacyDoubt" decorative className="h-24 w-auto" />
+            <p className="text-[13px] text-crm-dim max-w-sm">
+              A conversa de WhatsApp deste lead é de {detail.ownerName ?? "outra pessoa"} e fica fechada para você. Os dados, as oportunidades e o histórico comercial estão nas outras abas.
+            </p>
+          </section>
+        ) : tab === "conversa" ? (
+          <>
+            <section aria-label="Atendimento" className="border-b border-crm-line px-5 py-1.5 text-[12px]">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+                {attendanceText}
+                {attendanceActions}
+                {(() => {
+                  const group = tagGroups.find((g) => g.id === "atendimento");
+                  const mine = detail.tagIds.map((id) => tagById(id)).filter((t) => t && t.category === "atendimento");
+                  const free = (group?.tags ?? []).filter((t) => !detail.tagIds.includes(t.id));
+                  if (!group || (mine.length === 0 && !caps.editContacts)) return null;
+                  return (
+                    <span className="flex flex-wrap items-center gap-1.5" aria-label="Etiquetas de atendimento">
+                      {mine.map((t) => (
+                        <TagChip key={t!.id} tag={t!} small onRemove={caps.editContacts ? () => void attendanceTag("DELETE", t!.id) : undefined} />
+                      ))}
+                      {caps.editContacts && free.length > 0 && (
+                        <select
+                          value=""
+                          onChange={(e) => e.target.value && void attendanceTag("POST", e.target.value)}
+                          aria-label="Etiqueta de atendimento"
+                          className="rounded-full border border-dashed border-crm-line bg-transparent px-2 py-0.5 text-[11px] text-crm-dim max-w-[8rem]"
+                        >
+                          <option value="">+ Etiqueta</option>
+                          {free.map((t) => (
+                            <option key={t.id} value={t.id}>
+                              {t.label}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </span>
+                  );
+                })()}
+                <span className="ml-auto flex items-center gap-3">
+                  {caps.editPipeline && !detail.endedAt && (
+                    <button type="button" onClick={() => setEndOpen(true)} className={`${CRM_LINK_BTN} !text-[12px]`}>
+                      Encerrar atendimento
+                    </button>
+                  )}
+                  {onNewTask && caps.editPipeline && (
+                    <button type="button" onClick={() => onNewTask({ contactId: detail.id, contactName: detail.name })} className={`${CRM_LINK_BTN} !text-[12px]`}>
+                      + Tarefa
+                    </button>
+                  )}
+                  {caps.editPipeline && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNewDealFromChat(true);
+                        setTab("negocio");
+                      }}
+                      className={`${CRM_LINK_BTN} !text-[12px]`}
+                    >
+                      + Oportunidade
+                    </button>
+                  )}
+                </span>
+              </div>
+            </section>
+            {chat}
+          </>
+        ) : (
+          <div className="flex-1 overflow-y-auto px-5 py-4 space-y-6">
+            {files}
+            <CrmTagsEditor links={detail.tagLinks} endpoint={`/api/crm/contacts/${detail.id}/tags/`} canEdit={caps.editContacts} onChanged={reload} />
+            {record(false)}
+            {lgpd}
+            <ContactAdReferral referral={detail.adReferral} />
+            {notes}
+          </div>
+        )}
+      </>
+    );
+  }
+
+  // Conversas: the chat takes the room; everything else about the contact —
+  // atendimento, encerramento, etiquetas, funil, tarefas, dados, anexos e
+  // histórico — is in the side panel, opened by the icon in the header (Vitor,
+  // dez/2026). Beside the chat when there is room for both, over it otherwise.
+  const sideId = `crm-side-${detail.id}`;
+  const sections = [
+    { id: "atendimento", label: "Atendimento" },
+    { id: "encerramento", label: "Encerrar" },
+    { id: "etiquetas", label: "Etiquetas" },
+    { id: "funil", label: "Funil" },
+    { id: "tarefas", label: "Tarefas" },
+    { id: "dados", label: "Dados" },
+    { id: "historico", label: "Histórico" },
+  ];
+  const goTo = (id: string) => document.getElementById(`${sideId}-${id}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  const sideSection = "px-4 py-4 space-y-2.5 scroll-mt-2";
+
+  // The dialogs stay outside the @container: a size container is the containing block of fixed boxes.
+  return frame(
+    <>
+      {dialogs}
+      <div className="@container relative flex-1 min-h-0 flex">
+        <div className="@container flex-1 min-w-0 flex flex-col">
+          <header className="px-4 py-2.5 border-b border-crm-line flex items-center gap-2.5">
+            <div className="flex items-center gap-3 min-w-0 flex-1">
+              <span className="h-10 w-10 shrink-0 rounded-full bg-crm-navy text-white text-[13px] font-semibold flex items-center justify-center ring-2 ring-crm-silver/60">
+                {initials(detail.name)}
+              </span>
+              <div className="min-w-0">
+                <h2 className="text-[15px] font-semibold text-crm-text truncate">{detail.name}</h2>
+                <p className="text-[12px] text-crm-dim truncate">{contactLine}</p>
+              </div>
+            </div>
+            <span className="hidden @min-[34rem]:flex flex-wrap items-center justify-end gap-1.5 text-[11.5px]">
+              {statusBadges}
+              {windowChip}
+            </span>
+            <button
+              type="button"
+              onClick={() => toggleSide(!sideOpen)}
+              aria-label="Painel do contato"
+              aria-expanded={sideOpen}
+              aria-controls={sideId}
+              title="Painel do contato: atendimento, encerrar, etiquetas, funil, tarefas e dados"
+              className={`shrink-0 h-9 w-9 rounded-full border flex items-center justify-center transition-colors ${
+                sideOpen ? "bg-crm-ink text-crm-on-ink border-crm-ink" : "border-crm-line text-crm-dim hover:text-crm-text hover:border-crm-line-strong"
+              }`}
+            >
+              <svg viewBox="0 0 24 24" className="h-[18px] w-[18px]" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <rect x="3" y="4" width="18" height="16" rx="2.5" />
+                <path d="M15 4v16" />
+                <path d="M17.5 8.5h1M17.5 11.5h1M17.5 14.5h1" />
+              </svg>
+            </button>
+            <button type="button" onClick={onClose} aria-label="Fechar conversa" className="shrink-0 text-crm-dim hover:text-crm-text text-[20px] leading-none px-1">
+              ×
+            </button>
+          </header>
+          {(attendedByOther || !detail.attendantId) && !detail.conversationHidden && (
+            <p className="px-4 py-1.5 border-b border-crm-line text-[12px] flex flex-wrap items-center gap-x-2">
+              {attendanceText}
+              {caps.sendWhatsApp &&
+                (replying ? (
+                  <button type="button" disabled={busyAttendance} onClick={() => void attendance({ action: "assume" })} className={`${CRM_LINK_BTN} !text-[12px]`}>
+                    Assumir
+                  </button>
+                ) : (
+                  <button type="button" onClick={() => toggleSide(true, "atendimento")} className={`${CRM_LINK_BTN} !text-[12px]`}>
+                    Assumir ou transferir
+                  </button>
+                ))}
+            </p>
+          )}
+          {actionError && (
+            <div className={`mx-4 mt-3 ${CRM_ALERT}`} role="alert">
+              {actionError}
+            </div>
+          )}
+          {detail.conversationHidden ? (
+            <section aria-label="Conversa" className="flex-1 flex flex-col items-center justify-center gap-2 px-6 py-10 text-center">
+              <Mascot name="legacyDoubt" decorative className="h-24 w-auto" />
+              <p className="text-[13px] text-crm-dim max-w-sm">
+                A conversa de WhatsApp deste lead é de {detail.ownerName ?? "outra pessoa"} e fica fechada para você. Os dados e o histórico comercial estão no painel do contato.
+              </p>
+            </section>
+          ) : (
+            chat
+          )}
+        </div>
+        {sideOpen && (
+          <>
+            <div className="absolute inset-0 z-20 bg-black/25 @min-[46rem]:hidden" onClick={() => toggleSide(false)} aria-hidden="true" />
+            <section
+              id={sideId}
+              aria-label="Painel do contato"
+              className="absolute inset-y-0 right-0 z-30 w-full @min-[30rem]:max-w-[380px] flex flex-col bg-crm-raised border-l border-crm-line shadow-[var(--crm-shadow-lg)] @min-[46rem]:static @min-[46rem]:z-auto @min-[46rem]:w-[340px] @min-[46rem]:max-w-none @min-[46rem]:shrink-0 @min-[46rem]:shadow-none @min-[70rem]:w-[380px]"
+            >
+              <div className="flex items-center gap-2 px-4 pt-3 pb-2">
+                <h2 className="flex-1 text-[14px] font-semibold">Painel do contato</h2>
+                <button ref={sideCloseRef} type="button" onClick={() => toggleSide(false)} aria-label="Fechar painel do contato" className="text-crm-dim hover:text-crm-text text-[20px] leading-none px-1">
                   ×
                 </button>
               </div>
-              {analysisOpen && <CrmAnalysisDialog request={{ kind: "lead", contactId }} onClose={() => setAnalysisOpen(false)} />}
-              <CrmTransferBox
-                detail={detail}
-                currentUserId={currentUserId}
-                caps={baseCaps}
-                mayAct={mayAct}
-                team={team}
-                onChanged={() => {
-                  void load();
-                  onChanged();
-                }}
-              />
-              {detail.endedAt && (
-                <div role="status" aria-label="Atendimento encerrado" className="rounded-xl border border-crm-line bg-crm-sunken px-3 py-2 text-[12px] flex flex-wrap items-center gap-x-3 gap-y-1">
-                  <span className="min-w-0 flex-1">
-                    <strong className="font-semibold">Atendimento encerrado</strong> em {dateTime(detail.endedAt)}
-                    {detail.endedByName ? ` por ${detail.endedByName}` : ""} · {closeGroupLabel(detail.endedGroup)}
-                    {detail.endedReason ? ` · ${label(detail.endedGroup === "positivo" ? "won_reason" : "lost_reason", detail.endedReason)}` : ""}
-                    {detail.endedNote ? ` (${detail.endedNote})` : ""}
-                    <span className="block text-crm-dim">Fora de Contatos, do funil e de Conversas até escrever de novo.</span>
-                  </span>
-                  {caps.editPipeline && (
-                    <button type="button" onClick={() => void reopenContact()} className={`${CRM_LINK_BTN} !text-[12px]`}>
-                      Reabrir
-                    </button>
-                  )}
+              <nav aria-label="Seções do painel" className="flex flex-wrap gap-1 px-4 pb-2.5 border-b border-crm-line">
+                {sections.map((s) => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => goTo(s.id)}
+                    className="rounded-full border border-crm-line bg-crm-card px-2 py-0.5 text-[11.5px] text-crm-dim hover:text-crm-text hover:border-crm-line-strong"
+                  >
+                    {s.label}
+                  </button>
+                ))}
+              </nav>
+              {panelError && (
+                <div className={`mx-4 mt-3 ${CRM_ALERT}`} role="alert">
+                  {panelError}
                 </div>
               )}
-              {deal ? (
-                <div className="rounded-xl border border-crm-line bg-crm-sunken px-2.5 py-2 space-y-1.5">
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-                  <div className="flex items-center gap-2 min-w-[8rem] flex-1">
-                    <span className={`h-2.5 w-2.5 rounded-full shrink-0 ${stageDot(deal.stage)}`} aria-hidden="true" />
-                    {detail.deals.length > 1 ? (
-                      <select
-                        value={deal.id}
-                        onChange={(e) => setDealPick(e.target.value)}
-                        aria-label="Oportunidade"
-                        className="min-w-0 flex-1 bg-transparent text-[13px] font-semibold text-crm-text focus:outline-none truncate"
-                      >
-                        {detail.deals.map((d) => (
-                          <option key={d.id} value={d.id}>
-                            {d.title} · {stageLabel(d.stage)}
-                          </option>
-                        ))}
-                      </select>
-                    ) : (
-                      <span className="min-w-0 flex-1 text-[13px] font-semibold truncate">{deal.title}</span>
-                    )}
-                    <span className="text-[13px] font-semibold tabular-nums" title={deal.negotiatedCents !== null ? "Valor negociado" : "Valor estimado"}>
-                      {formatBRL(deal.negotiatedCents ?? deal.valueCents) || <span className="text-crm-faint font-normal">sem valor</span>}
+              <div className="flex-1 min-h-0 overflow-y-auto divide-y divide-crm-line">
+                <div className="px-4 py-4 space-y-3">
+                  <div className="flex items-start gap-3">
+                    <span className="h-12 w-12 shrink-0 rounded-full bg-crm-navy text-white text-[15px] font-semibold flex items-center justify-center ring-2 ring-crm-silver/60">
+                      {initials(detail.name)}
                     </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[15px] font-semibold break-words">{detail.name}</p>
+                      {detail.phone && <p className="text-[12.5px] text-crm-dim">{formatPhone(detail.phone)}</p>}
+                      {detail.email && <p className="text-[12.5px] text-crm-dim break-all">{detail.email}</p>}
+                      {detail.company && <p className="text-[12.5px] text-crm-dim">{detail.company}</p>}
+                    </div>
+                    {summaryButton}
                   </div>
-                    <label className="flex items-center gap-1.5">
-                      <span className={`${CRM_LABEL} hidden 2xl:inline`}>Etapa</span>
-                      <select
-                        value={deal.stage}
-                        onChange={async (e) => {
-                          const stage = e.target.value;
-                          if (stage === "perdido") return setLostPending(deal.id);
-                          if (needsStageDialog(deal, stage)) return setStagePending(stage);
-                          await patchDeal({ stage });
-                        }}
-                        aria-label="Etapa da oportunidade"
-                        title="Etapa da oportunidade"
-                        disabled={!caps.editPipeline}
-                        className={`${CRM_INPUT} !w-auto max-w-[11rem] !py-1 !text-[12.5px] disabled:opacity-70`}
-                      >
-                        {stages(deal.stage).map((s) => (
-                          <option key={s.id} value={s.id}>
-                            {s.label}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label className="flex items-center gap-1.5">
-                      <span className={`${CRM_LABEL} hidden 2xl:inline`}>Responsável</span>
-                      <select
-                        value={deal.ownerId ?? ""}
-                        onChange={(e) => void patchDeal({ ownerId: e.target.value || null })}
-                        aria-label="Responsável pela oportunidade"
-                        title="Responsável pela oportunidade"
-                        disabled={!caps.editPipeline}
-                        className={`${CRM_INPUT} !w-auto max-w-[11rem] !py-1 !text-[12.5px] disabled:opacity-70`}
-                      >
-                        <option value="">Sem responsável</option>
-                        {(caps.assignAnyOwner ? team : team.filter((m) => m.id === currentUserId || m.id === deal.ownerId)).map((m) => (
-                          <option key={m.id} value={m.id}>
-                            {m.name}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  </div>
-                  {(deal.service || deal.temperature !== detail.temperature || (deal.negotiatedCents !== null && deal.valueCents !== null)) && (
-                    <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px] text-crm-dim">
-                      {/* the deal's own temperature, when it differs from the contact's (shown above) */}
-                      {deal.temperature !== detail.temperature && <TemperatureChip value={deal.temperature} />}
-                      {deal.service && <span>{label("service", deal.service)}</span>}
-                      {deal.negotiatedCents !== null && deal.valueCents !== null && <span className="tabular-nums">estimado {formatBRL(deal.valueCents)}</span>}
+                  {(infoChips(false) || statusBadges) && (
+                    <p className="flex flex-wrap items-center gap-1">
+                      {infoChips(false)}
+                      {statusBadges}
                     </p>
                   )}
-                  {deal.stage === "ganho" && (
-                    <p className="text-[11.5px] text-crm-green">
-                      {WON_RESULTS.find((r) => r.id === deal.wonResult)?.label ?? "Venda realizada"}
-                      {deal.wonReason ? `: ${label("won_reason", deal.wonReason)}` : ""}
-                      {deal.wonNote ? ` · ${deal.wonNote}` : ""}
-                      {deal.closedByName ? <span className="text-crm-faint"> · encerrada por {deal.closedByName}</span> : null}
-                    </p>
-                  )}
-                  {deal.stage === "perdido" && deal.lostReason && (
-                    <p className={`text-[11.5px] ${deal.closeGroup === "futuro" ? "text-crm-amber" : "text-crm-red"}`}>
-                      {closeGroupLabel(deal.closeGroup)}: {label("lost_reason", deal.lostReason)}
-                      {deal.closeGroup === "futuro" && deal.returnOn ? ` · retomar em ${brDay(deal.returnOn)}` : ""}
-                      {deal.lostNote ? ` · ${deal.lostNote}` : ""}
-                      {deal.closedByName ? <span className="text-crm-faint"> · encerrada por {deal.closedByName}</span> : null}
-                    </p>
-                  )}
+                  <p className="text-[11.5px] text-crm-faint">Última interação: {detail.lastInteractionAt ? shortDate(detail.lastInteractionAt) : "nenhuma ainda"}</p>
+                  {transferBox}
                 </div>
-              ) : (
-                <div className="flex items-center justify-between gap-2 rounded-xl border border-dashed border-crm-line-strong px-3 py-2.5">
-                  <span className="text-[12.5px] text-crm-dim">Sem oportunidade no funil.</span>
-                  {caps.editPipeline && (
-                    <button type="button" onClick={() => setTab("negocio")} className={CRM_LINK_BTN}>
-                      + Criar oportunidade
-                    </button>
-                  )}
-                </div>
-              )}
-              {stagePending && deal && (
-                <CrmStageDialog
-                  deal={deal}
-                  stage={stagePending}
-                  canCustomize={caps.customize}
-                  endContact={forceEnd ? "force" : "ask"}
-                  onCancel={() => {
-                    setStagePending(null);
-                    setForceEnd(false);
-                  }}
-                  onConfirm={async (fields) => {
-                    const stage = stagePending;
-                    setStagePending(null);
-                    setForceEnd(false);
-                    if ((await patchDeal({ stage, ...fields })) && stage === "ganho") onWon?.(deal.title);
-                  }}
-                />
-              )}
-              {lostPending && deal && (
-                <CrmLostDialog
-                  dealTitle={deal.title}
-                  reopening={deal.stage === "ganho"}
-                  initialGroup={lostGroup}
-                  endContact={forceEnd ? "force" : "ask"}
-                  onCancel={() => {
-                    setLostPending(null);
-                    setForceEnd(false);
-                    setLostGroup(undefined);
-                  }}
-                  onConfirm={async (fields) => {
-                    setLostPending(null);
-                    setForceEnd(false);
-                    setLostGroup(undefined);
-                    await patchDeal({ stage: "perdido", ...fields });
-                  }}
-                />
-              )}
-              {endOpen && (
-                <CrmEndDialog
-                  contactName={detail.name}
-                  hasOpenDeal={Boolean(openDeal)}
-                  onCancel={() => setEndOpen(false)}
-                  onEnd={endContact}
-                  onPick={(group) => {
-                    setEndOpen(false);
-                    if (!openDeal) return;
-                    setDealPick(openDeal.id);
-                    setForceEnd(true);
-                    if (group === "positivo") setStagePending("ganho");
-                    else {
-                      setLostGroup(group);
-                      setLostPending(openDeal.id);
-                    }
-                  }}
-                />
-              )}
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-                <div className={`${CRM_SEGMENT_TRACK} w-fit`} role="tablist">
-                  {(["conversa", "negocio", "detalhes"] as const).map((t) => (
-                    <button
-                      key={t}
-                      type="button"
-                      role="tab"
-                      aria-selected={tab === t}
-                      onClick={() => {
-                        setNewDealFromChat(false);
-                        setTab(t);
-                      }}
-                      className={crmSegment(tab === t)}
-                    >
-                      {t === "conversa" ? "Conversa" : t === "negocio" ? (fromConversation ? "Tarefas" : "Negócio e tarefas") : "Detalhes e histórico"}
-                    </button>
-                  ))}
-                </div>
-                <div className="ml-auto flex flex-wrap items-center justify-end gap-2 text-[11.5px]">
-                  {win ? (
-                    <span className="px-2.5 py-1 rounded-full bg-crm-green/10 text-crm-green border border-crm-green/25 font-medium">Janela de 24h: {win}</span>
-                  ) : (
-                    <span className="px-2.5 py-1 rounded-full bg-crm-sunken text-crm-dim border border-crm-line">Janela de 24h fechada</span>
-                  )}
-                  {nextTask ? (
-                    <button type="button" onClick={() => setTab("negocio")} className="text-crm-dim hover:text-crm-text text-left">
-                      Próxima tarefa: <span className="text-crm-text">{nextTask.title}</span>{" "}
-                      <span className={TASK_STATE_TONE[taskState(nextTask.dueAt, nextTask.allDay, now)]}>· {taskDueLabel(nextTask.dueAt, nextTask.allDay, now)}</span>
-                    </button>
-                  ) : null}
-                  <span className="text-crm-faint hidden 2xl:inline">
-                    Última interação: {detail.lastInteractionAt ? shortDate(detail.lastInteractionAt) : "nenhuma ainda"}
-                  </span>
-                </div>
-              </div>
-            </header>
 
-            {actionError && (
-              <div className={`mx-5 mt-3 ${CRM_ALERT}`} role="alert">
-                {actionError}
-              </div>
-            )}
+                <section id={`${sideId}-atendimento`} aria-label="Atendimento" className={`${sideSection} text-[12px]`}>
+                  <h3 className={CRM_LABEL}>Atendimento</h3>
+                  <p>{attendanceText}</p>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-2">{attendanceActions}</div>
+                  <p className="text-[11.5px]">{windowChip}</p>
+                </section>
 
-            {tab === "negocio" ? (
-              <CrmDealsTasksTab
-                detail={detail}
-                readOnly={!caps.editPipeline}
-                team={caps.assignAnyOwner ? team : team.filter((m) => m.id === currentUserId)}
-                currentUserId={currentUserId}
-                selectedDealId={deal?.id ?? null}
-                onSelectDeal={setDealPick}
-                now={now}
-                onOpenTask={onOpenTask}
-                startNewDeal={newDealFromChat}
-                tasksOnly={fromConversation}
-                canAuthorizeParallel={caps.assignAnyOwner}
-                onOpenProposal={onOpenProposal}
-                clients={onOpenClient && caps.viewClients ? { canCreate: caps.editClients, onOpen: onOpenClient } : undefined}
-                onReload={async () => {
-                  await load();
-                  onChanged();
-                }}
-              />
-            ) : tab === "conversa" && detail.conversationHidden ? (
-              <section aria-label="Conversa" className="flex-1 flex flex-col items-center justify-center gap-2 px-6 py-10 text-center">
-                <Mascot name="legacyDoubt" decorative className="h-24 w-auto" />
-                <p className="text-[13px] text-crm-dim max-w-sm">
-                  A conversa de WhatsApp deste lead é de {detail.ownerName ?? "outra pessoa"} e fica fechada para você. Os dados, as oportunidades e o histórico comercial estão nas outras abas.
-                </p>
-              </section>
-            ) : tab === "conversa" ? (
-              <>
-                <section aria-label="Atendimento" className="border-b border-crm-line px-5 py-1.5 text-[12px]">
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
-                    <span className={attendedByOther ? "text-crm-amber font-medium" : "text-crm-dim"}>
-                      {!detail.attendantId
-                        ? "Ninguém está atendendo."
-                        : `${detail.attendantId === currentUserId ? "Você está atendendo" : `${detail.attendantName} está atendendo`}${
-                            detail.attendantSince ? ` desde ${dateTime(detail.attendantSince)}` : ""
-                          }.`}
-                    </span>
-                    {caps.sendWhatsApp && detail.attendantId !== currentUserId && (
-                      <button type="button" disabled={busyAttendance} onClick={() => void attendance({ action: "assume" })} className={`${CRM_LINK_BTN} !text-[12px]`}>
-                        Assumir
-                      </button>
-                    )}
-                    {caps.sendWhatsApp && (detail.attendantId === currentUserId || !detail.attendantId || caps.assignAnyOwner) && (
-                      <select
-                        value=""
-                        disabled={busyAttendance}
-                        onChange={(e) => e.target.value && void attendance({ action: "transfer", toUserId: e.target.value })}
-                        aria-label="Transferir atendimento"
-                        className="rounded-full border border-crm-line bg-crm-card px-2 py-0.5 text-[12px] text-crm-dim max-w-[9.5rem]"
-                      >
-                        <option value="">Transferir para…</option>
-                        {team
-                          .filter((m) => m.id !== detail.attendantId)
-                          .map((m) => (
-                            <option key={m.id} value={m.id}>
-                              {m.name}
-                            </option>
-                          ))}
-                      </select>
-                    )}
-                    {caps.sendWhatsApp && detail.attendantId && (detail.attendantId === currentUserId || caps.assignAnyOwner) && (
-                      <button
-                        type="button"
-                        disabled={busyAttendance}
-                        onClick={() => void attendance({ action: "end" })}
-                        title="Deixa a conversa sem ninguém atendendo (continua nas listas)"
-                        className="text-[12px] text-crm-dim hover:text-crm-text"
-                      >
-                        Liberar
-                      </button>
-                    )}
-                    {(() => {
-                      const group = tagGroups.find((g) => g.id === "atendimento");
-                      const mine = detail.tagIds.map((id) => tagById(id)).filter((t) => t && t.category === "atendimento");
-                      const free = (group?.tags ?? []).filter((t) => !detail.tagIds.includes(t.id));
-                      if (!group || (mine.length === 0 && !caps.editContacts)) return null;
-                      return (
-                        <span className="flex flex-wrap items-center gap-1.5" aria-label="Etiquetas de atendimento">
-                          {mine.map((t) => (
-                            <TagChip key={t!.id} tag={t!} small onRemove={caps.editContacts ? () => void attendanceTag("DELETE", t!.id) : undefined} />
-                          ))}
-                          {caps.editContacts && free.length > 0 && (
-                            <select
-                              value=""
-                              onChange={(e) => e.target.value && void attendanceTag("POST", e.target.value)}
-                              aria-label="Etiqueta de atendimento"
-                              className="rounded-full border border-dashed border-crm-line bg-transparent px-2 py-0.5 text-[11px] text-crm-dim max-w-[8rem]"
-                            >
-                              <option value="">+ Etiqueta</option>
-                              {free.map((t) => (
-                                <option key={t.id} value={t.id}>
-                                  {t.label}
-                                </option>
-                              ))}
-                            </select>
-                          )}
-                        </span>
-                      );
-                    })()}
-                    <span className="ml-auto flex items-center gap-3">
-                      {caps.editPipeline && !detail.endedAt && (
-                        <button type="button" onClick={() => setEndOpen(true)} className={`${CRM_LINK_BTN} !text-[12px]`}>
+                <section id={`${sideId}-encerramento`} aria-label="Encerramento" className={sideSection}>
+                  <h3 className={CRM_LABEL}>Encerrar atendimento (tabulação)</h3>
+                  {endedBanner ??
+                    (caps.editPipeline ? (
+                      <>
+                        <p className="text-[12px] text-crm-dim">
+                          Registra como terminou e tira o contato das listas até ele escrever de novo.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => setEndOpen(true)}
+                          className={`${CRM_BTN_OUTLINE} !text-[12.5px] !font-semibold !text-crm-text hover:!border-crm-red/40 hover:!text-crm-red`}
+                        >
                           Encerrar atendimento
                         </button>
-                      )}
-                      {onNewTask && caps.editPipeline && (
-                        <button type="button" onClick={() => onNewTask({ contactId: detail.id, contactName: detail.name })} className={`${CRM_LINK_BTN} !text-[12px]`}>
-                          + Tarefa
-                        </button>
-                      )}
-                      {caps.editPipeline && !fromConversation && (
+                      </>
+                    ) : (
+                      <p className="text-[12px] text-crm-dim">Seu perfil não encerra atendimentos.</p>
+                    ))}
+                </section>
+
+                <div id={`${sideId}-etiquetas`} className={sideSection}>
+                  <CrmTagsEditor links={detail.tagLinks} endpoint={`/api/crm/contacts/${detail.id}/tags/`} canEdit={caps.editContacts} onChanged={reload} firstGroup="atendimento" />
+                </div>
+
+                <section id={`${sideId}-funil`} aria-label="Oportunidade no funil" className={sideSection}>
+                  <h3 className={CRM_LABEL}>Oportunidade no funil</h3>
+                  {dealCard(true)}
+                </section>
+
+                <div id={`${sideId}-tarefas`} className={sideSection}>
+                  <CrmDealsTasksTab
+                    detail={detail}
+                    readOnly={!caps.editPipeline}
+                    team={caps.assignAnyOwner ? team : team.filter((m) => m.id === currentUserId)}
+                    currentUserId={currentUserId}
+                    selectedDealId={deal?.id ?? null}
+                    onSelectDeal={setDealPick}
+                    now={now}
+                    onOpenTask={onOpenTask}
+                    tasksOnly
+                    bare
+                    tasksAction={
+                      onNewTask && caps.editPipeline ? (
                         <button
                           type="button"
-                          onClick={() => {
-                            setNewDealFromChat(true);
-                            setTab("negocio");
-                          }}
+                          onClick={() => onNewTask({ contactId: detail.id, contactName: detail.name })}
+                          title="Formulário completo: descrição, prioridade, lembrete"
                           className={`${CRM_LINK_BTN} !text-[12px]`}
                         >
-                          + Oportunidade
+                          + Tarefa
                         </button>
-                      )}
-                    </span>
-                  </div>
-                </section>
-                <div
-                  ref={messagesRef}
-                  className="relative flex-1 overflow-y-auto bg-crm-sunken px-5 py-4 space-y-2.5"
-                  onDragOver={(e) => {
-                    if (!canSendHere || !windowOpen || !e.dataTransfer.types.includes("Files")) return;
-                    e.preventDefault();
-                    setDragging(true);
-                  }}
-                  onDragLeave={(e) => {
-                    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false);
-                  }}
-                  onDrop={(e) => {
-                    if (!canSendHere || !windowOpen) return;
-                    e.preventDefault();
-                    setDragging(false);
-                    void addFiles(Array.from(e.dataTransfer.files));
-                  }}
-                >
-                  {dragging && (
-                    <div className="pointer-events-none sticky top-0 z-10 -mx-5 -mt-4 mb-2 flex h-24 items-center justify-center border-2 border-dashed border-crm-accent bg-crm-raised/90 text-[13px] font-semibold text-crm-accent">
-                      Solte aqui para enviar no WhatsApp
-                    </div>
-                  )}
-                  {detail.messages.length === 0 ? (
-                    <div className="h-full flex flex-col items-center justify-center text-center gap-3 py-6">
-                      <Mascot name="legacyDoubt" decorative className="h-32 w-auto" />
-                      <p className="text-[12.5px] text-crm-dim max-w-xs">
-                        Nenhuma mensagem ainda. O primeiro contato precisa ser um modelo aprovado: use &quot;Enviar modelo&quot; abaixo.
-                      </p>
-                    </div>
-                  ) : (
-                    detail.messages.map((m) => (
-                      <MessageBubble
-                        key={m.id}
-                        message={m}
-                        contactName={detail.name}
-                        highlighted={highlightId === m.id}
-                        onJump={jumpTo}
-                        actions={
-                          canSendHere && windowOpen
-                            ? {
-                                onReply: (msg) => {
-                                  setReplyingTo(msg);
-                                  setShowTemplates(false);
-                                  composerRef.current?.focus();
-                                },
-                                onReact: (msg, emoji) => void react(msg, emoji),
-                              }
-                            : null
-                        }
-                      />
-                    ))
-                  )}
-                </div>
-                <div className="border-t border-crm-line px-5 py-2.5 space-y-2">
-                  {!caps.sendWhatsApp ? (
-                    <p className="text-[12px] text-crm-dim">Seu perfil acompanha as conversas, mas não envia mensagens pelo CRM.</p>
-                  ) : !detail.phone ? (
-                    <p className="text-[12px] text-crm-dim">
-                      Este contato não tem WhatsApp cadastrado. Adicione o número em <strong>Detalhes e histórico</strong> para conversar por aqui.
-                    </p>
-                  ) : !whatsappConfigured ? (
-                    <p className="text-[12px] text-crm-dim">O WhatsApp ainda não está conectado — enviar mensagens começa quando o número for ligado ao CRM.</p>
-                  ) : null}
-                  {caps.sendWhatsApp && detail.phone && whatsappConfigured && (
-                    <>
-                      <CrmScheduledMessages
-                        contactId={detail.id}
-                        refreshKey={`${scheduledVersion}:${detail.messages.length}:${detail.messages.at(-1)?.status ?? ""}`}
-                        canCancel={caps.sendWhatsApp}
-                        onChanged={() => void load()}
-                      />
-                      {scheduleAt !== null && (
-                        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-crm-line bg-crm-sunken px-3 py-2">
-                          <label htmlFor="crm-schedule-at" className="text-[12px] font-medium text-crm-text">
-                            Enviar em
-                          </label>
-                          <input
-                            id="crm-schedule-at"
-                            type="datetime-local"
-                            value={scheduleAt}
-                            onChange={(e) => setScheduleAt(e.target.value)}
-                            aria-label="Data e hora do envio"
-                            className={`${CRM_INPUT} w-auto max-w-full`}
-                          />
-                          <button type="button" onClick={() => setScheduleAt(null)} className="text-[12px] text-crm-dim hover:text-crm-text">
-                            Não agendar
-                          </button>
-                          {windowOpen && !showTemplates && scheduleAt && detail.lastInboundAt && Date.parse(scheduleAt) > Date.parse(detail.lastInboundAt) + 86_400_000 && (
-                            <p className="basis-full text-[11.5px] text-crm-amber">
-                              A janela de 24h fecha em {dateTime(new Date(Date.parse(detail.lastInboundAt) + 86_400_000).toISOString())}: se o contato não
-                              escrever de novo até lá, a mensagem livre não sai. Para depois disso, agende um modelo aprovado.
-                            </p>
-                          )}
-                        </div>
-                      )}
-                    </>
-                  )}
-                  {!caps.sendWhatsApp || !detail.phone || !whatsappConfigured ? null : windowOpen && !showTemplates ? (
-                    <form onSubmit={sendText} className="space-y-2">
-                      {replyingTo && <ReplyBar message={replyingTo} contactName={detail.name} onCancel={() => setReplyingTo(null)} />}
-                      {pendingFiles.length > 0 && <PendingFiles files={pendingFiles} onRemove={(i) => setPendingFiles((cur) => cur.filter((_, j) => j !== i))} />}
-                      {recording ? (
-                        <VoiceRecorder sending={sending} onClose={() => setRecording(false)} onSend={(audio) => sendFile({ voice: audio })} />
-                      ) : (
-                        <textarea
-                          value={text}
-                          onChange={(e) => {
-                            setText(e.target.value);
-                            if (e.target.value.trim() && scheduleAt === null) showTyping();
-                          }}
-                          onPaste={(e) => {
-                            // A copied photo or print screen becomes an attachment, like WhatsApp Web. Text (even
-                            // from Excel or Word, which also put a picture in the clipboard) is pasted as text.
-                            const files = Array.from(e.clipboardData.files);
-                            if (files.length === 0 || e.clipboardData.getData("text/plain").trim()) return;
-                            e.preventDefault();
-                            void addFiles(files);
-                          }}
-                          onKeyDown={(e) => {
-                            // Enter sends, like WhatsApp Web; Shift+Enter breaks the line. Not while an
-                            // accent / IME composition is open, and not on a phone or tablet without a
-                            // mouse or touchpad (no Shift on a touch keyboard: its Enter keeps breaking
-                            // the line, and the Enviar button sends). A notebook with a touch screen
-                            // still has a touchpad, so Enter sends there.
-                            if (e.key === "Escape" && replyingTo) {
-                              setReplyingTo(null);
-                              return;
-                            }
-                            if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
-                            if (!e.ctrlKey && !e.metaKey && !window.matchMedia("(any-pointer: fine)").matches) return;
-                            e.preventDefault();
-                            // Taking over someone else's conversation stays a click on "Assumir e responder" — Enter points at it.
-                            if (attendedByOther) {
-                              setTakeoverHint(true);
-                              return;
-                            }
-                            if (!sending) void sendText();
-                          }}
-                          ref={composerRef}
-                          rows={2}
-                          placeholder={
-                            pendingFiles.length > 0
-                              ? "Legenda (opcional)"
-                              : "Escreva a resposta (Enter envia · Shift+Enter quebra a linha)"
-                          }
-                          aria-label="Mensagem"
-                          className={`${CRM_INPUT} resize-none overflow-y-auto`}
-                        />
-                      )}
-                      {attendedByOther && (
-                        <p className={`text-[11.5px] text-crm-amber ${takeoverHint ? "font-semibold" : ""}`} role={takeoverHint ? "alert" : undefined}>
-                          {detail.attendantName} está atendendo esta conversa.{" "}
-                          {takeoverHint ? "Para responder, clique em “Assumir e responder”: o Enter não assume a conversa de outra pessoa." : "Ao enviar, você assume o atendimento (fica no histórico)."}
-                        </p>
-                      )}
-                      {!recording && (
-                        <div className="flex flex-wrap items-center gap-2">
-                          <EmojiButton onPick={insertEmoji} disabled={sending} />
-                          <button
-                            type="button"
-                            onClick={() => fileInputRef.current?.click()}
-                            disabled={sending}
-                            aria-label="Anexar foto, vídeo ou documento"
-                            title="Foto, vídeo (MP4) ou documento (PDF, Word, Excel, PowerPoint, TXT, CSV), até 4 MB cada. Também dá para colar (Ctrl+V) ou arrastar para a conversa."
-                            className={CRM_BTN_OUTLINE}
-                          >
-                            📎
-                          </button>
-                          <input
-                            ref={fileInputRef}
-                            type="file"
-                            multiple
-                            accept={CHAT_FILE_ACCEPT}
-                            className="hidden"
-                            aria-label="Escolher foto, vídeo ou documento"
-                            onChange={(e) => {
-                              const files = Array.from(e.target.files ?? []);
-                              e.target.value = "";
-                              void addFiles(files);
-                            }}
-                          />
-                          <QuickReplies quickReplies={quickReplies} onPick={(b) => setText((t) => (t ? `${t}\n${b}` : b))} onChange={onQuickRepliesChange} />
-                          <button
-                            type="button"
-                            onClick={() => setShowTemplates(true)}
-                            className={CRM_BTN_OUTLINE}
-                          >
-                            Enviar modelo
-                          </button>
-                          {scheduleAt === null && !detail.optedOutAt && (
-                            <button type="button" onClick={() => setScheduleAt(defaultScheduleValue())} className={CRM_BTN_OUTLINE}>
-                              Agendar
-                            </button>
-                          )}
-                          <span className="ml-auto flex items-center gap-2">
-                            {scheduleAt === null && pendingFiles.length === 0 && !text.trim() && canRecordVoice() && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setActionError(null);
-                                  setRecording(true);
-                                }}
-                                disabled={sending}
-                                aria-label="Gravar áudio"
-                                title="Gravar áudio (chega como mensagem de voz)"
-                                className={CRM_BTN_OUTLINE}
-                              >
-                                🎤
-                              </button>
-                            )}
-                            <button
-                              type="submit"
-                              disabled={sending || (!text.trim() && pendingFiles.length === 0)}
-                              className={CRM_BTN_PRIMARY}
-                            >
-                              {scheduleAt !== null ? (sending ? "Agendando..." : "Agendar envio") : sending ? "Enviando..." : attendedByOther ? "Assumir e responder" : "Enviar"}
-                            </button>
-                          </span>
-                        </div>
-                      )}
-                    </form>
-                  ) : (
-                    <div className="space-y-2">
-                      {!windowOpen && (
-                        <p className="text-[12px] font-medium text-crm-amber">
-                          A janela de 24h está fechada: para falar com este contato, envie um modelo aprovado (cobrado por mensagem).
-                        </p>
-                      )}
-                      <TemplatePicker
-                        templatesConfigured={templatesConfigured}
-                        actionLabel={scheduleAt !== null ? "Agendar modelo" : "Enviar modelo"}
-                        onSend={async (t, params) => {
-                          if (await send({ kind: "template", name: t.name, language: t.language, params })) setShowTemplates(false);
-                        }}
-                      />
-                      {scheduleAt === null && !detail.optedOutAt && (
-                        <button type="button" onClick={() => setScheduleAt(defaultScheduleValue())} className="text-[12px] text-crm-dim hover:text-crm-text">
-                          Agendar o envio do modelo
-                        </button>
-                      )}
-                      {windowOpen && (
-                        <button type="button" onClick={() => setShowTemplates(false)} className="text-[12px] text-crm-dim hover:text-crm-text">
-                          ← Voltar para mensagem livre
-                        </button>
-                      )}
-                    </div>
-                  )}
-                </div>
-              </>
-            ) : (
-              <div className="flex-1 overflow-y-auto px-5 py-4 space-y-6">
-                <CrmFiles
-                  target={{ contactId: detail.id }}
-                  canEdit={caps.editContacts}
-                  onSendWhatsApp={
-                    caps.sendWhatsApp && detail.phone && whatsappConfigured && windowOpen
-                      ? async (fileId) => ((await sendFile({ fileId })) ? null : "Não foi possível enviar. Veja o aviso na conversa.")
-                      : undefined
-                  }
-                />
-                <CrmTagsEditor
-                  links={detail.tagLinks}
-                  endpoint={`/api/crm/contacts/${detail.id}/tags/`}
-                  canEdit={caps.editContacts}
-                  onChanged={() => {
-                    void load();
-                    onChanged();
-                  }}
-                />
-                {fields && (
-                  // Without "editar contatos" (or on someone else's lead, for a Comercial) the data is shown, not editable.
-                  <fieldset disabled={!caps.editContacts} aria-label="Dados do contato" className="space-y-2 min-w-0 border-0 p-0 m-0 disabled:[&_input]:opacity-75 disabled:[&_select]:opacity-75">
-                    <h3 className={CRM_LABEL}>Dados do contato</h3>
-                    <input value={fields.name} onChange={(e) => edit({ name: e.target.value })} aria-label="Nome" placeholder="Nome" className={CRM_INPUT} />
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      <input value={fields.phone} onChange={(e) => edit({ phone: e.target.value })} inputMode="tel" aria-label="WhatsApp" placeholder="WhatsApp" className={CRM_INPUT} />
-                      <input value={fields.email} onChange={(e) => edit({ email: e.target.value })} type="email" aria-label="E-mail" placeholder="E-mail" className={CRM_INPUT} />
-                      <CrmCompanyField value={fields.company} onChange={(v) => edit({ company: v })} ariaLabel="Empresa" placeholder="Empresa" />
-                      <input value={fields.jobTitle} onChange={(e) => edit({ jobTitle: e.target.value })} aria-label="Cargo" placeholder="Cargo" className={CRM_INPUT} />
-                      <SegmentSelect value={fields.segment} onChange={(v) => edit({ segment: v })} className={CRM_INPUT} emptyLabel={detail.companyId ? "Segmento (da empresa)" : "Sem segmento"} />
-                      <input value={fields.city} onChange={(e) => edit({ city: e.target.value })} aria-label="Cidade" placeholder={detail.companyId ? "Cidade (da empresa)" : "Cidade"} className={CRM_INPUT} />
-                      <select value={fields.source} onChange={(e) => edit({ source: e.target.value })} aria-label="Origem" className={CRM_INPUT}>
-                        {options("source", detail.source).map((s) => (
-                          <option key={s.id} value={s.id}>
-                            {s.label}
-                          </option>
-                        ))}
-                      </select>
-                      <input value={fields.referredBy} onChange={(e) => edit({ referredBy: e.target.value })} aria-label="Indicado por" placeholder="Indicado por (ex.: Carlos, BNI)" className={CRM_INPUT} />
-                      <TemperatureSelect value={fields.temperature} onChange={(v) => edit({ temperature: v })} className={CRM_INPUT} />
-                      <ServiceSelect
-                        value={fields.serviceInterest}
-                        onChange={(v) => edit({ serviceInterest: v })}
-                        label="Serviço de interesse"
-                        emptyLabel="Serviço de interesse"
-                        className={CRM_INPUT}
-                      />
-                      <label className="block">
-                        <span className={CRM_LABEL}>Retorno previsto</span>
-                        <input type="date" value={fields.returnAt} onChange={(e) => edit({ returnAt: e.target.value })} aria-label="Retorno previsto" className={`${CRM_INPUT} mt-1`} />
-                      </label>
-                      <label className="flex items-center gap-2 self-end pb-2 text-[13px] text-crm-text">
-                        <input
-                          type="checkbox"
-                          checked={fields.isDecisionMaker}
-                          onChange={(e) => edit({ isDecisionMaker: e.target.checked })}
-                          className="h-4 w-4 accent-[var(--crm-accent)]"
-                        />
-                        Decisor na empresa
-                      </label>
-                      <input value={fields.altPhone} onChange={(e) => edit({ altPhone: e.target.value })} inputMode="tel" aria-label="Outro telefone" placeholder="Outro telefone (fixo, recado)" className={CRM_INPUT} />
-                      <select value={fields.potential} onChange={(e) => edit({ potential: e.target.value })} aria-label="Potencial comercial" className={CRM_INPUT}>
-                        <option value="">Potencial comercial</option>
-                        {CRM_POTENTIALS.map((p) => (
-                          <option key={p.id} value={p.id}>
-                            Potencial {p.label.toLowerCase()}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <textarea
-                      value={fields.need}
-                      onChange={(e) => edit({ need: e.target.value })}
-                      rows={2}
-                      aria-label="Necessidade identificada"
-                      placeholder="Necessidade identificada (o que o lead precisa resolver)"
-                      className={`${CRM_INPUT} resize-y`}
-                    />
-                    {detail.companyId && <p className="text-[11.5px] text-crm-faint">Segmento e cidade ficam na empresa e valem para todos os contatos dela.</p>}
-                    <button
-                      type="button"
-                      disabled={!form}
-                      onClick={async () => {
-                        if (form && (await patch(form))) setForm(null);
-                      }}
-                      className={CRM_LINK_BTN}
-                    >
-                      Salvar dados
-                    </button>
-                  </fieldset>
-                )}
-
-                {fields && (
-                  <fieldset disabled={!caps.editContacts} aria-label="Consentimento e situação" className="space-y-2 min-w-0 border-0 p-0 m-0">
-                    <h3 className={CRM_LABEL}>Consentimento e situação</h3>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      <select
-                        value={detail.consentStatus}
-                        onChange={(e) => void patch({ consentStatus: e.target.value })}
-                        aria-label="Consentimento"
-                        className={CRM_INPUT}
-                      >
-                        {CRM_CONSENT.map((c) => (
-                          <option key={c.id} value={c.id}>
-                            {c.label}
-                          </option>
-                        ))}
-                      </select>
-                      <input
-                        value={fields.consentSource}
-                        onChange={(e) => edit({ consentSource: e.target.value })}
-                        aria-label="Como aceitou ser contatado"
-                        placeholder="Como aceitou (ex.: formulário do site)"
-                        className={CRM_INPUT}
-                      />
-                    </div>
-                    {detail.consentAt && detail.consentStatus === "sim" && (
-                      <p className="text-[11.5px] text-crm-faint">Registrado em {shortDate(detail.consentAt)}.</p>
-                    )}
-                    <div className="flex flex-wrap items-center gap-2 pt-1">
-                      {detail.optedOutAt ? (
-                        <>
-                          <span className="text-[12px] text-crm-red">Descadastrado em {shortDate(detail.optedOutAt)}: não recebe campanhas.</span>
-                          <button type="button" onClick={() => void patch({ optedOut: false })} className={CRM_BTN_OUTLINE}>
-                            Remover descadastro
-                          </button>
-                        </>
-                      ) : (
-                        <button type="button" onClick={() => void patch({ optedOut: true })} className={CRM_BTN_OUTLINE}>
-                          Marcar descadastro
-                        </button>
-                      )}
-                      {!caps.archiveContacts ? null : detail.archivedAt ? (
-                        <button type="button" onClick={() => void patch({ archived: false })} className={CRM_BTN_OUTLINE}>
-                          Restaurar contato
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            if (window.confirm(`Arquivar ${detail.name}? Ele sai do funil, mas nada é apagado e dá para restaurar em Contatos → Arquivados.`)) {
-                              if (await patch({ archived: true })) onClose();
-                            }
-                          }}
-                          className={`${CRM_BTN_OUTLINE} hover:!text-crm-red hover:!border-crm-red/40`}
-                        >
-                          Arquivar contato
-                        </button>
-                      )}
-                    </div>
-                  </fieldset>
-                )}
-
-                {caps.manageTeam && (
-                  <CrmLgpdBox
-                    contactId={detail.id}
-                    anonymizedAt={detail.anonymizedAt}
-                    onAnonymized={() => {
-                      void load();
+                      ) : undefined
+                    }
+                    onReload={async () => {
+                      await load();
                       onChanged();
                     }}
                   />
-                )}
+                </div>
 
+                <div id={`${sideId}-dados`} className={`${sideSection} !space-y-6`}>
+                  {record(true)}
+                </div>
+                <div className={sideSection}>{files}</div>
+                {lgpd && <div className={sideSection}>{lgpd}</div>}
                 {detail.adReferral && (
-                  <section className="space-y-1">
-                    <h3 className={CRM_LABEL}>Veio de um anúncio</h3>
-                    {detail.adReferral.headline && <p className="text-[13px] text-crm-text">{detail.adReferral.headline}</p>}
-                    <p className="text-[12px] text-crm-dim">
-                      {detail.adReferral.sourceId ? `ID do anúncio: ${detail.adReferral.sourceId}` : "ID do anúncio não informado"}
-                      {detail.adReferral.sourceUrl && /^https?:\/\//i.test(detail.adReferral.sourceUrl) && (
-                        <>
-                          {" · "}
-                          <a href={detail.adReferral.sourceUrl} target="_blank" rel="noreferrer" className="text-crm-accent underline">
-                            ver anúncio
-                          </a>
-                        </>
-                      )}
-                    </p>
-                  </section>
+                  <div className={sideSection}>
+                    <ContactAdReferral referral={detail.adReferral} />
+                  </div>
                 )}
-
-                <section className="space-y-2">
-                  <h3 className={CRM_LABEL}>Notas e histórico</h3>
-                  <form onSubmit={addNote} className="space-y-2">
-                    <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} placeholder="Nota interna (só a equipe vê)" aria-label="Nova nota" className={CRM_INPUT} />
-                    <button type="submit" disabled={!note.trim()} className={CRM_LINK_BTN}>
-                      Adicionar nota
-                    </button>
-                  </form>
-                  <ol className="space-y-2.5 pt-1">
-                    {[...detail.events].reverse().map((e) => (
-                      <li key={e.id} className={e.kind === "note" ? "rounded-lg border border-crm-amber/30 bg-crm-amber/[0.08] px-3 py-2" : "px-1"}>
-                        <p className={`text-[12.5px] whitespace-pre-wrap break-words ${e.kind === "note" ? "text-crm-text" : "text-crm-dim"}`}>{describeEvent(e, label)}</p>
-                        <p className="text-[10.5px] text-crm-dim mt-0.5">
-                          {e.userName ?? "Sistema"} · {dateTime(e.createdAt)}
-                        </p>
-                      </li>
-                    ))}
-                  </ol>
-                </section>
+                <div id={`${sideId}-historico`} className={sideSection}>
+                  {notes}
+                </div>
               </div>
-            )}
+            </section>
           </>
         )}
-      </aside>
+      </div>
     </>
   );
 }

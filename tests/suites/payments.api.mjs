@@ -133,15 +133,17 @@ await p.getByRole("button", { name: "Fechar painel" }).click();
 await go(p, "Conversas");
 await p.getByRole("region", { name: "Conversas" }).getByRole("button", { name: /Eva Prado/ }).click();
 const panel = p.getByRole("region", { name: "Contato Eva Prado" });
-await panel.getByRole("tab", { name: "Conversa" }).waitFor();
-ok(
-  (await panel.getByRole("tab", { name: "Tarefas", exact: true }).isVisible()) &&
-    (await panel.getByRole("tab", { name: /Negócio/ }).count()) === 0 &&
-    (await panel.getByRole("button", { name: "+ Oportunidade" }).count()) === 0,
-  "the conversation has Tarefas, no opportunities"
-);
-await panel.getByRole("tab", { name: "Tarefas", exact: true }).click();
-ok((await panel.getByText("Oportunidades", { exact: true }).count()) === 0 && (await panel.getByText("Tarefas", { exact: true }).count()) >= 1, "…the tab shows only the tasks");
+// Since dez/2026 the conversation's tasks are in the contact's side panel (no tabs in Conversas).
+await panel.getByRole("button", { name: "Painel do contato", exact: true }).click();
+const side = panel.getByRole("region", { name: "Painel do contato" });
+await side.getByText("Tarefas", { exact: true }).first().waitFor();
+// (The task form's own Tarefa / Registro switch is a tablist too: look for the old panel tabs by name.)
+const counts = [
+  await panel.getByRole("tab", { name: /^(Conversa|Detalhes e histórico|Negócio e tarefas)$/ }).count(),
+  await panel.getByRole("button", { name: "+ Oportunidade" }).count(),
+  await side.getByText("Oportunidades", { exact: true }).count(),
+];
+ok(counts.join() === "0,0,0", `the conversation has the tasks in the side panel, no opportunities (old tabs, + Oportunidade, Oportunidades: ${counts})`);
 ok(errors.length === 0, `no page errors (${errors.join(" | ")})`);
 
 await browser.close();

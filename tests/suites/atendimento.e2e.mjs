@@ -1,0 +1,101 @@
+// Central x Atendimento in the browser (asked by Vitor, dez/2026), on base +
+// campaign fixtures:
+// - an Atendente opens straight into the Atendimento: no Central, no switch,
+//   no "+ Novo contato", a menu with one item;
+// - Meus and the Fila; takes Eva from the Fila (Assumir), answers her;
+// - the side panel: tag, note, Encerrar atendimento with the open
+//   opportunity (venda perdida), no Resumo, no Arquivar;
+// - the server refuses the Central's routes to them;
+// - phone;
+// - a Gestor switches between Central and Atendimento in the header.
+import { go, inbound, launchBrowser, login, ok, shot, sql } from "../lib/helpers.mjs";
+
+const browser = await launchBrowser();
+const errors = [];
+await sql(`UPDATE internal_users SET crm_role = 'atendente' WHERE id = 'u-joao'`);
+ok((await inbound("5515990000002", "Bom dia, João", "Bruno")) === 200, "Bruno (João's) writes");
+ok((await inbound("5515990000005", "Oi! Quero saber dos planos", "Eva")) === 200, "Eva (nobody's) writes");
+
+// ---- the Atendente: only the Atendimento ----
+const { page: j, api: japi } = await login(browser, "joao", { errors, atendimento: true });
+await j.getByRole("heading", { name: "Atendimento", level: 1 }).waitFor();
+ok((await j.getByRole("group", { name: "Tela do CRM" }).count()) === 0, "no Central/Atendimento switch: only the Atendimento");
+ok((await j.getByRole("navigation", { name: "Seções do CRM" }).getByRole("button").count()) === 1, "the menu has only the Atendimento");
+ok((await j.getByRole("button", { name: "Novo contato" }).count()) === 0, "no + Novo contato");
+ok((await japi.get(`${process.env.CRM_TEST_BASE}/api/crm/deals/`)).status() === 403, "the server refuses the Central's routes");
+
+const screen = j.getByRole("region", { name: "Tela de atendimento" });
+await screen.getByRole("button", { name: /Bruno Souza/ }).waitFor();
+ok((await screen.getByRole("button", { name: /Eva Prado/ }).count()) === 0, "Meus: his lead (Bruno), not Eva");
+await screen.getByRole("button", { name: /^Fila/ }).click();
+await screen.getByRole("button", { name: /Eva Prado/ }).click();
+const panel = screen.getByRole("region", { name: "Contato Eva Prado" });
+await panel.getByText("Ninguém está atendendo.").waitFor();
+await shot(j, "atendimento-fila");
+await panel.getByRole("button", { name: "Assumir", exact: true }).click();
+await panel.getByRole("button", { name: "Assumir", exact: true }).waitFor({ state: "detached" });
+ok((await sql(`SELECT attendant_id FROM crm_contacts WHERE id = 'c5'`)) === "u-joao", "Assumir: Eva is João's to answer");
+await screen.getByRole("button", { name: /^Meus/ }).click();
+await screen.getByRole("button", { name: /Eva Prado/ }).waitFor();
+ok(true, "…and she is in his Meus");
+await panel.getByLabel("Mensagem", { exact: true }).fill("Oi Eva! Já te mando os planos.");
+await panel.getByRole("button", { name: "Enviar", exact: true }).click();
+await panel.getByText("Oi Eva! Já te mando os planos.").waitFor();
+ok(true, "he answers");
+
+// ---- the side panel ----
+await panel.getByRole("button", { name: "Painel do contato", exact: true }).click();
+const side = panel.getByRole("region", { name: "Painel do contato" });
+const tags = side.getByRole("region", { name: "Etiquetas" });
+await tags.getByLabel("Adicionar etiqueta").selectOption({ label: "Dúvida" });
+await tags.getByText("Dúvida", { exact: true }).waitFor();
+ok(true, "tags");
+await side.getByLabel("Nova nota").fill("Pediu os planos de tráfego");
+await side.getByRole("button", { name: "Adicionar nota" }).click();
+await side.getByRole("region", { name: "Notas e histórico" }).getByText("Pediu os planos de tráfego").waitFor();
+ok(true, "writes a note");
+ok(
+  (await panel.getByRole("button", { name: "Resumo do lead" }).count()) === 0 &&
+    (await side.getByRole("button", { name: "Arquivar contato" }).count()) === 0 &&
+    (await side.getByRole("region", { name: "LGPD" }).count()) === 0,
+  "no Resumo (IA), no Arquivar, no LGPD"
+);
+await shot(j, "atendimento-atendente");
+// Encerrar atendimento with Eva's open opportunity: venda perdida, through the tabulação.
+await side.getByRole("button", { name: "Encerrar atendimento" }).click();
+const endDlg = j.getByRole("dialog", { name: "Encerrar atendimento" });
+await endDlg.getByText("Venda perdida (houve contato)", { exact: true }).click();
+await endDlg.getByRole("button", { name: "Continuar" }).click();
+const lost = j.getByRole("dialog", { name: "Encerrar atendimento" });
+await lost.getByLabel("Motivo do encerramento").selectOption({ label: "Perda por preço" });
+await lost.getByLabel("Observações do encerramento").fill("Achou caro");
+await lost.getByRole("button", { name: "Encerrar" }).click();
+await side.getByRole("status", { name: "Atendimento encerrado" }).waitFor();
+ok((await sql(`SELECT ended_group FROM crm_contacts WHERE id = 'c5'`)) === "negativo", "Encerrar atendimento with the tabulação (the open opportunity closes too)");
+await screen.getByRole("button", { name: /Eva Prado/ }).waitFor({ state: "detached" });
+ok(true, "…and Eva leaves his Meus");
+
+// ---- phone ----
+const { page: jm } = await login(browser, "joao", { width: 390, height: 844, mobile: true, errors, atendimento: true });
+await jm.getByRole("region", { name: "Tela de atendimento" }).getByRole("button", { name: /Bruno Souza/ }).click();
+const phone = jm.getByRole("dialog", { name: "Contato Bruno Souza" });
+await phone.getByLabel("Mensagem", { exact: true }).waitFor();
+await jm.waitForTimeout(300);
+ok((await jm.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0, "phone: the conversation, no horizontal scroll");
+await shot(jm, "atendimento-celular");
+
+// ---- a Gestor switches between the Central and the Atendimento ----
+const { page: g } = await login(browser, "vitor", { errors });
+const sw = g.getByRole("group", { name: "Tela do CRM" });
+await go(g, "Funil de vendas");
+await sw.getByRole("button", { name: "Atendimento" }).click();
+await g.getByRole("region", { name: "Tela de atendimento" }).waitFor();
+ok((await sw.getByRole("button", { name: "Atendimento" }).getAttribute("aria-pressed")) === "true", "the switch goes to the Atendimento");
+await sw.getByRole("button", { name: "Central" }).click();
+await g.getByRole("heading", { name: "Funil de vendas", level: 1 }).waitFor();
+ok(true, "…and Central goes back to where he was (Funil de vendas)");
+
+ok(errors.length === 0, `no page errors (${errors.join(" | ")})`);
+await browser.close();
+console.log("ATENDIMENTO E2E PASSED");
+process.exit(0); // the sql pool would keep the process alive

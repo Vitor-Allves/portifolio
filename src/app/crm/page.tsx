@@ -21,7 +21,8 @@ export const metadata: Metadata = {
 async function loadBoard(session: CrmSession) {
   const mine = visibleTo(session);
   const [allDeals, tasks, inbox, team, quickReplies, catalog] = await Promise.all([
-    listBoardDeals(mine),
+    // Only the Atendimento: no funnel on the page (its routes are closed too).
+    session.caps.useCentral ? listBoardDeals(mine) : Promise.resolve([]),
     listTasks({ status: "pending", owner: "all", visibleTo: mine }),
     listUnreadContacts(conversationsOf(session)),
     listTeam(),

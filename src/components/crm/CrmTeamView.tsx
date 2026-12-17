@@ -24,6 +24,7 @@ const ACCESS_TONE: Record<CrmAccess, string> = {
   gestor: "bg-crm-violet/10 text-crm-violet border-crm-violet/25",
   comercial: "bg-crm-green/10 text-crm-green border-crm-green/25",
   marketing: "bg-crm-amber/10 text-crm-amber border-crm-amber/25",
+  atendente: "bg-crm-sunken text-crm-text border-crm-line-strong",
   sem_acesso: "bg-crm-sunken text-crm-dim border-crm-line",
 };
 const ROLE_OPTIONS = CRM_ACCESS_OPTIONS.filter((o) => o.id !== "sem_acesso");

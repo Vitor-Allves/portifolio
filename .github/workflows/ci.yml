@@ -21,7 +21,9 @@ jobs:
     timeout-minutes: 30
     services:
       postgres:
-        image: postgres:16
+        # The official image from the AWS ECR Public mirror: Docker Hub refused
+        # anonymous pulls on the CI runners (dez/2026, "authentication required").
+        image: public.ecr.aws/docker/library/postgres:16
         env:
           POSTGRES_HOST_AUTH_METHOD: trust
         ports:

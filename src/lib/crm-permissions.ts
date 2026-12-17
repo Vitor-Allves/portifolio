@@ -4,7 +4,7 @@
 
 import type { StaffRole } from "./session-scope";
 
-export type CrmRole = "administrador" | "gestor" | "comercial" | "marketing";
+export type CrmRole = "administrador" | "gestor" | "comercial" | "marketing" | "atendente";
 /** What is stored per person: a profile, or no access to the CRM at all. */
 export type CrmAccess = CrmRole | "sem_acesso";
 
@@ -13,6 +13,11 @@ export const CRM_ACCESS_OPTIONS: { id: CrmAccess; label: string; description: st
   { id: "gestor", label: "Gestor", description: "Vê e mexe em todos os leads, troca responsáveis, importa, exporta e dispara campanhas." },
   { id: "comercial", label: "Comercial", description: "Vê todos os leads; trabalha só os seus e os sem responsável; pede ao Gestor a transferência de um lead de outra pessoa." },
   { id: "marketing", label: "Marketing", description: "Cadastra, importa e exporta contatos; monta campanhas para o Gestor disparar; vê o funil sem mexer nele." },
+  {
+    id: "atendente",
+    label: "Atendente",
+    description: "Só o Atendimento: conversa com os seus contatos e a fila, etiqueta, encerra com tabulação, escreve notas e tarefas e edita os dados do contato. Não entra na Central.",
+  },
   { id: "sem_acesso", label: "Sem acesso", description: "Não entra no CRM." },
 ];
 
@@ -85,13 +90,21 @@ export type CrmCapabilities = {
   linkIntelligence: boolean;
   /** Ask the AI assistant for summaries and analyses (Fase 7) — only works once the AI is configured. */
   useAi: boolean;
+  /**
+   * The Central (dez/2026): Painel, funil, contatos, conversas, campanhas,
+   * clientes, relatórios… Without it: only the Atendimento screen — the
+   * server refuses every other route (see isAtendimentoRoute).
+   */
+  useCentral: boolean;
 };
 
 const CAPS: Record<CrmRole, CrmCapabilities> = {
-  administrador: { seeAllLeads: true, actOnAllLeads: true, seeOthersConversations: true, seeTeamProductivity: true, editPipeline: true, sendWhatsApp: true, assignAnyOwner: true, editContacts: true, archiveContacts: true, importContacts: true, exportContacts: true, manageTeam: true, editCampaigns: true, sendCampaigns: true, customize: true, manageAutomations: true, viewClients: true, editClients: true, seeContractValues: true, exportReports: true, manageGoals: true, linkIntelligence: true, useAi: true },
-  gestor: { seeAllLeads: true, actOnAllLeads: true, seeOthersConversations: true, seeTeamProductivity: true, editPipeline: true, sendWhatsApp: true, assignAnyOwner: true, editContacts: true, archiveContacts: true, importContacts: true, exportContacts: true, manageTeam: false, editCampaigns: true, sendCampaigns: true, customize: false, manageAutomations: false, viewClients: true, editClients: true, seeContractValues: true, exportReports: true, manageGoals: true, linkIntelligence: true, useAi: true },
-  comercial: { seeAllLeads: true, actOnAllLeads: false, seeOthersConversations: false, seeTeamProductivity: false, editPipeline: true, sendWhatsApp: true, assignAnyOwner: false, editContacts: true, archiveContacts: true, importContacts: false, exportContacts: false, manageTeam: false, editCampaigns: false, sendCampaigns: false, customize: false, manageAutomations: false, viewClients: true, editClients: true, seeContractValues: true, exportReports: false, manageGoals: false, linkIntelligence: false, useAi: false },
-  marketing: { seeAllLeads: true, actOnAllLeads: true, seeOthersConversations: true, seeTeamProductivity: true, editPipeline: false, sendWhatsApp: false, assignAnyOwner: false, editContacts: true, archiveContacts: true, importContacts: true, exportContacts: true, manageTeam: false, editCampaigns: true, sendCampaigns: false, customize: false, manageAutomations: false, viewClients: true, editClients: false, seeContractValues: false, exportReports: true, manageGoals: false, linkIntelligence: false, useAi: false },
+  administrador: { seeAllLeads: true, actOnAllLeads: true, seeOthersConversations: true, seeTeamProductivity: true, editPipeline: true, sendWhatsApp: true, assignAnyOwner: true, editContacts: true, archiveContacts: true, importContacts: true, exportContacts: true, manageTeam: true, editCampaigns: true, sendCampaigns: true, customize: true, manageAutomations: true, viewClients: true, editClients: true, seeContractValues: true, exportReports: true, manageGoals: true, linkIntelligence: true, useAi: true , useCentral: true },
+  gestor: { seeAllLeads: true, actOnAllLeads: true, seeOthersConversations: true, seeTeamProductivity: true, editPipeline: true, sendWhatsApp: true, assignAnyOwner: true, editContacts: true, archiveContacts: true, importContacts: true, exportContacts: true, manageTeam: false, editCampaigns: true, sendCampaigns: true, customize: false, manageAutomations: false, viewClients: true, editClients: true, seeContractValues: true, exportReports: true, manageGoals: true, linkIntelligence: true, useAi: true , useCentral: true },
+  comercial: { seeAllLeads: true, actOnAllLeads: false, seeOthersConversations: false, seeTeamProductivity: false, editPipeline: true, sendWhatsApp: true, assignAnyOwner: false, editContacts: true, archiveContacts: true, importContacts: false, exportContacts: false, manageTeam: false, editCampaigns: false, sendCampaigns: false, customize: false, manageAutomations: false, viewClients: true, editClients: true, seeContractValues: true, exportReports: false, manageGoals: false, linkIntelligence: false, useAi: false , useCentral: true },
+  marketing: { seeAllLeads: true, actOnAllLeads: true, seeOthersConversations: true, seeTeamProductivity: true, editPipeline: false, sendWhatsApp: false, assignAnyOwner: false, editContacts: true, archiveContacts: true, importContacts: true, exportContacts: true, manageTeam: false, editCampaigns: true, sendCampaigns: false, customize: false, manageAutomations: false, viewClients: true, editClients: false, seeContractValues: false, exportReports: true, manageGoals: false, linkIntelligence: false, useAi: false , useCentral: true },
+  // Atendente (dez/2026): the Atendimento screen only — their own leads and the unowned (the queue); tasks and the tabulação need editPipeline.
+  atendente: { seeAllLeads: false, actOnAllLeads: false, seeOthersConversations: false, seeTeamProductivity: false, editPipeline: true, sendWhatsApp: true, assignAnyOwner: false, editContacts: true, archiveContacts: false, importContacts: false, exportContacts: false, manageTeam: false, editCampaigns: false, sendCampaigns: false, customize: false, manageAutomations: false, viewClients: false, editClients: false, seeContractValues: false, exportReports: false, manageGoals: false, linkIntelligence: false, useAi: false, useCentral: false },
 };
 
 export type CrmCap = keyof CrmCapabilities;
@@ -111,6 +124,17 @@ export const CRM_PERMISSION_MODULES: {
   label: string;
   items: { cap: CrmCap; action: "Visualizar" | "Criar e editar" | "Excluir" | "Exportar" | "Administrar"; label: string }[];
 }[] = [
+  {
+    id: "telas",
+    label: "Telas",
+    items: [
+      {
+        cap: "useCentral",
+        action: "Visualizar",
+        label: "Entrar na Central: painel, funil, contatos, conversas, campanhas, clientes e relatórios (sem isso: só o Atendimento)",
+      },
+    ],
+  },
   {
     id: "contatos",
     label: "Contatos e empresas",
@@ -225,7 +249,67 @@ export function effectiveCapabilities(role: CrmRole, overrides: unknown): CrmCap
     caps.actOnAllLeads = false;
     caps.seeOthersConversations = false;
   }
+  // Who manages the team always reaches the Central (Usuários e permissões is there).
+  if (caps.manageTeam) caps.useCentral = true;
+  // Only the Atendimento: nothing that lives in the Central screens.
+  if (!caps.useCentral) {
+    for (const cap of CENTRAL_ONLY) caps[cap] = false;
+  }
   return caps;
+}
+
+/** What only the Central's screens do: off for someone who works only in the Atendimento. */
+const CENTRAL_ONLY: CrmCap[] = [
+  "seeTeamProductivity",
+  "importContacts",
+  "exportContacts",
+  "editCampaigns",
+  "sendCampaigns",
+  "customize",
+  "manageAutomations",
+  "viewClients",
+  "editClients",
+  "seeContractValues",
+  "exportReports",
+  "manageGoals",
+  "linkIntelligence",
+];
+
+/**
+ * The API routes of the Atendimento screen (dez/2026) — all someone without
+ * the Central reaches: their conversations and the queue, the contact's panel
+ * (data, tags, notes, tasks, attachments, encerramento), sending, and what
+ * the page itself needs (catalog, bell, alerts, quick replies, templates).
+ * `path` is the request path under /api/crm/.
+ */
+export function isAtendimentoRoute(method: string, path: string): boolean {
+  const p = path.replace(/^\/api\/crm\//, "").replace(/\/+$/, "");
+  const read = method === "GET" || method === "HEAD";
+  // An id, never a fixed route beside [id] (contacts/assign, contacts/export…): those are the Central's.
+  const id = "(?!(?:assign|export|import|stats|suggest|bulk)(?:/|$))[^/]+";
+  const allowed: [RegExp, "read" | "any"][] = [
+    [/^conversations$/, "read"],
+    [/^inbox$/, "read"],
+    [new RegExp(`^contacts/${id}$`), "any"], // GET the panel, PATCH the data (the route checks the rest)
+    [new RegExp(`^contacts/${id}/(messages|messages/[a-z]+|tags|notes|ending|attendance|scheduled-messages|scheduled-messages/${id})$`), "any"],
+    [new RegExp(`^deals/${id}$`), "any"], // closing the open opportunity through "Encerrar atendimento"
+    [/^tasks$/, "any"],
+    [new RegExp(`^tasks/${id}$`), "any"],
+    [/^files$/, "any"],
+    [new RegExp(`^files/${id}$`), "any"],
+    [new RegExp(`^media/${id}$`), "read"],
+    [/^quick-replies$/, "any"],
+    [new RegExp(`^quick-replies/${id}$`), "any"],
+    [/^templates$/, "read"],
+    [/^catalog$/, "read"],
+    [/^companies\/suggest$/, "read"],
+    [/^notifications$/, "any"],
+    [new RegExp(`^notifications/${id}$`), "any"],
+    [/^reminders$/, "any"],
+    [/^alerts\/messages$/, "read"],
+    [/^version$/, "read"],
+  ];
+  return allowed.some(([re, kind]) => re.test(p) && (kind === "any" || read));
 }
 
 /** Whether `userId` may give a record to `ownerId` (null = no owner) when it currently belongs to `currentOwnerId`. */

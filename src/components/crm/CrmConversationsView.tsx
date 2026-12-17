@@ -32,7 +32,7 @@ export function waitLabel(sinceIso: string, now: number): string {
 }
 
 /** Minutes as "45 min" / "2 h 10 min". */
-function ConversationRow({ c, selected, now, currentUserId, onOpen }: { c: CrmConversation; selected: boolean; now: number; currentUserId: string; onOpen: () => void }) {
+export function ConversationRow({ c, selected, now, currentUserId, onOpen }: { c: CrmConversation; selected: boolean; now: number; currentUserId: string; onOpen: () => void }) {
   const { tag } = useCatalog();
   const unread = c.unreadCount > 0;
   const waitingMin = c.waitingSince ? (now - Date.parse(c.waitingSince)) / 60_000 : 0;

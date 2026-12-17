@@ -90,7 +90,9 @@ await go(p, "Conversas");
 const list = p.getByRole("region", { name: "Conversas" });
 await list.getByRole("button", { name: /Ana Ribeiro/ }).click();
 const panel = p.getByRole("region", { name: "Contato Ana Ribeiro" });
-await panel.getByRole("button", { name: "Encerrar atendimento" }).click();
+// Encerrar atendimento is in the conversation's side panel (the icon in the header).
+await panel.getByRole("button", { name: "Painel do contato", exact: true }).click();
+await panel.getByRole("region", { name: "Painel do contato" }).getByRole("button", { name: "Encerrar atendimento" }).click();
 const endDlg = p.getByRole("dialog", { name: "Encerrar atendimento" });
 await endDlg.getByText("Venda perdida (houve contato)", { exact: true }).click();
 await shot(p, "encerrar-atendimento");
@@ -101,7 +103,7 @@ await lost.getByLabel("Observações do encerramento").fill("Achou caro, fechou 
 ok(await lost.getByText("O contato sai de Contatos, do funil e de Conversas", { exact: false }).isVisible(), "from the conversation, the contact always leaves the lists");
 await lost.getByRole("button", { name: "Encerrar" }).click();
 await panel.getByRole("status", { name: "Atendimento encerrado" }).waitFor();
-ok(await panel.getByText(/Venda perdida \(houve contato\) · Perda por preço/).isVisible(), "the panel says how it ended");
+ok(await panel.getByRole("status", { name: "Atendimento encerrado" }).getByText(/Venda perdida \(houve contato\) · Perda por preço/).isVisible(), "the panel says how it ended");
 await list.getByRole("button", { name: /Ana Ribeiro/ }).waitFor({ state: "detached" });
 ok(true, "Ana leaves Conversas");
 await list.getByRole("button", { name: "Encerradas" }).click();

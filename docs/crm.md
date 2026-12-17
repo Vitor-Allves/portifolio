@@ -215,8 +215,30 @@ WhatsApp está em [`whatsapp-crm-setup.md`](./whatsapp-crm-setup.md).
 ### Regras que o sistema garante
 
 - **Perfis do CRM** (coluna `internal_users.crm_role`, separada do perfil do
-  Intelligence): Administrador, Gestor, Comercial, Marketing ou Sem acesso.
-  O servidor confere o perfil em toda rota; a tela só esconde o que não pode.
+  Intelligence): Administrador, Gestor, Comercial, Marketing, Atendente ou
+  Sem acesso. O servidor confere o perfil em toda rota; a tela só esconde o
+  que não pode.
+- **Central e Atendimento (dez/2026).**
+  - **Central:** Painel, funil, contatos, conversas, campanhas, clientes,
+    relatórios. Lá as conversas só são acompanhadas.
+  - **Atendimento:** onde se responde. Tem "Meus" (o que a pessoa atende ou é
+    responsável) e a "Fila" (quem escreveu, sem responsável e sem ninguém
+    atendendo).
+  - **Permissão "Entrar na Central"** (`useCentral`):
+    - todos os perfis têm, menos o Atendente;
+    - o Administrador sempre tem;
+    - vira exceção nos dois sentidos.
+  - **Sem a Central, o servidor recusa (403) toda rota que não for do
+    Atendimento.** A lista fica em `isAtendimentoRoute`, em
+    `crm-permissions.ts`, e é conferida em `crmActorFromRequest`, antes de
+    qualquer outra checagem.
+  - **Atendente:**
+    - pode: conversar, assumir da fila, etiquetar, escrever notas e tarefas,
+      editar os dados do contato e encerrar com tabulação (inclusive fechando
+      a oportunidade aberta pelo "Encerrar atendimento");
+    - não pode: arquivar, importar, exportar, campanhas, clientes, IA ou
+      relatórios;
+    - vê só os próprios leads e os sem responsável.
 
   | | Administrador | Gestor | Comercial | Marketing |
   |---|---|---|---|---|
@@ -603,6 +625,95 @@ WhatsApp está em [`whatsapp-crm-setup.md`](./whatsapp-crm-setup.md).
    trabalhados ficam e são informados.
 
 ## Registro de alterações
+
+### Central e Atendimento, e o perfil Atendente
+
+Pedido do Vitor (dez/2026): separar o CRM em duas telas, e ter pessoas com
+acesso só à de conversar. Nenhuma mudança no banco: `crm_role` ganhou o
+valor `atendente` (a coluna é texto livre) e as exceções de permissão ganharam
+`useCentral`.
+
+- **Central:** tudo o que já existia.
+  - Em Conversas, no Funil e em Contatos a conversa é só acompanhada: não tem
+    caixa de mensagem.
+  - Abrir a conversa ali não zera o "não lida" (`GET
+    /api/crm/contacts/[id]/?peek=1`), porque quem atende ainda não leu.
+  - O botão **Responder no Atendimento** abre a mesma conversa na outra tela.
+- **Atendimento** (menu e chave "Central | Atendimento" no topo):
+  - lista à esquerda com **Meus** (quem a pessoa atende ou de quem é
+    responsável) e a **Fila** (sem responsável e sem ninguém atendendo);
+  - conversa completa no meio, com o painel do contato no ícone;
+  - a linha abaixo do cabeçalho tem **Assumir**: a conversa sai da fila e vai
+    para Meus;
+  - os contadores das abas vêm de `GET /api/crm/conversations/?scope=mine|queue&counts=1`;
+  - o menu fica só com ícones, para a conversa ter espaço.
+- **Para onde vão os avisos:**
+  - os pop-ups de mensagem nova abrem a conversa no Atendimento;
+  - quem só tem o Atendimento abre todo contato lá (sino, avisos).
+- **Perfil Atendente** (Usuários e permissões):
+  - entra direto no Atendimento, sem a Central, sem "+ Novo contato" e sem o
+    Resumo (IA);
+  - o servidor recusa as rotas da Central com "Seu acesso é só ao
+    Atendimento.";
+  - as permissões estão em "Regras que o sistema garante".
+- **Exceções:**
+  - dá para liberar a Central para um Atendente;
+  - dá para tirar a Central de um Gestor ou Comercial: ele passa a ver só o
+    Atendimento e perde as ferramentas da Central (exportar, campanhas,
+    clientes, relatórios...);
+  - o Administrador nunca perde a Central.
+- **Testes:** `atendimento-api` e `atendimento-e2e`. Também foram ajustados
+  `conversations-e2e`, `whatsapp-web-e2e`, `scheduled-messages-e2e`, `ending`,
+  `security-e2e` e `payments`.
+
+### Conversas: painel lateral do contato
+
+Pedido do Vitor (dez/2026): etiquetas, tabulação, ações e dados do contato
+ficavam cada um num canto da tela da conversa. Agora tudo isso fica num
+painel lateral, que abre pelo ícone no canto direito do cabeçalho da conversa.
+Nenhuma mudança no banco nem nas rotas.
+
+- **A conversa fica limpa:** no cabeçalho ficam o nome, o telefone e a
+  empresa. Em telas largas aparecem também os selos (Encerrado, Voltou,
+  Descadastrado) e a janela de 24h. Depois vêm o ícone do painel e o ×, que
+  fecha a conversa.
+  - Uma linha fina logo abaixo avisa quando ninguém atende ou quando outra
+    pessoa está atendendo, com o atalho "Assumir ou transferir".
+  - As abas Conversa / Tarefas / Detalhes e histórico e a barra de atendimento
+    saíram da tela de Conversas.
+- **O painel do contato tem tudo, nesta ordem:**
+  1. **Identificação:** nome, telefone, e-mail, empresa, temperatura, decisor
+     e retorno, mais o botão **Resumo** (IA) e o pedido de transferência de
+     lead.
+  2. **Atendimento:** quem atende, **Assumir**, **Transferir para…**,
+     **Liberar** e a janela de 24h.
+  3. **Encerrar atendimento (tabulação):** abre o mesmo "Como terminou?" de
+     antes. Quando o atendimento já está encerrado, mostra como terminou, com
+     **Reabrir**.
+  4. **Etiquetas:** todas as etiquetas, num lugar só, com o grupo Atendimento
+     no começo da lista.
+  5. **Oportunidade no funil:** etapa, responsável, valor e como fechou.
+  6. **Tarefas:** com **+ Tarefa**, que abre o formulário completo.
+  7. **Dados do contato** e **Consentimento e situação**.
+  8. **Anexos**, **LGPD** (só Administrador) e o anúncio de origem.
+  9. **Notas e histórico.**
+- **Atalhos:** os botões no topo do painel (Atendimento, Encerrar,
+  Etiquetas, Funil, Tarefas, Dados, Histórico) levam direto à seção.
+- **Onde o painel abre:**
+  - Quando a área da conversa tem 46rem ou mais (tela de 1440 px ou maior), o
+    painel abre ao lado da conversa.
+  - Em telas menores, abre por cima da conversa; no celular, ocupa a tela
+    toda.
+- **Como fechar:** pelo × do painel, pelo ícone ou com Esc.
+- **Continua aberto na próxima conversa** (no computador), para etiquetar ou
+  encerrar várias seguidas.
+- **Fora de Conversas nada mudou:** aberto pelo Funil, por Contatos ou por
+  Clientes, o painel do contato continua com as abas. Os blocos de dados,
+  consentimento, anúncio e notas agora vêm de `CrmContactInfo.tsx`, e os dois
+  layouts usam o mesmo código.
+- **Erros:** o que é feito no painel lateral mostra o erro no próprio painel.
+  O que é feito na conversa (enviar, reagir, arquivo) mostra o erro acima das
+  mensagens.
 
 ### Campanhas agendadas e enviadas pelo servidor (schema v37)
 
@@ -1016,7 +1127,8 @@ Pedido do Vitor (dez/2026): o CRM tinha partes que a equipe não usa.
 - **Conversa sem negócios:** o contato aberto pela tela Conversas tem a aba
   **Tarefas** (só tarefas), sem oportunidades, diagnóstico ou
   "+ Oportunidade". Aberto pelo Funil ou por Contatos, o painel continua com
-  "Negócio e tarefas".
+  "Negócio e tarefas". (Desde o painel lateral, as tarefas da conversa ficam
+  no painel do contato; veja "Conversas: painel lateral do contato".)
 - **Empresas sai do menu:** cadastro de empresa e cliente ativo são a mesma
   coisa para a equipe. Em Clientes ativos, **+ Novo cliente** cadastra a
   empresa ali mesmo ("+ Cadastrar "Nome" · empresa nova") quando ela não

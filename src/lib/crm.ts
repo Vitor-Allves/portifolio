@@ -502,6 +502,11 @@ export type ConversationFilters = Pick<ContactFilters, "q" | "owner" | "currentU
   attendant?: string;
   /** Only conversations waiting for our answer (the newest message is the contact's). */
   waiting?: boolean;
+  /**
+   * Atendimento (dez/2026): "mine" = the ones this person attends or owns;
+   * "queue" = nobody's and nobody attending (anyone may take them).
+   */
+  scope?: "mine" | "queue";
 };
 
 /** The contact's first message after our last one (null when we answered last, or nothing came from them). */
@@ -540,6 +545,12 @@ export async function listConversations(
   } else if (f.attendant && f.attendant !== "all") {
     values.push(f.attendant);
     extra.push(`c.attendant_id = $${values.length}`);
+  }
+  if (f.scope === "mine" && f.currentUserId) {
+    values.push(f.currentUserId);
+    extra.push(`(c.attendant_id = $${values.length} OR c.owner_id = $${values.length})`);
+  } else if (f.scope === "queue") {
+    extra.push("c.attendant_id IS NULL AND c.owner_id IS NULL");
   }
   // The newest message is the contact's: waiting for us.
   if (f.waiting) extra.push("c.last_inbound_at IS NOT NULL AND c.last_inbound_at >= c.last_message_at");
@@ -580,6 +591,24 @@ export async function listConversations(
     next: list.rows.length > limit && last?.lastMessageAt ? `${last.lastMessageAt}|${last.id}` : null,
     unreadTotal: Number(unread.rows[0].n),
   };
+}
+
+/**
+ * The Atendimento's tab badges: unread conversations among "Meus" and how
+ * many are waiting in the queue (open ones, with an inbound message).
+ */
+export async function atendimentoCounts(userId: string, visibleTo: string | null): Promise<{ mineUnread: number; queue: number }> {
+  const scope = contactWhere({ visibleTo });
+  const values = [...scope.values, userId];
+  const me = `$${values.length}`;
+  const db = await getDb();
+  const { rows } = await db.query<{ mine_unread: string; queue: string }>(
+    `SELECT count(*) FILTER (WHERE (c.attendant_id = ${me} OR c.owner_id = ${me}) AND c.unread_count > 0) AS mine_unread,
+            count(*) FILTER (WHERE c.attendant_id IS NULL AND c.owner_id IS NULL AND c.last_inbound_at IS NOT NULL) AS queue
+     FROM crm_contacts c ${scope.sql} AND c.last_message_at IS NOT NULL`,
+    values
+  );
+  return { mineUnread: Number(rows[0]?.mine_unread ?? 0), queue: Number(rows[0]?.queue ?? 0) };
 }
 
 /** Normalized phone, or null when empty. Throws on something that can't be a phone. */

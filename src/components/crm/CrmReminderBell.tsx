@@ -27,7 +27,8 @@ export default function CrmReminderBell({
   onOpenContact: (contactId: string) => void;
   /** A notice about a client (contract near its end) opens the client. */
   onOpenClient?: (clientId: string) => void;
-  onShowTasks: () => void;
+  /** "Ver em Tarefas" (absent for who works only in the Atendimento). */
+  onShowTasks?: () => void;
   /** Shown at the bottom of the popover (Avisos de mensagem). */
   settings?: ReactNode;
 }) {
@@ -177,7 +178,7 @@ export default function CrmReminderBell({
               ))}
             </ul>
           )}
-          {data.overdue > 0 && (
+          {data.overdue > 0 && onShowTasks && (
             <footer className="px-4 py-2.5 border-t border-crm-line flex items-center justify-between gap-2 text-[12px]">
               <span className="text-crm-red">
                 {data.overdue} {data.overdue === 1 ? "tarefa sua atrasada" : "tarefas suas atrasadas"}

@@ -13,7 +13,8 @@ export const runtime = "nodejs";
 // the unread counter (the panel polls this same route while open). Someone
 // who may see the lead but not its conversation (someone else's lead, for a
 // Comercial) gets everything else, without the messages — and doesn't clear
-// the counter.
+// the counter. ?peek=1 (the Central, which only follows the conversation)
+// doesn't clear it either: it stays unread for whoever answers.
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const actor = await crmActorFromRequest(req);
   if (actor instanceof NextResponse) return actor;
@@ -21,7 +22,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   try {
     const { ownerId } = await requireContact(actor, id, "view");
     const conversation = canSeeConversation(actor, ownerId);
-    if (conversation) await markRead(id);
+    if (conversation && req.nextUrl.searchParams.get("peek") !== "1") await markRead(id);
     const contact = await getContactDetail(id);
     if (!contact) return NextResponse.json({ error: "Contato não encontrado." }, { status: 404 });
     const pendingTransfer = await pendingTransferFor(id);
