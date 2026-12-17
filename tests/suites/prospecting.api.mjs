@@ -128,7 +128,9 @@ ok((await fetch(`${BASE}/api/whatsapp/estudo/${m.body.id}/${jonas}/?t=${token}`)
 const convNames = async () => (await json(await gestor.get(`${BASE}/api/crm/conversations/`))).body.rows.map((r) => r.name);
 let names = await convNames();
 ok(!names.includes("Jonas Pires"), "Jonas only received the campaign: not in Conversas");
-ok((await inbound("5515990000014", "Quero entender")) === 200, "Jonas answers with the button");
+// Minutes later (an answer seconds after the template is the phone's own, since v41).
+await sql(`UPDATE crm_messages SET created_at = created_at - interval '5 minutes' WHERE campaign_id IS NOT NULL AND direction = 'out'`);
+ok((await inbound("5515990000014", "Quero entender")) === 200, "Jonas answers");
 names = await convNames();
 ok(names[0] === "Jonas Pires", `…and shows up at the top of Conversas (${names.slice(0, 3).join(", ")})`);
 ok((await json(await gestor.get(`${BASE}/api/crm/conversations/?waiting=1`))).body.rows.some((r) => r.name === "Jonas Pires"), "…and in Aguardando");

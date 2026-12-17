@@ -99,7 +99,9 @@ ok((await tap("5515991110002", "Não quero")) === 200, "Beta taps \"Não quero\"
 await wait(500);
 ok((await sql(`SELECT (opted_out_at IS NOT NULL AND lead_at IS NULL)::text FROM crm_contacts WHERE id = $1`, [beta])) === "true", "Beta: unsubscribed, not a lead");
 ok((await sql(`SELECT count(*) FROM crm_deals WHERE contact_id = $1`, [beta])) === "0" && (await newLeads()) === leads0 + 1, "…no opportunity, not on the Painel");
-ok((await get(vitor, "/api/crm/conversations/")).body.rows.some((r) => r.id === beta), "…but the answer shows in Conversas");
+// Only asked to leave (the CRM answered it): out of the lists since v41 — asked by Vitor, it filled the screen.
+ok(!(await get(vitor, "/api/crm/conversations/")).body.rows.some((r) => r.id === beta), "…not in Conversas (the CRM already answered)");
+ok((await get(vitor, "/api/crm/conversations/?q=Beta")).body.rows.some((r) => r.id === beta), "…but a search finds the answer");
 
 // ---- an opportunity opened by hand makes a lead too ----
 const gamaDeal = await post(vitor, "/api/crm/deals/", { contactId: gama, title: "Gama · ligação" });

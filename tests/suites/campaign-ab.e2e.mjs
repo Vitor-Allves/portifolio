@@ -68,6 +68,8 @@ await shot(g, "ab-waiting");
 
 // ---- the winner (after the wait, by the server) ----
 const phoneB = await sql(`SELECT c.phone FROM crm_campaign_recipients r JOIN crm_contacts c ON c.id = r.contact_id WHERE r.campaign_id = $1 AND r.variant = 'b' LIMIT 1`, [id]);
+// Minutes later (an answer seconds after the template is the phone's own, since v41).
+await sql(`UPDATE crm_messages SET created_at = created_at - interval '5 minutes' WHERE campaign_id IS NOT NULL AND direction = 'out'`);
 ok((await inbound(phoneB, "Quero sim")) === 200, "someone in B answers");
 await sql(`UPDATE crm_campaign_recipients SET sent_at = sent_at - interval '61 minutes' WHERE campaign_id = $1 AND variant IN ('a', 'b')`, [id]);
 for (let i = 0; i < 4 && (await sql(`SELECT status FROM crm_campaigns WHERE id = $1`, [id])) !== "concluida"; i++) await cron();
