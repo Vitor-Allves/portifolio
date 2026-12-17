@@ -23,7 +23,7 @@ export function describeEvent(e: Pick<CrmEvent, "kind" | "payload">, label: (kin
         p.wonReason ? ` · motivo: ${label("won_reason", String(p.wonReason))}${p.wonNote ? ` (${String(p.wonNote)})` : ""}` : ""
       }${p.to === "ganho" && typeof p.valueCents === "number" ? ` · ${formatBRL(p.valueCents)}` : ""}`;
     case "owner":
-      return `Responsável${p.dealTitle ? ` de "${String(p.dealTitle)}"` : ""}: ${p.from ?? "ninguém"} → ${p.to ?? "ninguém"}${p.via === "carteira" ? " (carteira)" : p.via === "transferencia" ? " (transferência aprovada)" : p.via === "resposta" ? " (respondeu à campanha: fica com quem assumir a conversa)" : p.via === "assumir" ? " (assumiu a conversa)" : p.via === "atendimento" ? " (junto com a conversa transferida)" : ""}`;
+      return `Responsável${p.dealTitle ? ` de "${String(p.dealTitle)}"` : ""}: ${p.from ?? "ninguém"} → ${p.to ?? "ninguém"}${p.via === "carteira" ? " (carteira)" : p.via === "transferencia" ? " (transferência aprovada)" : p.via === "resposta" ? " (respondeu à campanha: fica com quem assumir a conversa)" : p.via === "assumir" ? " (assumiu a conversa)" : p.via === "atendimento" ? " (junto com a conversa transferida)" : p.via === "fila" ? " (voltou para a Fila sem resposta)" : ""}`;
     case "diagnosis":
       return `Diagnóstico comercial (versão ${String(p.version ?? "")}): ${String(p.need ?? "")}`;
     case "proposal": {
@@ -148,6 +148,8 @@ export function describeEvent(e: Pick<CrmEvent, "kind" | "payload">, label: (kin
           return `Atendimento transferido${p.from ? ` de ${String(p.from)}` : ""} para ${String(p.to)}`;
         case "ended":
           return `Atendimento encerrado${p.from ? ` (era de ${String(p.from)})` : ""}`;
+        case "returned":
+          return `Voltou para a Fila: mais de ${String(p.minutes ?? 10)} min sem resposta${p.from ? ` (era de ${String(p.from)})` : ""}`;
         default:
           return "Atendimento";
       }

@@ -11,6 +11,9 @@
 //   Administrador always keeps it.
 // Runs under tsx so the pure permission rules can be imported.
 import { BASE, closeDb, inbound, launchBrowser, login, ok, sql } from "../lib/helpers.mjs";
+const CRON = "test-only-cron-secret"; // tests/run.sh starts this suite's server with it
+const AWAIT = "atendimento-aguardando-cliente";
+const hasTag = async (id, tagId) => Number(await sql(`SELECT count(*) FROM crm_contact_tags WHERE contact_id = $1 AND tag_id = $2`, [id, tagId])) === 1;
 import { effectiveCapabilities, isAtendimentoRoute } from "../../src/lib/crm-permissions.ts";
 
 // ---- pure rules ----
@@ -89,8 +92,10 @@ ok(mine.rows.map((c) => c.id).sort().join() === "c2,c5" && queue.rows.length ===
 ok((await sql(`SELECT owner_id FROM crm_contacts WHERE id = 'c5'`)) === "u-joao", "…and she's his lead now: who takes it from the Fila becomes the owner");
 ok((await sql(`SELECT owner_id FROM crm_contacts WHERE id = 'c1'`)) === "u-vitor", "a lead with an owner keeps it (Ana stays Vitor's)");
 ok((await ids(vitor, "queue")).rows.length === 0, "…for everyone");
-ok((await send(joao, "POST", "/api/crm/contacts/c5/messages/", { kind: "text", body: "Oi Eva! Posso te mandar os planos?" })).status === 200, "João answers Eva");
-const tag = await sql(`SELECT id FROM crm_tags WHERE category = 'atendimento' ORDER BY sort LIMIT 1`);
+const answer = await send(joao, "POST", "/api/crm/contacts/c5/messages/", { kind: "text", body: "Oi Eva! Posso te mandar os planos?" });
+ok(answer.status === 200 && typeof answer.body?.id === "string", "João answers Eva (the message's id comes back: the screen swaps its \"Enviando\" for it)");
+ok(await hasTag("c5", AWAIT), "…and Eva is \"Aguardando cliente\" on her own: we wrote last");
+const tag = await sql(`SELECT id FROM crm_tags WHERE category = 'atendimento' AND id <> $1 ORDER BY sort LIMIT 1`, [AWAIT]);
 ok((await send(joao, "POST", "/api/crm/contacts/c5/tags/", { tagId: tag })).status === 200, "…tags her");
 ok((await send(joao, "POST", "/api/crm/contacts/c5/notes/", { text: "Quer os planos de tráfego" })).status === 201, "…writes a note");
 ok((await send(joao, "PATCH", "/api/crm/contacts/c5/", { city: "Sorocaba" })).status === 200 && (await sql(`SELECT city FROM crm_contacts WHERE id = 'c5'`)) === "Sorocaba", "…edits her data");
@@ -101,6 +106,7 @@ ok((await get(joao, "/api/crm/contacts/c5/lgpd/")).status === 403, "…nor the L
 
 // ---- Equipe: who sees every conversation follows the others' (asked by Vitor, dez/2026) ----
 ok((await inbound("5515990000005", "Pode mandar sim!", "Eva")) === 200, "Eva answers João");
+ok(!(await hasTag("c5", AWAIT)) && (await hasTag("c5", tag)), "…no longer \"Aguardando cliente\" (the tag João chose stays)");
 let team = await ids(vitor, "team");
 const teamIds = team.rows.map((c) => c.id);
 ok(teamIds.includes("c5") && !teamIds.includes("c1"), `Vitor's Equipe: Eva (João attends), not Ana (his own) (${teamIds})`);
@@ -111,6 +117,50 @@ const onlyJoao = (await get(vitor, "/api/crm/conversations/?scope=team&person=u-
 ok(onlyJoao.length >= 1 && onlyJoao.every((c) => (c.attendantId ?? c.ownerId) === "u-joao"), "…one person's only");
 ok((await get(vitor, "/api/crm/contacts/c5/?peek=1")).status === 200 && Number(await sql(`SELECT unread_count FROM crm_contacts WHERE id = 'c5'`)) === 1, "following it doesn't read it for João");
 ok((await get(joao, "/api/crm/conversations/?scope=team")).status === 403, "an Atendente (only their own conversations) has no Equipe");
+
+// ---- someone else's conversation: only by a transfer, or an Administrador/Gestor (Vitor, dez/2026) ----
+await sql(`UPDATE crm_contacts SET owner_id = NULL, attendant_id = 'u-vitor', attendant_since = now() WHERE id = 'c3'`);
+ok((await inbound("5515990000003", "Oi, alguém aí?", "Carla")) === 200, "a contact Vitor attends (nobody's lead) writes");
+let refused = await send(joao, "POST", "/api/crm/contacts/c3/attendance/", { action: "assume" });
+ok(refused.status === 403 && /Peça para Vitor transferir/.test(refused.body?.error ?? ""), `João can't take it with Assumir (${refused.status} ${refused.body?.error})`);
+refused = await send(joao, "POST", "/api/crm/contacts/c3/messages/", { kind: "text", body: "Oi! Aqui é o João", takeover: true });
+ok(refused.status === 403 && (await sql(`SELECT attendant_id FROM crm_contacts WHERE id = 'c3'`)) === "u-vitor", "…nor by answering (\"Assumir e responder\")");
+ok((await send(vitor, "POST", "/api/crm/contacts/c3/attendance/", { action: "transfer", toUserId: "u-joao" })).status === 200, "Vitor transfers it to him");
+ok((await send(joao, "POST", "/api/crm/contacts/c3/messages/", { kind: "text", body: "Oi! Aqui é o João" })).status === 200, "…and now João answers");
+ok((await send(vitor, "POST", "/api/crm/contacts/c3/attendance/", { action: "assume" })).status === 200, "a Gestor still takes over anyone's");
+await send(vitor, "POST", "/api/crm/contacts/c3/attendance/", { action: "end" });
+
+// ---- waiting more than 10 minutes: back to the Fila (Vitor, dez/2026) ----
+// Eva (João took her from the Fila) waits 11 min; Ana (Vitor's lead from before) waits 30 min, Vitor attending.
+ok((await send(vitor, "POST", "/api/crm/contacts/c1/attendance/", { action: "assume" })).status === 200, "Vitor attends Ana");
+const age = async (id, minutes) => {
+  await sql(`UPDATE crm_messages SET created_at = created_at - make_interval(mins => $2) WHERE contact_id = $1`, [id, minutes]);
+  await sql(`UPDATE crm_contacts SET last_message_at = last_message_at - make_interval(mins => $2), last_inbound_at = last_inbound_at - make_interval(mins => $2) WHERE id = $1`, [id, minutes]);
+};
+await age("c5", 11);
+await age("c1", 30);
+
+// The Atendimento's order and filters, before they go back.
+const list = async (qs) => (await get(vitor, `/api/crm/conversations/?${qs}`)).body.rows.map((c) => c.id).filter((id) => id === "c1" || id === "c5");
+ok((await list("sort=waiting_long")).join() === "c1,c5", "order: waiting longest first (Ana 30 min, Eva 11 min)");
+ok((await list("sort=waiting_short")).join() === "c5,c1", "…or the most recent waits first");
+ok((await list("waiting_min=20")).join() === "c1", "filter: waiting more than 20 min (only Ana)");
+ok((await list("awaiting=1")).length === 0, "filter: waiting for the contact (neither: both wait for us)");
+const names = (await get(vitor, "/api/crm/conversations/?sort=name_asc")).body.rows.map((c) => c.name.toLowerCase());
+ok(names.join("|") === [...names].sort((a, b) => a.localeCompare(b)).join("|"), "order: name A–Z");
+const namesDesc = (await get(vitor, "/api/crm/conversations/?sort=name_desc")).body.rows.map((c) => c.name.toLowerCase());
+ok(namesDesc.join("|") === [...names].reverse().join("|"), "…and Z–A");
+
+const cron = await fetch(`${BASE}/api/cron/scheduled-messages/`, { headers: { Authorization: `Bearer ${CRON}` } }).then((r) => r.json());
+ok(cron.backToQueue === 2, `the every-minute job sends both back (${JSON.stringify(cron)})`);
+ok((await sql(`SELECT coalesce(attendant_id, '-') || '/' || coalesce(owner_id, '-') FROM crm_contacts WHERE id = 'c5'`)) === "-/-", "Eva: nobody attends, and she's nobody's lead again (João got her from the Fila)");
+ok((await ids(vitor, "queue")).rows.some((c) => c.id === "c5"), "…she's back in the Fila");
+ok((await sql(`SELECT count(*) FROM crm_tasks WHERE contact_id = 'c5' AND owner_id IS NOT NULL AND done_at IS NULL`)) === "0", "…her open task goes with her");
+ok((await sql(`SELECT coalesce(attendant_id, '-') || '/' || coalesce(owner_id, '-') FROM crm_contacts WHERE id = 'c1'`)) === "-/u-vitor", "Ana: nobody attends, but she stays Vitor's lead (it was his before)");
+ok(Number(await sql(`SELECT count(*) FROM crm_notifications WHERE user_id = 'u-joao' AND title = 'Voltou para a Fila: Eva Prado'`)) === 1, "João gets a notice in the bell");
+ok(Number(await sql(`SELECT count(*) FROM crm_events WHERE contact_id = 'c5' AND kind = 'attendance' AND payload->>'action' = 'returned'`)) === 1, "…and Eva's history says so");
+const again = await fetch(`${BASE}/api/cron/scheduled-messages/`, { headers: { Authorization: `Bearer ${CRON}` } }).then((r) => r.json());
+ok(again.backToQueue === 0, "running again changes nothing");
 
 // ---- exceptions on the Usuários e permissões screen ----
 ok((await send(admin, "PATCH", "/api/crm/team/u-joao/", { permissions: { useCentral: true } })).status === 200, "the Administrador grants the Central to João");

@@ -136,7 +136,8 @@ const panel = p.getByRole("region", { name: "Contato Eva Prado" });
 // Since dez/2026 the conversation's tasks are in the contact's side panel (no tabs in Conversas).
 await panel.getByRole("button", { name: "Painel do contato", exact: true }).click();
 const side = panel.getByRole("region", { name: "Painel do contato" });
-await side.getByText("Tarefas", { exact: true }).first().waitFor();
+await side.getByRole("tab", { name: "Tarefas" }).click();
+await side.getByRole("tabpanel").getByText("Tarefas", { exact: true }).first().waitFor();
 // (The task form's own Tarefa / Registro switch is a tablist too: look for the old panel tabs by name.)
 const counts = [
   await panel.getByRole("tab", { name: /^(Conversa|Detalhes e histórico|Negócio e tarefas)$/ }).count(),

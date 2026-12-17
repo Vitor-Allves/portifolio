@@ -33,6 +33,7 @@ import {
   type CrmTeamLoad,
   type CrmTeamMember,
 } from "./crm-types";
+import { AUTO_TAGS } from "./crm-catalog";
 import { isOptOutButtonText, isOptOutText } from "./crm-campaign-rules";
 import { isAutoReply } from "./crm-auto-reply";
 import type { PoolClient } from "pg";
@@ -532,7 +533,20 @@ export type ConversationFilters = Pick<ContactFilters, "q" | "owner" | "currentU
   scope?: "mine" | "queue" | "team";
   /** With scope "team": only this person's (attending, or owning one nobody attends). */
   person?: string;
+  /** Only the ones waiting for our answer at least this many minutes (Atendimento's filter). */
+  waitingMin?: number;
+  /** Only the ones where our message is the newest: waiting for the contact. */
+  awaitingContact?: boolean;
+  /** Atendimento's order (dez/2026); default = newest message first. */
+  sort?: ConversationSort;
 };
+
+/** How the Atendimento orders a list (Vitor, dez/2026: 500 in the Fila need a priority). */
+export const CONVERSATION_SORTS = ["recent", "waiting_long", "waiting_short", "contact_long", "name_asc", "name_desc"] as const;
+export type ConversationSort = (typeof CONVERSATION_SORTS)[number];
+export function isConversationSort(v: unknown): v is ConversationSort {
+  return typeof v === "string" && (CONVERSATION_SORTS as readonly string[]).includes(v);
+}
 
 /**
  * Who only asked to leave ("SAIR", "Não quero") — the CRM already answered,
@@ -546,9 +560,36 @@ const ONLY_LEFT = `(c.opted_out_at IS NOT NULL AND c.attendant_id IS NULL
                      AND so.created_at > c.opted_out_at + interval '1 minute'))`;
 
 /** The contact's first message after our last one (null when we answered last, or nothing came from them). */
-const WAITING_SINCE = `(SELECT min(m.created_at) FROM crm_messages m
-   WHERE m.contact_id = x.id AND m.direction = 'in' AND NOT m.auto_reply
-     AND m.created_at > COALESCE((SELECT max(o.created_at) FROM crm_messages o WHERE o.contact_id = x.id AND o.direction = 'out'), '-infinity'))`;
+const waitingSince = (alias: string) => `(SELECT min(m.created_at) FROM crm_messages m
+   WHERE m.contact_id = ${alias}.id AND m.direction = 'in' AND NOT m.auto_reply
+     AND m.created_at > COALESCE((SELECT max(o.created_at) FROM crm_messages o WHERE o.contact_id = ${alias}.id AND o.direction = 'out'), '-infinity'))`;
+const WAITING_SINCE = waitingSince("x");
+/** The newest message is the contact's: waiting for us. */
+const IS_WAITING = "(c.last_inbound_at IS NOT NULL AND c.last_inbound_at >= c.last_message_at)";
+/** Ours is the newest: waiting for the contact. */
+const IS_AWAITING_CONTACT = "(c.last_inbound_at IS NULL OR c.last_inbound_at < c.last_message_at)";
+
+/** ORDER BY for each Atendimento order; ties (and the ones not waiting) go newest first. */
+function conversationOrder(sort: ConversationSort | undefined, a: "c" | "x"): string {
+  const waiting = `(${a}.last_inbound_at IS NOT NULL AND ${a}.last_inbound_at >= ${a}.last_message_at)`;
+  const awaiting = `(${a}.last_inbound_at IS NULL OR ${a}.last_inbound_at < ${a}.last_message_at)`;
+  const since = a === "c" ? waitingSince("c") : "waiting_since";
+  const recent = `${a}.last_message_at DESC, ${a}.id DESC`;
+  switch (sort) {
+    case "waiting_long":
+      return `${waiting} DESC, ${since} ASC NULLS LAST, ${recent}`;
+    case "waiting_short":
+      return `${waiting} DESC, ${since} DESC NULLS LAST, ${recent}`;
+    case "contact_long":
+      return `${awaiting} DESC, ${a}.last_message_at ASC, ${a}.id ASC`;
+    case "name_asc":
+      return `lower(${a}.name) ASC, ${a}.id ASC`;
+    case "name_desc":
+      return `lower(${a}.name) DESC, ${a}.id DESC`;
+    default:
+      return recent;
+  }
+}
 
 /**
  * WhatsApp conversations — active contacts with at least one message — newest
@@ -599,7 +640,13 @@ export async function listConversations(
     }
   }
   // The newest message is the contact's: waiting for us.
-  if (f.waiting) extra.push("c.last_inbound_at IS NOT NULL AND c.last_inbound_at >= c.last_message_at");
+  if (f.waiting) extra.push(IS_WAITING);
+  if (f.waitingMin && f.waitingMin > 0) {
+    values.push(Math.floor(f.waitingMin));
+    extra.push(`${IS_WAITING} AND ${waitingSince("c")} <= now() - make_interval(mins => $${values.length}::int)`);
+  }
+  if (f.awaitingContact) extra.push(IS_AWAITING_CONTACT);
+  const sorted = f.sort && f.sort !== "recent" ? f.sort : undefined;
   if (f.stage && isCrmStage(f.stage)) {
     values.push(f.stage);
     extra.push(`EXISTS (SELECT 1 FROM crm_deals d WHERE d.contact_id = c.id AND d.stage = $${values.length})`);
@@ -607,7 +654,8 @@ export async function listConversations(
   const cut = (opts.before ?? "").lastIndexOf("|");
   const beforeAt = cut > 0 ? opts.before!.slice(0, cut) : "";
   const beforeId = cut > 0 ? opts.before!.slice(cut + 1) : "";
-  if (beforeAt && beforeId && !Number.isNaN(Date.parse(beforeAt))) {
+  // The cursor follows the newest-first order only (the Atendimento's other orders page by limit).
+  if (!sorted && beforeAt && beforeId && !Number.isNaN(Date.parse(beforeAt))) {
     values.push(new Date(beforeAt), beforeId);
     extra.push(`(c.last_message_at, c.id) < ($${values.length - 1}, $${values.length})`);
   }
@@ -619,8 +667,8 @@ export async function listConversations(
       `SELECT x.*, ARRAY(SELECT d.stage FROM crm_deals d LEFT JOIN crm_options o ON o.kind = 'stage' AND o.id = d.stage
                           WHERE d.contact_id = x.id GROUP BY d.stage, o.sort ORDER BY o.sort NULLS LAST, d.stage) AS deal_stages, ${WAITING_SINCE} AS waiting_since
        FROM (${CARD_SELECT} ${sql} AND ${extra.join(" AND ")}
-             ORDER BY c.last_message_at DESC, c.id DESC LIMIT $${values.length}) x
-       ORDER BY x.last_message_at DESC, x.id DESC`,
+             ORDER BY ${conversationOrder(sorted, "c")} LIMIT $${values.length}) x
+       ORDER BY ${conversationOrder(sorted, "x")}`,
       values
     ),
     db.query<{ n: string }>(`SELECT count(*) AS n FROM crm_contacts c ${unreadScope.sql} AND c.unread_count > 0`, unreadScope.values),
@@ -1125,15 +1173,15 @@ export async function markRead(id: string): Promise<void> {
 }
 
 /** null = no such contact. A contact without a phone (e-mail-only lead) can't be messaged on WhatsApp. */
-export async function getContactForSending(id: string): Promise<{ phone: string; lastInboundAt: string | null } | null> {
+export async function getContactForSending(id: string): Promise<{ phone: string; lastInboundAt: string | null; attendantId: string | null } | null> {
   const db = await getDb();
-  const { rows } = await db.query<{ phone: string | null; last_inbound_at: Date | null }>(
-    `SELECT phone, last_inbound_at FROM crm_contacts WHERE id = $1`,
+  const { rows } = await db.query<{ phone: string | null; last_inbound_at: Date | null; attendant_id: string | null }>(
+    `SELECT phone, last_inbound_at, attendant_id FROM crm_contacts WHERE id = $1`,
     [id]
   );
   if (!rows[0]) return null;
   if (!rows[0].phone) throw new CrmInputError("Este contato não tem WhatsApp cadastrado.");
-  return { phone: rows[0].phone, lastInboundAt: iso(rows[0].last_inbound_at) };
+  return { phone: rows[0].phone, lastInboundAt: iso(rows[0].last_inbound_at), attendantId: rows[0].attendant_id };
 }
 
 const MEDIA_LABEL: Record<string, string> = {
@@ -1172,13 +1220,27 @@ export async function recordOutbound(
     replyToWaId?: string | null;
   },
   actor: CrmActor
-): Promise<void> {
+): Promise<string> {
   const db = await getDb();
+  const id = randomUUID();
+  // One round trip (sending is waited on): the message, the conversation's
+  // last message and, when someone on the team wrote it (not a campaign), the
+  // "Aguardando cliente" tag (AUTO_TAGS) until the contact answers.
   await db.query(
-    `INSERT INTO crm_messages (id, contact_id, wa_message_id, direction, type, body, template_name, status, sent_by, campaign_id, media_id, media_mime, file_id, file_name, reply_to_wa_id)
-     VALUES ($1, $2, $3, 'out', $4, $5, $6, 'sent', $7, $8, $9, $10, $11, $12, $13)`,
+    `WITH m AS (
+       INSERT INTO crm_messages (id, contact_id, wa_message_id, direction, type, body, template_name, status, sent_by, campaign_id, media_id, media_mime, file_id, file_name, reply_to_wa_id)
+       VALUES ($1, $2, $3, 'out', $4, $5, $6, 'sent', $7, $8, $9, $10, $11, $12, $13)
+       RETURNING contact_id
+     ), c AS (
+       UPDATE crm_contacts SET last_message_at = now(), last_message_preview = $14, updated_at = now() WHERE id = (SELECT contact_id FROM m)
+       RETURNING id
+     )
+     INSERT INTO crm_contact_tags (contact_id, tag_id, applied_via)
+     SELECT c.id, t.id, 'automacao' FROM c JOIN crm_tags t ON t.id = $15 AND t.archived_at IS NULL
+     WHERE $7::text IS NOT NULL AND $8::text IS NULL
+     ON CONFLICT DO NOTHING`,
     [
-      randomUUID(),
+      id,
       contactId,
       data.waMessageId,
       data.type,
@@ -1191,12 +1253,11 @@ export async function recordOutbound(
       data.fileId ?? null,
       data.fileName ?? null,
       data.replyToWaId ?? null,
+      preview(data.type, data.body ?? (data.fileName ? `${MEDIA_LABEL[data.type] ?? "Arquivo"}: ${data.fileName}` : null), data.templateName),
+      AUTO_TAGS.awaitingContact,
     ]
   );
-  await db.query(
-    `UPDATE crm_contacts SET last_message_at = now(), last_message_preview = $2, updated_at = now() WHERE id = $1`,
-    [contactId, preview(data.type, data.body ?? (data.fileName ? `${MEDIA_LABEL[data.type] ?? "Arquivo"}: ${data.fileName}` : null), data.templateName)]
-  );
+  return id;
 }
 
 /**
@@ -1337,6 +1398,8 @@ async function applyInboundTx(client: PoolClient, contactId: string, e: InboundE
   if (!isNew && e.wasArchived) {
     await addEvent(client, contactId, "restored", { auto: true }, null);
   }
+  // The contact answered: no longer "Aguardando cliente" (AUTO_TAGS).
+  if (!isNew) await client.query(`DELETE FROM crm_contact_tags WHERE contact_id = $1 AND tag_id = $2`, [contactId, AUTO_TAGS.awaitingContact]);
 
   // A lead answering the team: its opportunities still in "Novo lead" move to "Primeiro contato".
   if (!isNew) {

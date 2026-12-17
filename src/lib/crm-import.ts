@@ -31,8 +31,8 @@ import {
   type CrmSource,
 } from "./crm-types";
 import { CrmInputError, cleanText, iso, type CrmActor } from "./crm-core";
-import { getCatalog } from "./crm-options";
-import { foldLabel, type CrmCatalog } from "./crm-catalog";
+import { autoTagTx, getCatalog } from "./crm-options";
+import { AUTO_TAGS, foldLabel, type CrmCatalog } from "./crm-catalog";
 
 function fold(value: string): string {
   return value
@@ -430,6 +430,8 @@ export async function commitImport(
     );
 
     if (ownerId && !prospect) await afterOwnersAssigned(client, ids.map((contactId) => ({ contactId, ownerId })), actor, true);
+    // The prospecting base: its origin is "Prospecção manual" (Vitor, dez/2026).
+    if (prospect) await autoTagTx(client, ids, AUTO_TAGS.prospectOrigin, "importacao", actor);
 
     // Tags from the sheet, recorded as applied by this import.
     const tagPairs = checked.fresh.flatMap((r, i) => r.tagIds.map((tagId) => ({ contactId: ids[i], tagId })));
@@ -614,6 +616,7 @@ export async function importToProspects(
         [marked.map((m) => m.id), marked.map((m) => m.leadAt), importId, imp.rows[0].file_name, actor.userId, actor.userName]
       );
     }
+    await autoTagTx(client, marked.map((m) => m.id), AUTO_TAGS.prospectOrigin, "importacao", actor);
     await client.query(`UPDATE crm_imports SET prospect_at = now() WHERE id = $1`, [importId]);
     return { prospects: cold.length, leads: answered.length, kept, dealsRemoved };
   });

@@ -914,6 +914,71 @@ valor `atendente` (a coluna é texto livre) e as exceções de permissão ganhar
   `conversations-e2e`, `whatsapp-web-e2e`, `scheduled-messages-e2e`, `ending`,
   `security-e2e` e `payments`.
 
+### Atendimento: painel em abas, fila ordenada, etiquetas automáticas, regras e envio na hora
+
+Pedidos do Vitor (dez/2026). Banco v42 sem mudança de estrutura: só a nova
+tabulação e a etiqueta de origem dos contatos que já estavam na base de
+prospecção.
+
+- **Painel do contato em abas:** Geral · Etiquetas · Tarefas · Dados ·
+  Encerrar · Histórico.
+  - No topo, sempre visíveis: nome, telefone, empresa, **Responsável** e
+    **Atendendo** (com o horário).
+  - Geral tem o atendimento (assumir, transferir, liberar, janela de 24h), as
+    informações do contato e a oportunidade no funil.
+  - As setas do teclado trocam de aba.
+- **Lista do Atendimento:**
+  - sem conversa aberta, a lista ocupa a tela toda;
+  - **Ordenar:** mais recentes; esperando há mais tempo / há menos tempo; sem
+    resposta do contato há mais tempo; nome de A a Z / de Z a A;
+  - **Mostrar:** todas; esperando nossa resposta; esperando há mais de 10 min,
+    1 hora ou 24 horas; aguardando o contato responder; não lidas;
+  - na rota: `&sort=`, `&waiting_min=`, `&awaiting=1` (veja
+    `src/app/api/crm/conversations/route.ts`).
+- **Etiquetas automáticas** (`AUTO_TAGS` em `crm-catalog.ts`):
+  - **Aguardando cliente:** entra quando alguém da equipe envia uma mensagem
+    (não campanha) e sai quando o contato escreve. Não vai para o histórico:
+    é o estado da conversa.
+  - **Origem "Prospecção manual":** todo contato importado para a base de
+    prospecção, ou que entra nela pelo botão da importação. A v42 marcou os
+    que já estavam na base, com uma linha no histórico de cada um.
+  - Etiqueta arquivada em Personalização deixa de ser aplicada.
+- **Conversa de outra pessoa:** só muda de mão por transferência.
+  - Administrador e Gestor ainda assumem qualquer conversa.
+  - Os outros veem "Peça para X transferir" no lugar de Assumir e de
+    "Assumir e responder". O servidor recusa com 403.
+- **10 minutos sem resposta, volta para a Fila** (`returnWaitingToQueue`):
+  - conta da primeira mensagem do contato sem resposta nossa (respostas
+    automáticas não contam);
+  - quem atendia deixa de atender e recebe um aviso no sino;
+  - se o lead veio para essa pessoa por ela ter puxado a conversa (Assumir,
+    ou junto com uma transferência), ele também sai dela, com as
+    oportunidades e tarefas abertas: volta para a Fila, para qualquer um;
+  - um lead que já era dela antes (carteira, atribuído à mão) continua dela:
+    fica em Meus, sem ninguém atendendo;
+  - tudo no histórico do contato;
+  - roda a cada minuto junto com o envio das mensagens agendadas
+    (`/api/cron/scheduled-messages/`) e pela consulta do sino das telas
+    abertas, no máximo a cada 20 segundos.
+- **Envio na hora:**
+  - o Enter mostra a mensagem na conversa no mesmo instante, com um relógio
+    ("Enviando"), e limpa a caixa;
+  - as mensagens saem em ordem, uma depois da outra;
+  - se o WhatsApp recusar, o texto volta para a caixa com o motivo;
+  - no servidor, as duas consultas do contato saem juntas, quem já atende não
+    passa pela trava de atendimento, e gravar a mensagem é uma ida só ao
+    banco (`recordOutbound` devolve o id).
+- **Lida:** os tracinhos azuis ficam com cor cheia, maiores e com a palavra
+  "Lida".
+- **Mensagem automática:**
+  - nova tabulação "Só mensagem automática (robô ou ausência)", no grupo
+    Sem contato;
+  - no relatório da campanha, um quadro próprio "Só mensagem automática",
+    com a parte das enviadas.
+- **Testes:** `atendimento-api` (ordem, filtros, etiqueta, transferência
+  obrigatória, volta para a Fila), `prospects-api` (origem),
+  `conversations-e2e` (abas, envio na hora), `schema` (v42).
+
 ### Atendimento em aba própria, menu ampliável, descadastro e atalhos do Resumo
 
 Pedido do Vitor (dez/2026). Nenhuma mudança no banco.

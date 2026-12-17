@@ -53,6 +53,10 @@ ok(imp.status === 201 && imp.body.counts.novo === 3, `3 contacts imported into t
 const [alfa, beta, gama] = [await idOf("5515991110001"), await idOf("5515991110002"), await idOf("5515991110003")];
 ok(alfa && beta && gama, "the three are in the CRM");
 ok((await sql(`SELECT count(*) FROM crm_contacts WHERE import_id = $1 AND prospect_since IS NOT NULL AND lead_at IS NULL`, [imp.body.importId])) === "3", "…in the base: prospect_since set, not a lead");
+ok(
+  (await sql(`SELECT count(*) FROM crm_contact_tags WHERE tag_id = 'origem-prospeccao-manual' AND applied_via = 'importacao' AND contact_id = ANY($1)`, [[alfa, beta, gama]])) === "3",
+  "…with the origin tag \"Prospecção manual\" (Vitor, dez/2026)"
+);
 ok((await sql(`SELECT count(*) FROM crm_deals WHERE contact_id = ANY($1)`, [[alfa, beta, gama]])) === "0", "no opportunity, even with \"criar oportunidades\" sent");
 ok((await sql(`SELECT consent_status FROM crm_contacts WHERE id = $1`, [alfa])) === "nao_informado", "consent stays as the sheet says (never \"sim\" by import)");
 await wait(800);
@@ -155,6 +159,7 @@ ok(conv1.status === 200, `Marketing (may import) turns it into a base (${JSON.st
 ok(conv1.body.prospects === 1 && conv1.body.leads === 1 && conv1.body.kept === 2 && conv1.body.dealsRemoved === 1, "1 into the base, 1 lead (answered), 2 kept (worked on), 1 opportunity removed");
 ok((await sql(`SELECT count(*) FROM crm_deals WHERE contact_id = $1`, [u1])) === "0", "the untouched one lost its Novo lead opportunity");
 ok((await sql(`SELECT (prospect_since IS NOT NULL AND lead_at IS NULL)::text FROM crm_contacts WHERE id = $1`, [u1])) === "true", "…and is in the base");
+ok((await sql(`SELECT count(*) FROM crm_contact_tags WHERE tag_id = 'origem-prospeccao-manual' AND contact_id = ANY($1)`, [[u1, u2, u3, u4]])) === "2", "…the two that went to the base get the origin \"Prospecção manual\"; the kept ones don't");
 ok((await sql(`SELECT (lead_at = (SELECT created_at FROM crm_messages WHERE id = 'm-old-in'))::text FROM crm_contacts WHERE id = $1`, [u2])) === "true", "who answered: a lead since the answer");
 ok((await sql(`SELECT count(*) FROM crm_deals WHERE contact_id = $1`, [u2])) === "1", "…keeping the opportunity");
 ok((await sql(`SELECT count(*)::text FROM crm_contacts WHERE id = ANY($1) AND prospect_since IS NULL`, [[u3, u4]])) === "2", "who was worked on stays as it was");

@@ -92,6 +92,7 @@ await list.getByRole("button", { name: /Ana Ribeiro/ }).click();
 const panel = p.getByRole("region", { name: "Contato Ana Ribeiro" });
 // Encerrar atendimento is in the conversation's side panel (the icon in the header).
 await panel.getByRole("button", { name: "Painel do contato", exact: true }).click();
+await panel.getByRole("region", { name: "Painel do contato" }).getByRole("tab", { name: "Encerrar" }).click();
 await panel.getByRole("region", { name: "Painel do contato" }).getByRole("button", { name: "Encerrar atendimento" }).click();
 const endDlg = p.getByRole("dialog", { name: "Encerrar atendimento" });
 await endDlg.getByText("Venda perdida (houve contato)", { exact: true }).click();

@@ -114,7 +114,7 @@ run_suite() {
     automations-api) local CRON_SECRET_FOR_TEST="test-only-cron-secret"; reset_db base campaigns && start_server && node tests/suites/automations.api.mjs ;;
     automations-e2e) reset_db base campaigns && start_server && node tests/suites/automations.e2e.mjs ;;
     conversations-api) reset_db base campaigns && start_server && node tests/suites/conversations.api.mjs ;;
-    atendimento-api) reset_db base campaigns && start_server && npx tsx tests/suites/atendimento.api.mjs ;;
+    atendimento-api) local CRON_SECRET_FOR_TEST="test-only-cron-secret"; reset_db base campaigns && start_server && npx tsx tests/suites/atendimento.api.mjs ;;
     atendimento-e2e) reset_db base campaigns && start_server && node tests/suites/atendimento.e2e.mjs ;;
     # Base de prospecção (v38): imported for a campaign, a lead only when it answers.
     prospects-api) reset_db base campaigns && start_server && node tests/suites/prospects.api.mjs ;;

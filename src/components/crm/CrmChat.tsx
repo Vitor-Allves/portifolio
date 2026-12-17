@@ -236,14 +236,30 @@ const TICKS: Record<string, { mark: string; label: string; blue: boolean }> = {
   played: { mark: "✓✓", label: "Ouvida", blue: true },
 };
 
+/**
+ * The ticks sit outside the faded time text (an ancestor's opacity can't be
+ * undone by a child), so the blue "Lida" shows at full strength, bigger and
+ * with the word next to it.
+ */
 function Ticks({ status }: { status: string }) {
-  if (status === "failed") return <span className="font-semibold"> · Falhou</span>;
+  if (status === "failed") return <span className="font-semibold opacity-80"> · Falhou</span>;
+  // Shown on Enter, before WhatsApp confirms it (the clock, like WhatsApp's).
+  if (status === "pending")
+    return (
+      <span title="Enviando" className="ml-1.5 inline-flex items-center opacity-70">
+        <svg viewBox="0 0 16 16" className="h-3 w-3" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
+          <circle cx="8" cy="8" r="6.2" />
+          <path d="M8 4.6V8l2.2 1.4" />
+        </svg>
+        <span className="sr-only">Enviando</span>
+      </span>
+    );
   const t = TICKS[status];
   if (!t) return null;
   return (
-    <span title={t.label} className={`ml-1 font-semibold tracking-[-0.15em] ${t.blue ? "text-[#53bdeb] opacity-100" : ""}`}>
-      <span aria-hidden="true">{t.mark}</span>
-      <span className="sr-only">{t.label}</span>
+    <span title={t.label} className={`ml-1.5 inline-flex items-center gap-1 font-bold ${t.blue ? "text-[#53bdeb]" : "opacity-60"}`}>
+      <span aria-hidden="true" className="text-[13px] leading-none tracking-[-0.2em]">{t.mark}</span>
+      {t.blue ? <span className="text-[10.5px] font-semibold">{t.label}</span> : <span className="sr-only">{t.label}</span>}
     </span>
   );
 }
@@ -386,9 +402,11 @@ export function MessageBubble({
               <MessageText text={message.body} />
             </p>
           )}
-          <p className="mt-1 text-[10.5px] opacity-60 text-right">
-            {dateTime(message.createdAt)}
-            {out && message.sentByName ? ` · ${message.sentByName}` : ""}
+          <p className="mt-1 flex items-center justify-end text-[10.5px]">
+            <span className="opacity-60">
+              {dateTime(message.createdAt)}
+              {out && message.sentByName ? ` · ${message.sentByName}` : ""}
+            </span>
             {out && message.status ? <Ticks status={message.status} /> : null}
           </p>
           {message.error && <p className={`mt-0.5 text-[11px] font-medium ${out ? "text-red-400" : "text-crm-red"}`}>{message.error}</p>}

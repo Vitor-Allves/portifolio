@@ -1550,10 +1550,12 @@ function CampaignResults({
         <Num label="Enviadas" value={k.sent} note={`de ${toSend} que podiam receber`} />
         <Num label="Entregues" value={k.delivered} note={`${pctOf(k.delivered, k.sent)} das enviadas`} />
         <Num label="Lidas" value={k.read} note={`${pctOf(k.read, k.sent)} das enviadas`} />
+        <Num label="Responderam" value={k.replied} note="pessoas, em até 3 dias" />
         <Num
-          label="Responderam"
-          value={k.replied}
-          note={k.autoReplied > 0 ? `em até 3 dias · fora ${k.autoReplied} ${k.autoReplied === 1 ? "resposta automática" : "respostas automáticas"}` : "em até 3 dias"}
+          label="Só mensagem automática"
+          value={k.autoReplied}
+          note={`${pctOf(k.autoReplied, k.sent)} das enviadas · robô ou ausência, sem resposta de uma pessoa`}
+          tone={k.autoReplied > 0 ? "text-crm-amber" : undefined}
         />
         <Num label="Interessados" value={k.interested} note="responderam com interesse" tone={k.interested > 0 ? "text-crm-green" : undefined} />
         <Num label="Viraram oportunidade" value={k.newDeals} note="em até 30 dias" />

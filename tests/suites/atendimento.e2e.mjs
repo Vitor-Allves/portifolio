@@ -30,8 +30,25 @@ const screen = j.getByRole("region", { name: "Tela de atendimento" });
 await screen.getByRole("button", { name: /Bruno Souza/ }).waitFor();
 ok((await screen.getByRole("button", { name: /Eva Prado/ }).count()) === 0, "Meus: his lead (Bruno), not Eva");
 await screen.getByRole("button", { name: /^Fila/ }).click();
-await screen.getByRole("button", { name: /Eva Prado/ }).click();
+// No conversation open: the list takes the whole width, with its order and filter (Vitor, dez/2026).
+const evaRow = screen.getByRole("button", { name: /Eva Prado/ });
+await evaRow.waitFor();
+const [rowBox, screenBox] = [await evaRow.boundingBox(), await screen.boundingBox()];
+ok(rowBox && screenBox && rowBox.width > screenBox.width * 0.9, `no conversation open: the list takes the whole width (${Math.round(rowBox?.width)} of ${Math.round(screenBox?.width)}px)`);
+await screen.getByLabel("Ordenar conversas").selectOption({ label: "Esperando há mais tempo" });
+await screen.getByLabel("Mostrar conversas").selectOption({ label: "Aguardando o contato responder" });
+await screen.getByText("Nenhuma conversa com esse filtro").waitFor();
+ok(true, "Mostrar: Aguardando o contato responder (Eva waits for us: not there)");
+await screen.getByLabel("Mostrar conversas").selectOption({ label: "Esperando nossa resposta" });
+await shot(j, "atendimento-lista-inteira");
+await evaRow.click();
 const panel = screen.getByRole("region", { name: "Contato Eva Prado" });
+const narrowRow = await evaRow.boundingBox();
+ok((narrowRow?.width ?? 9999) < screenBox.width * 0.5, "…a conversation opens beside it");
+for (const label of ["Ordenar conversas", "Mostrar conversas"]) {
+  const box = await screen.getByLabel(label).boundingBox();
+  ok(box && box.x + box.width <= narrowRow.x + narrowRow.width + 1, `…${label} stays inside the list`);
+}
 await panel.getByText("Ninguém está atendendo.").waitFor();
 await shot(j, "atendimento-fila");
 await panel.getByRole("button", { name: "Assumir", exact: true }).click();
@@ -43,19 +60,24 @@ ok(true, "…and she is in his Meus");
 await panel.getByLabel("Mensagem", { exact: true }).fill("Oi Eva! Já te mando os planos.");
 await panel.getByRole("button", { name: "Enviar", exact: true }).click();
 await panel.getByText("Oi Eva! Já te mando os planos.").waitFor();
+await panel.getByTitle("Enviando").waitFor({ state: "detached" });
 ok(true, "he answers");
 
 // ---- the side panel ----
 await panel.getByRole("button", { name: "Painel do contato", exact: true }).click();
 const side = panel.getByRole("region", { name: "Painel do contato" });
+await side.getByRole("tab", { name: "Etiquetas" }).click();
 const tags = side.getByRole("region", { name: "Etiquetas" });
 await tags.getByLabel("Adicionar etiqueta").selectOption({ label: "Dúvida" });
 await tags.getByText("Dúvida", { exact: true }).waitFor();
 ok(true, "tags");
+await side.getByRole("tab", { name: "Histórico" }).click();
 await side.getByLabel("Nova nota").fill("Pediu os planos de tráfego");
 await side.getByRole("button", { name: "Adicionar nota" }).click();
 await side.getByRole("region", { name: "Notas e histórico" }).getByText("Pediu os planos de tráfego").waitFor();
 ok(true, "writes a note");
+await side.getByRole("tab", { name: "Dados" }).click();
+await side.getByRole("group", { name: "Dados do contato" }).waitFor();
 ok(
   (await panel.getByRole("button", { name: "Resumo do lead" }).count()) === 0 &&
     (await side.getByRole("button", { name: "Arquivar contato" }).count()) === 0 &&
@@ -64,6 +86,7 @@ ok(
 );
 await shot(j, "atendimento-atendente");
 // Encerrar atendimento with Eva's open opportunity: venda perdida, through the tabulação.
+await side.getByRole("tab", { name: "Encerrar" }).click();
 await side.getByRole("button", { name: "Encerrar atendimento" }).click();
 const endDlg = j.getByRole("dialog", { name: "Encerrar atendimento" });
 await endDlg.getByText("Venda perdida (houve contato)", { exact: true }).click();

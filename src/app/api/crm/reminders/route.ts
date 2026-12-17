@@ -4,6 +4,7 @@ import { visibleTo } from "@/lib/crm-access";
 import { listReminders } from "@/lib/crm-tasks";
 import { listNotifications } from "@/lib/crm-automations";
 import { dispatchDueMessages, dueCheckWanted } from "@/lib/crm-scheduled-messages";
+import { queueCheckWanted, returnWaitingToQueue } from "@/lib/crm-conversations";
 
 export const runtime = "nodejs";
 
@@ -18,6 +19,9 @@ export async function GET(req: NextRequest) {
   if (actor instanceof NextResponse) return actor;
   if (dueCheckWanted()) {
     after(() => dispatchDueMessages().catch((err) => console.error("[crm/reminders] scheduled messages", err)));
+  }
+  if (queueCheckWanted()) {
+    after(() => returnWaitingToQueue().catch((err) => console.error("[crm/reminders] back to the Fila", err)));
   }
   try {
     const [reminders, notifications] = await Promise.all([listReminders(actor.userId, visibleTo(actor)), listNotifications(actor.userId)]);

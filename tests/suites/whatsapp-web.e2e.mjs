@@ -81,6 +81,7 @@ await replyBar.getByText("Respondendo a Eva Prado").waitFor();
 await box.fill("Fazemos *sim*! Te explico no áudio acima.");
 await box.press("Enter");
 await replyBar.waitFor({ state: "detached" });
+await panel.getByTitle("Enviando").waitFor({ state: "detached" }); // shown at once; WhatsApp confirms it after
 s = fakeGraphSent().at(-1);
 ok(s.type === "text" && s.context === evaWa, "Enter sends it as an answer to Eva's message (WhatsApp's quote)");
 const mine = panel.locator(`[id^="msg-"]`).filter({ hasText: "Te explico no áudio acima." }).first();
