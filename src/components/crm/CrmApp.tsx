@@ -347,6 +347,8 @@ function CrmAppInner({
   const [conversationId, setConversationId] = useState<string | null>(null);
   // The conversation open in the Atendimento, beside its list (wide screens only).
   const [atendimentoId, setAtendimentoId] = useState<string | null>(null);
+  /** Atendimento → Equipe: the open conversation is only followed (someone else's). */
+  const [atendimentoFollow, setAtendimentoFollow] = useState(false);
   /** Conversas (desktop): the contact's side panel stays open from one conversation to the next. */
   const [conversationSideOpen, setConversationSideOpen] = useState(false);
   const isWide = useSyncExternalStore(subscribeWide, () => window.matchMedia(WIDE_QUERY).matches, () => false);
@@ -863,15 +865,23 @@ function CrmAppInner({
             now={now}
             currentUserId={currentUserId}
             selectedId={atendimentoBeside ? atendimentoId : selected?.contactId ?? null}
-            onOpen={(id) => (atendimentoBeside ? setAtendimentoId(id) : setSelected({ contactId: id, tab: "conversa", fromConversation: true, reply: true }))}
+            onOpen={(id, follow) => {
+              setAtendimentoFollow(follow);
+              if (atendimentoBeside) setAtendimentoId(id);
+              else setSelected({ contactId: id, tab: "conversa", fromConversation: true, reply: !follow });
+            }}
+            canSeeTeam={caps.seeAllLeads && caps.seeOthersConversations}
             whatsappConfigured={whatsappConfigured}
             panel={
               atendimentoBeside && atendimentoId ? (
                 <CrmContactPanel
-                  key={`a-${atendimentoId}`}
+                  key={`a-${atendimentoId}-${atendimentoFollow ? "f" : "r"}`}
                   embedded
                   fromConversation
-                  mode="atendimento"
+                  // Equipe: following someone else's attendance — not read for them; "Responder" takes it.
+                  mode={atendimentoFollow ? "central" : "atendimento"}
+                  onReplyInAtendimento={atendimentoFollow ? () => setAtendimentoFollow(false) : undefined}
+                  followingTeam={atendimentoFollow}
                   sideOpen={conversationSideOpen}
                   onSideOpenChange={setConversationSideOpen}
                   contactId={atendimentoId}

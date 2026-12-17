@@ -7,7 +7,9 @@
 //   opportunity (venda perdida), no Resumo, no Arquivar;
 // - the server refuses the Central's routes to them;
 // - phone;
-// - a Gestor switches between Central and Atendimento in the header.
+// - a Gestor switches between Central and Atendimento in the header;
+// - Equipe: the Gestor follows João's conversations (each person's numbers;
+//   following doesn't read it for João; Responder steps in).
 import { go, inbound, launchBrowser, login, ok, shot, sql } from "../lib/helpers.mjs";
 
 const browser = await launchBrowser();
@@ -94,6 +96,24 @@ ok((await sw.getByRole("button", { name: "Atendimento" }).getAttribute("aria-pre
 await sw.getByRole("button", { name: "Central" }).click();
 await g.getByRole("heading", { name: "Funil de vendas", level: 1 }).waitFor();
 ok(true, "…and Central goes back to where he was (Funil de vendas)");
+
+// ---- Equipe: the Gestor follows what the others are attending ----
+ok((await inbound("5515990000002", "Ainda está aí?", "Bruno")) === 200, "Bruno (João's) writes again");
+await sw.getByRole("button", { name: "Atendimento" }).click();
+const gs = g.getByRole("region", { name: "Tela de atendimento" });
+await gs.getByRole("button", { name: "Equipe" }).click();
+const people = gs.getByRole("group", { name: "Atendimentos por pessoa" });
+await people.getByRole("button", { name: /^João · \d+ · 1 esperando/ }).waitFor();
+ok(true, "Equipe: each person's conversations and how many wait (João · 1 esperando)");
+await people.getByRole("button", { name: /^João/ }).click();
+await gs.getByRole("button", { name: /Bruno Souza/ }).click();
+await g.getByText(/Você está acompanhando/).waitFor();
+await g.waitForTimeout(800);
+ok(Number(await sql(`SELECT unread_count FROM crm_contacts WHERE id = 'c2'`)) >= 1, "following Bruno's conversation keeps it unread for João");
+await shot(g, "atendimento-equipe");
+await g.getByRole("button", { name: "Responder", exact: true }).click();
+await g.getByLabel("Mensagem", { exact: true }).waitFor();
+ok(true, "Responder: the Gestor steps into the conversation");
 
 ok(errors.length === 0, `no page errors (${errors.join(" | ")})`);
 await browser.close();

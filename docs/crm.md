@@ -646,6 +646,29 @@ WhatsApp está em [`whatsapp-crm-setup.md`](./whatsapp-crm-setup.md).
 
 ## Registro de alterações
 
+### Atendimento → Equipe: acompanhar os atendimentos dos outros
+
+Pedido do Vitor (dez/2026): "como admin geral eu quero ter visão de todos os
+atendimentos que estão sendo realizados pelos outros usuários".
+
+- **Onde:** nova aba **Equipe** no Atendimento, ao lado de Meus e Fila. Aparece
+  para quem pode ver as conversas de todo mundo: Administrador e Gestor por
+  padrão. A permissão é ajustável em Usuários e permissões.
+- **O que mostra:**
+  - as conversas que outra pessoa está atendendo, ou que são da carteira de
+    alguém e ninguém está atendendo;
+  - no topo, um botão por pessoa com o total de conversas e quantas esperam
+    resposta (no título, há quanto tempo espera a mais antiga). Clicar filtra
+    a lista por aquela pessoa.
+- **Abrir uma conversa da Equipe só acompanha:** ela continua não lida para
+  quem atende (o mesmo `?peek=1` da Central).
+- **Responder:** entra na conversa. Enviar uma mensagem assume o atendimento,
+  como em qualquer conversa que outra pessoa atende.
+- **Servidor:** `GET /api/crm/conversations/?scope=team[&person=<id>]` (e
+  `&counts=1` traz `team`, os números por pessoa). Quem vê só as próprias
+  conversas recebe 403.
+- **Testes:** `atendimento-api` e `atendimento-e2e`.
+
 ### Respostas automáticas e quem só pediu para sair (schema v41)
 
 Pedido do Vitor (dez/2026), depois da campanha de prospecção, com 350 envios e

@@ -379,6 +379,19 @@ export function isSingleEmoji(text: string): boolean {
   return parts.length === 1 && /\p{Extended_Pictographic}|\p{Regional_Indicator}|[\u20e3]/u.test(text) && !/[\p{L}\p{N}]/u.test(text.replace(/[0-9#*]\uFE0F?\u20E3/u, ""));
 }
 
+/** Atendimento → Equipe: one person's conversations right now. */
+export type CrmTeamLoad = {
+  userId: string;
+  name: string;
+  /** Attending, or theirs with nobody attending. */
+  total: number;
+  /** The contact wrote last: waiting for an answer. */
+  waiting: number;
+  unread: number;
+  /** Since when the longest-waiting one waits. */
+  oldestWaitAt: string | null;
+};
+
 export type CrmEventKind =
   | "created"
   | "stage"

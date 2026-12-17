@@ -88,6 +88,8 @@ type CrmContactPanelProps = {
   mode?: "central" | "atendimento";
   /** Central: "Responder no Atendimento" — the same conversation, on the screen that answers it. */
   onReplyInAtendimento?: () => void;
+  /** Atendimento → Equipe: following someone else's attendance (the button answers here, taking it over). */
+  followingTeam?: boolean;
 };
 
 const PANEL_REFRESH_MS = 5_000;
@@ -301,6 +303,7 @@ export default function CrmContactPanel({
   onSideOpenChange,
   mode = "central",
   onReplyInAtendimento,
+  followingTeam = false,
 }: CrmContactPanelProps) {
   const replying = mode === "atendimento";
   const { label, tag: tagById, tagGroups, stages, stageDot } = useCatalog();
@@ -1196,11 +1199,15 @@ export default function CrmContactPanel({
           )}
           <div role="note" aria-label="Responder" className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-crm-line bg-crm-sunken px-3 py-2.5 text-[12.5px]">
             <span className="min-w-0 flex-1 basis-56 text-crm-dim">
-              {caps.sendWhatsApp ? "Aqui você acompanha a conversa. Para responder ao contato, use o Atendimento." : "Aqui você acompanha a conversa. Seu perfil não envia mensagens."}
+              {followingTeam
+                ? `Você está acompanhando${detail.attendantName ? ` o atendimento de ${detail.attendantName}` : " esta conversa"}: ela continua não lida para quem atende.${caps.sendWhatsApp ? " Para entrar na conversa, clique em Responder." : ""}`
+                : caps.sendWhatsApp
+                  ? "Aqui você acompanha a conversa. Para responder ao contato, use o Atendimento."
+                  : "Aqui você acompanha a conversa. Seu perfil não envia mensagens."}
             </span>
             {caps.sendWhatsApp && onReplyInAtendimento && detail.phone && !detail.conversationHidden && (
               <button type="button" onClick={onReplyInAtendimento} className={CRM_BTN_PRIMARY}>
-                Responder no Atendimento
+                {followingTeam ? "Responder" : "Responder no Atendimento"}
               </button>
             )}
           </div>

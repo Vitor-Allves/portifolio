@@ -4,7 +4,8 @@
 // - without the Central the server closes every route but the Atendimento's;
 // - the Atendente works only their own leads and the queue: send, assume,
 //   tag, note, task, edit the contact, end with the tabulação;
-// - "Meus" / "Fila" and the tabs' badges;
+// - "Meus" / "Fila" and the tabs' badges; "Equipe" (the others', with each
+//   person's numbers) for who sees every conversation;
 // - the Central reads a conversation without clearing its unread count (?peek=1);
 // - exceptions: Central granted to an Atendente, taken from a Gestor; an
 //   Administrador always keeps it.
@@ -95,6 +96,19 @@ ok((await send(joao, "POST", "/api/crm/tasks/", { contactId: "c5", title: "Manda
 ok((await send(joao, "POST", "/api/crm/contacts/c2/ending/", { group: "sem_conversao", reason: "sem_resposta", note: "Não respondeu mais" })).status === 200, "…and ends Bruno's with the tabulação");
 ok((await send(joao, "PATCH", "/api/crm/contacts/c5/", { archived: true })).status === 403, "archiving isn't an Atendente's");
 ok((await get(joao, "/api/crm/contacts/c5/lgpd/")).status === 403, "…nor the LGPD tools");
+
+// ---- Equipe: who sees every conversation follows the others' (asked by Vitor, dez/2026) ----
+ok((await inbound("5515990000005", "Pode mandar sim!", "Eva")) === 200, "Eva answers João");
+let team = await ids(vitor, "team");
+const teamIds = team.rows.map((c) => c.id);
+ok(teamIds.includes("c5") && !teamIds.includes("c1"), `Vitor's Equipe: Eva (João attends), not Ana (his own) (${teamIds})`);
+const joaoLoad = team.team?.find((p) => p.userId === "u-joao");
+ok(joaoLoad && joaoLoad.total >= 1 && joaoLoad.waiting >= 1 && joaoLoad.oldestWaitAt, `…João's numbers on top: conversations, waiting, since when (${JSON.stringify(joaoLoad)})`);
+ok(!team.team.some((p) => p.userId === "u-vitor"), "…not his own");
+const onlyJoao = (await get(vitor, "/api/crm/conversations/?scope=team&person=u-joao")).body.rows;
+ok(onlyJoao.length >= 1 && onlyJoao.every((c) => (c.attendantId ?? c.ownerId) === "u-joao"), "…one person's only");
+ok((await get(vitor, "/api/crm/contacts/c5/?peek=1")).status === 200 && Number(await sql(`SELECT unread_count FROM crm_contacts WHERE id = 'c5'`)) === 1, "following it doesn't read it for João");
+ok((await get(joao, "/api/crm/conversations/?scope=team")).status === 403, "an Atendente (only their own conversations) has no Equipe");
 
 // ---- exceptions on the Usuários e permissões screen ----
 ok((await send(admin, "PATCH", "/api/crm/team/u-joao/", { permissions: { useCentral: true } })).status === 200, "the Administrador grants the Central to João");
