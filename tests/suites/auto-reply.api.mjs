@@ -121,7 +121,7 @@ ok((await lastAuto(2)) === "f", "…that one is the person's");
 await wait(400);
 c = await contact(2);
 ok(c.unread_count === 1 && c.last_inbound_at !== null && c.lead_at !== null && c.deals === 1, `…unread 1, a lead with an opportunity (${JSON.stringify(c)})`);
-ok((await listed("mine")).includes(P(2).id), "…in the Atendimento (Meus)");
+ok((await listed("queue")).includes(P(2).id), "…in the Atendimento (the Fila: a campaign answer arrives without an owner)");
 
 // ---- 3. "Quero receber" tapped seconds after: a person ----
 await template(3);
@@ -139,7 +139,7 @@ ok(!(await listed("mine")).includes(P(4).id) && !(await listed("queue")).include
 ok((await listed("mine", "Prospect 4")).includes(P(4).id), "…a search still finds it");
 await sql(`UPDATE crm_contacts SET opted_out_at = opted_out_at - interval '2 minutes', last_inbound_at = last_inbound_at - interval '2 minutes' WHERE id = $1`, [P(4).id]);
 await sql(`UPDATE crm_messages SET created_at = created_at - interval '2 minutes' WHERE contact_id = $1`, [P(4).id]);
-ok((await send(P(4).phone, "Na verdade, quero sim. Pode mandar")) === 200 && (await listed("mine")).includes(P(4).id), "writing again brings it back");
+ok((await send(P(4).phone, "Na verdade, quero sim. Pode mandar")) === 200 && (await listed("queue")).includes(P(4).id), "writing again brings it back (to the Fila)");
 
 // ---- 5. "É de uma pessoa" ----
 await template(5);
@@ -154,7 +154,7 @@ await wait(400);
 c = await contact(5);
 ok((await lastAuto(5)) === "f" && c.last_inbound_at !== null && c.lead_at !== null && c.deals === 1, "…now the person's answer: a lead with an opportunity");
 ok(c.unread_count === 0, "…not unread (who marked it is looking at it)");
-ok((await listed("mine")).includes(P(5).id), "…in the Atendimento");
+ok((await listed("queue")).includes(P(5).id), "…in the Atendimento (the Fila)");
 ok((await sql(`SELECT count(*) FROM crm_events WHERE contact_id = $1 AND kind = 'auto_reply' AND payload->>'action' = 'pessoa'`, [P(5).id])) === "1", "…in the history");
 const again = await json(await vitor.post(`${BASE}/api/crm/contacts/${P(5).id}/messages/not-auto/`, { data: { messageId: mid } }));
 ok(again.status === 400, "twice is refused");

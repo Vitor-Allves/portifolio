@@ -326,7 +326,10 @@ export async function commitImport(
   return withTransaction(async (client) => {
     // One import at a time, so two people importing the same sheet can't both pass the duplicate check.
     await client.query(`SELECT pg_advisory_xact_lock(hashtext('crm_import'))`);
-    const ownerId = typeof defaults.ownerId === "string" && defaults.ownerId ? defaults.ownerId : null;
+    // Base de prospecção (v38): not leads until they answer — no opportunity, no "leads atribuídos" notice.
+    const prospect = defaults.prospect === true;
+    // …and no owner (asked by Vitor, dez/2026): whoever takes the conversation when they answer becomes it.
+    const ownerId = !prospect && typeof defaults.ownerId === "string" && defaults.ownerId ? defaults.ownerId : null;
     if (ownerId) {
       const ok = await client.query(`SELECT 1 FROM internal_users WHERE id = $1 AND revoked_at IS NULL`, [ownerId]);
       if (ok.rows.length === 0) throw new CrmInputError("Responsável inválido.");
@@ -334,8 +337,6 @@ export async function commitImport(
     const checked = await checkRows(client, rows, defaults);
     const summary = summarize(checked);
     const importId = randomUUID();
-    // Base de prospecção (v38): not leads until they answer — no opportunity, no "leads atribuídos" notice.
-    const prospect = defaults.prospect === true;
     await client.query(
       `INSERT INTO crm_imports (id, file_name, created_by, created_by_name, row_count, created_count, skipped_count, error_count, prospect_at)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, CASE WHEN $9::boolean THEN now() END)`,

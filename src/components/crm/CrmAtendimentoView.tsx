@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
-import type { CrmConversation } from "@/lib/crm-types";
+import type { CrmConversation, CrmTeamLoad } from "@/lib/crm-types";
 import { CRM_INPUT, CRM_SEGMENT_TRACK, crmSegment } from "./crm-styles";
 import { ConversationRow } from "./CrmConversationsView";
 import { Mascot } from "./crm-brand";
@@ -9,8 +9,8 @@ import { Mascot } from "./crm-brand";
 const PAGE = 60;
 const MAX_ROWS = 200;
 
-type Tab = "mine" | "queue";
-type Result = { key: string; rows: CrmConversation[]; hasMore: boolean; counts: { mineUnread: number; queue: number } };
+type Tab = "mine" | "queue" | "team";
+type Result = { key: string; rows: CrmConversation[]; hasMore: boolean; counts: { mineUnread: number; queue: number }; team: CrmTeamLoad[] | null };
 
 /**
  * Atendimento (dez/2026): where the team answers the contacts. On the left,
@@ -18,6 +18,10 @@ type Result = { key: string; rows: CrmConversation[]; hasMore: boolean; counts: 
  * the "Fila" (someone wrote and nobody has the lead nor attends it: anyone
  * takes it with Assumir); on the right, the whole conversation. The Central
  * only follows conversations; answering happens here.
+ *
+ * "Equipe" (asked by Vitor, dez/2026), for who sees every conversation: what
+ * the others are attending, each person's numbers on top. Opening one only
+ * follows it (it stays unread for whoever attends); "Responder" takes it over.
  */
 export default function CrmAtendimentoView({
   version,
@@ -27,17 +31,24 @@ export default function CrmAtendimentoView({
   onOpen,
   panel,
   whatsappConfigured,
+  canSeeTeam,
 }: {
   version: number;
   now: number;
   currentUserId: string;
   selectedId: string | null;
-  onOpen: (contactId: string) => void;
+  /** `follow`: opened from Equipe — only follow it, don't take it. */
+  onOpen: (contactId: string, follow: boolean) => void;
+  /** Sees every conversation (Administrador, Gestor): the Equipe tab. */
+  canSeeTeam: boolean;
   /** The open conversation, beside the list on wide screens. */
   panel: ReactNode;
   whatsappConfigured: boolean;
 }) {
   const [tab, setTab] = useState<Tab>("mine");
+  /** Equipe: only this person's conversations (null = everyone's). */
+  const [person, setPerson] = useState<string | null>(null);
+  const [team, setTeam] = useState<CrmTeamLoad[] | null>(null);
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
   const [limit, setLimit] = useState(PAGE);
@@ -49,17 +60,20 @@ export default function CrmAtendimentoView({
     return () => clearTimeout(t);
   }, [search]);
 
-  const key = JSON.stringify([tab, query]);
+  const key = JSON.stringify([tab, query, tab === "team" ? person : null]);
   useEffect(() => {
     let cancelled = false;
     const qs = new URLSearchParams({ scope: tab, limit: String(limit), counts: "1" });
     if (query) qs.set("q", query);
+    if (tab === "team" && person) qs.set("person", person);
     fetch(`/api/crm/conversations/?${qs}`)
       .then(async (res) => {
         if (!res.ok) throw new Error("fetch failed");
-        const data = (await res.json()) as { rows: CrmConversation[]; next: string | null; counts: Result["counts"] };
+        const data = (await res.json()) as { rows: CrmConversation[]; next: string | null; counts: Result["counts"]; team?: CrmTeamLoad[] };
         if (!cancelled) {
-          setResult({ key, rows: data.rows, hasMore: Boolean(data.next), counts: data.counts });
+          setResult({ key, rows: data.rows, hasMore: Boolean(data.next), counts: data.counts, team: data.team ?? null });
+          // The people's numbers stay on screen while another person's list loads.
+          if (data.team) setTeam(data.team);
           setError(false);
         }
       })
@@ -67,11 +81,13 @@ export default function CrmAtendimentoView({
     return () => {
       cancelled = true;
     };
-  }, [key, tab, query, limit, version]);
+  }, [key, tab, query, person, limit, version]);
 
   const rows = result?.rows ?? [];
   const loading = !result || result.key !== key;
   const counts = result?.counts;
+  const teamTotal = team?.reduce((n, p) => n + p.total, 0) ?? 0;
+  const teamWaiting = team?.reduce((n, p) => n + p.waiting, 0) ?? 0;
 
   return (
     <section aria-label="Tela de atendimento" className="space-y-3">
@@ -94,7 +110,36 @@ export default function CrmAtendimentoView({
               >
                 Fila{counts && counts.queue > 0 ? ` · ${counts.queue}` : ""}
               </button>
+              {canSeeTeam && (
+                <button
+                  type="button"
+                  aria-pressed={tab === "team"}
+                  onClick={() => (setTab("team"), setLimit(PAGE))}
+                  title="O que os outros estão atendendo agora"
+                  className={crmSegment(tab === "team")}
+                >
+                  Equipe
+                </button>
+              )}
             </div>
+            {tab === "team" && team && (
+              <div role="group" aria-label="Atendimentos por pessoa" className="flex flex-wrap gap-1.5">
+                <TeamChip active={person === null} onClick={() => (setPerson(null), setLimit(PAGE))} label="Todos" total={teamTotal} waiting={teamWaiting} />
+                {team.map((p) => (
+                  <TeamChip
+                    key={p.userId}
+                    active={person === p.userId}
+                    onClick={() => (setPerson(p.userId), setLimit(PAGE))}
+                    label={p.name.split(" ")[0]}
+                    title={p.name}
+                    total={p.total}
+                    waiting={p.waiting}
+                    since={p.oldestWaitAt}
+                    now={now}
+                  />
+                ))}
+              </div>
+            )}
             <input
               type="search"
               value={search}
@@ -116,14 +161,16 @@ export default function CrmAtendimentoView({
               <div className="flex flex-col items-center text-center gap-2 px-6 py-10">
                 <Mascot name={query ? "titanDoubt" : "legacyHello"} decorative className="h-24 w-auto" />
                 <p className="text-[13px] font-semibold">
-                  {query ? "Nada com essa busca" : tab === "mine" ? "Nenhuma conversa sua agora" : "Fila vazia"}
+                  {query ? "Nada com essa busca" : tab === "mine" ? "Nenhuma conversa sua agora" : tab === "team" ? "Ninguém da equipe com conversa agora" : "Fila vazia"}
                 </p>
                 <p className="text-[12px] text-crm-dim">
                   {query
                     ? "Tente outro nome, empresa ou telefone."
                     : tab === "mine"
                       ? "Veja a Fila: quem escreveu e ainda não tem ninguém atendendo."
-                      : "Todo mundo que escreveu já tem alguém atendendo."}
+                      : tab === "team"
+                        ? "Aqui aparecem as conversas que os outros estão atendendo."
+                        : "Todo mundo que escreveu já tem alguém atendendo."}
                 </p>
               </div>
             ) : (
@@ -131,7 +178,7 @@ export default function CrmAtendimentoView({
                 <ul className="divide-y divide-crm-line">
                   {rows.map((c) => (
                     <li key={c.id}>
-                      <ConversationRow c={c} selected={c.id === selectedId} now={now} currentUserId={currentUserId} onOpen={() => onOpen(c.id)} />
+                      <ConversationRow c={c} selected={c.id === selectedId} now={now} currentUserId={currentUserId} onOpen={() => onOpen(c.id, tab === "team")} />
                     </li>
                   ))}
                 </ul>
@@ -157,12 +204,59 @@ export default function CrmAtendimentoView({
               <Mascot name="legacyHello" decorative className="h-32 w-auto" />
               <p className="crm-display text-[17px]">Escolha uma conversa</p>
               <p className="text-[12.5px] text-crm-dim max-w-sm">
-                {tab === "queue" ? "Abra uma conversa da fila e clique em Assumir para ela passar a ser sua." : "A conversa abre aqui, com o painel do contato no ícone do canto."}
+                {tab === "queue"
+                  ? "Abra uma conversa da fila e clique em Assumir para ela passar a ser sua."
+                  : tab === "team"
+                    ? "Abra uma conversa para acompanhar: ela continua não lida para quem atende. Para entrar na conversa, clique em Responder."
+                    : "A conversa abre aqui, com o painel do contato no ícone do canto."}
               </p>
             </div>
           )}
         </div>
       </div>
     </section>
+  );
+}
+
+/** One person in Equipe: how many conversations, how many waiting (and for how long the oldest). */
+function TeamChip({
+  active,
+  onClick,
+  label,
+  title,
+  total,
+  waiting,
+  since,
+  now,
+}: {
+  active: boolean;
+  onClick: () => void;
+  label: string;
+  title?: string;
+  total: number;
+  waiting: number;
+  since?: string | null;
+  now?: number;
+}) {
+  const minutes = since && now ? Math.max(0, Math.round((now - Date.parse(since)) / 60_000)) : null;
+  const wait = minutes === null ? "" : minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h`;
+  return (
+    <button
+      type="button"
+      aria-pressed={active}
+      onClick={onClick}
+      title={`${title ?? label}: ${total} ${total === 1 ? "conversa" : "conversas"}${waiting > 0 ? `, ${waiting} esperando resposta${wait ? ` (a mais antiga há ${wait})` : ""}` : ""}`}
+      className={`rounded-full border px-2.5 py-1 text-[11.5px] leading-none transition-colors ${
+        active ? "border-crm-accent bg-crm-accent/10 text-crm-text font-semibold" : "border-crm-line text-crm-dim hover:bg-crm-hover"
+      }`}
+    >
+      {label} · {total}
+      {waiting > 0 && (
+        <>
+          {" "}
+          <span className="text-crm-amber font-semibold">· {waiting} esperando</span>
+        </>
+      )}
+    </button>
   );
 }

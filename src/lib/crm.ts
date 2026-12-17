@@ -30,6 +30,7 @@ import {
   type CrmPage,
   type CrmQuickReply,
   type CrmSource,
+  type CrmTeamLoad,
   type CrmTeamMember,
 } from "./crm-types";
 import { isOptOutButtonText, isOptOutText } from "./crm-campaign-rules";
@@ -524,9 +525,13 @@ export type ConversationFilters = Pick<ContactFilters, "q" | "owner" | "currentU
   waiting?: boolean;
   /**
    * Atendimento (dez/2026): "mine" = the ones this person attends or owns;
-   * "queue" = nobody's and nobody attending (anyone may take them).
+   * "queue" = nobody's and nobody attending (anyone may take them);
+   * "team" = the ones someone else attends or owns (who follows the team:
+   * sees every conversation).
    */
-  scope?: "mine" | "queue";
+  scope?: "mine" | "queue" | "team";
+  /** With scope "team": only this person's (attending, or owning one nobody attends). */
+  person?: string;
 };
 
 /**
@@ -585,6 +590,13 @@ export async function listConversations(
     extra.push(`(c.attendant_id = $${values.length} OR c.owner_id = $${values.length})`);
   } else if (f.scope === "queue") {
     extra.push("c.attendant_id IS NULL AND c.owner_id IS NULL");
+  } else if (f.scope === "team" && f.currentUserId) {
+    values.push(f.currentUserId);
+    extra.push(`COALESCE(c.attendant_id, c.owner_id) <> $${values.length}`);
+    if (f.person) {
+      values.push(f.person);
+      extra.push(`COALESCE(c.attendant_id, c.owner_id) = $${values.length}`);
+    }
   }
   // The newest message is the contact's: waiting for us.
   if (f.waiting) extra.push("c.last_inbound_at IS NOT NULL AND c.last_inbound_at >= c.last_message_at");
@@ -643,6 +655,42 @@ export async function atendimentoCounts(userId: string, visibleTo: string | null
     values
   );
   return { mineUnread: Number(rows[0]?.mine_unread ?? 0), queue: Number(rows[0]?.queue ?? 0) };
+}
+
+/**
+ * Atendimento → Equipe (asked by Vitor, dez/2026: "como admin geral quero ter
+ * visão de todos os atendimentos"): per person, the conversations they have —
+ * attending, or theirs with nobody attending — how many wait for an answer
+ * and how many have unread messages. The same conversations as the list.
+ */
+export async function atendimentoTeam(userId: string): Promise<CrmTeamLoad[]> {
+  const scope = contactWhere({ visibleTo: null, prospects: "include" });
+  const values = [...scope.values, userId];
+  const me = `$${values.length}`;
+  const db = await getDb();
+  const { rows } = await db.query<{ id: string; name: string; total: string; waiting: string; unread: string; oldest_wait: Date | null }>(
+    `SELECT u.id, u.name, count(*) AS total,
+            count(*) FILTER (WHERE c.last_inbound_at IS NOT NULL AND c.last_inbound_at >= c.last_message_at) AS waiting,
+            count(*) FILTER (WHERE c.unread_count > 0) AS unread,
+            min(c.last_inbound_at) FILTER (WHERE c.last_inbound_at IS NOT NULL AND c.last_inbound_at >= c.last_message_at) AS oldest_wait
+     FROM crm_contacts c JOIN internal_users u ON u.id = COALESCE(c.attendant_id, c.owner_id)
+     ${scope.sql} AND c.last_message_at IS NOT NULL
+       AND (c.last_inbound_at IS NOT NULL OR EXISTS (
+            SELECT 1 FROM crm_messages om WHERE om.contact_id = c.id AND om.direction = 'out' AND om.campaign_id IS NULL))
+       AND NOT ${ONLY_LEFT}
+       AND COALESCE(c.attendant_id, c.owner_id) <> ${me}
+     GROUP BY u.id, u.name
+     ORDER BY count(*) FILTER (WHERE c.last_inbound_at IS NOT NULL AND c.last_inbound_at >= c.last_message_at) DESC, count(*) DESC, u.name`,
+    values
+  );
+  return rows.map((r) => ({
+    userId: r.id,
+    name: r.name,
+    total: Number(r.total),
+    waiting: Number(r.waiting),
+    unread: Number(r.unread),
+    oldestWaitAt: iso(r.oldest_wait),
+  }));
 }
 
 /** Normalized phone, or null when empty. Throws on something that can't be a phone. */
@@ -1306,7 +1354,15 @@ async function applyInboundTx(client: PoolClient, contactId: string, e: InboundE
   // Novo lead. Not on "SAIR" / "Não quero" (still only in the base). After
   // the move above, so the new one starts in Novo lead.
   if (!isNew && e.wasCold && !optingOut) {
-    await client.query(`UPDATE crm_contacts SET lead_at = $2, updated_at = now() WHERE id = $1 AND lead_at IS NULL`, [contactId, at]);
+    // Without an owner (asked by Vitor, dez/2026: "toda ação que teve resposta
+    // chega sem responsável, o responsável é quem puxa o cliente"): it goes to
+    // the Fila, and whoever takes the conversation becomes the owner.
+    const before = await client.query<{ owner_name: string | null }>(
+      `SELECT u.name AS owner_name FROM crm_contacts c LEFT JOIN internal_users u ON u.id = c.owner_id WHERE c.id = $1`,
+      [contactId]
+    );
+    await client.query(`UPDATE crm_contacts SET lead_at = $2, owner_id = NULL, updated_at = now() WHERE id = $1 AND lead_at IS NULL`, [contactId, at]);
+    if (before.rows[0]?.owner_name) await addEvent(client, contactId, "owner", { from: before.rows[0].owner_name, to: null, via: "resposta" }, null);
     const open = await client.query(`SELECT 1 FROM crm_deals WHERE contact_id = $1 AND stage NOT IN ('ganho', 'perdido') LIMIT 1`, [contactId]);
     if (open.rows.length === 0) await createDealTx(client, { contactId }, null);
     await addEvent(client, contactId, "prospect", { action: "lead", via: "resposta", newDeal: open.rows.length === 0 }, null);
