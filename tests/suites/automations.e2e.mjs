@@ -13,14 +13,14 @@ await a.getByRole("heading", { level: 1, name: "Automações" }).waitFor();
 const list = a.getByRole("list", { name: "Lista de automações" });
 await list.getByRole("region", { name: "Novo lead: tarefa de primeiro contato" }).waitFor();
 ok(
-  (await list.getByRole("listitem").count()) === 15 && (await list.getByRole("region", { name: "Proposta perto do vencimento: aviso" }).count()) === 0,
-  "fifteen rules: ten of Fase 3, four of the evolução (the two about proposals left with Propostas), lead de cliente"
+  (await list.getByRole("listitem").count()) === 16 && (await list.getByRole("region", { name: "Proposta perto do vencimento: aviso" }).count()) === 0,
+  "sixteen rules: ten of Fase 3, four of the evolução (the two about proposals left with Propostas), lead de cliente, aviso de resposta"
 );
 ok((await list.getByText("Disponível na Fase 5 (clientes ativos)").count()) === 0, "7, 8 and 9 can be turned on (Fase 5 is here)");
 ok(await a.getByText(/ainda não agendada no servidor/).isVisible(), "says the daily check isn't scheduled yet (no CRON_SECRET here)");
 ok(
-  (await list.getByText("Desativada", { exact: true }).count()) === 13 && (await list.getByText("Ativa", { exact: true }).count()) === 2,
-  "everything starts off, except the notice the CRM already gave (transfer requested)"
+  (await list.getByText("Desativada", { exact: true }).count()) === 13 && (await list.getByText("Ativa", { exact: true }).count()) === 3,
+  "everything starts off, except the notices the CRM already gave (transfer requested, lead de cliente) and the reply notice"
 );
 
 // ---- turn on "Novo lead", adjust "Proposta enviada" ----

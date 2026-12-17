@@ -122,6 +122,7 @@ function responsible(def: AutomationDef, cfg: AutomationConfig, team: CrmTeamMem
   if (def.id === "lead_cliente")
     return [cfg.notifyManagers ? "Gestores e Administradores" : "", cfg.notifyOwner ? "o responsável pelo cliente" : "", cfg.whatsappTo ? "WhatsApp configurado" : ""].filter(Boolean).join(", ") || "Ninguém";
   if (def.id === "proposta_aprovada") return `Responsável da proposta${cfg.notifyManagers ? " (aviso também aos Gestores)" : ""}`;
+  if (def.id === "resposta_whatsapp") return "O WhatsApp de avisos (o salvo na automação 17)";
   if (def.id === "proposta_vencendo") return `Responsável da proposta (sem responsável: ${cfg.fallbackOwnerId ? name(cfg.fallbackOwnerId) : "não avisa ninguém"})`;
   if (def.id === "oportunidade_sem_responsavel") return cfg.fallbackOwnerId ? name(cfg.fallbackOwnerId) : "Gestores e Administradores";
   if (CLIENT_RULES.includes(def.id)) return `Responsável pelo cliente (sem responsável: ${cfg.fallbackOwnerId ? name(cfg.fallbackOwnerId) : def.id === "renovacao_contrato" ? "não avisa ninguém" : "ninguém"})`;
