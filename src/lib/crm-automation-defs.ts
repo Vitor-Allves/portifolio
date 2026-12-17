@@ -31,7 +31,8 @@ export type AutomationId =
   | "oportunidade_sem_responsavel"
   | "transferencia_solicitada"
   | "proposta_aprovada"
-  | "lead_cliente";
+  | "lead_cliente"
+  | "resposta_whatsapp";
 
 /** Every adjustable parameter; each automation uses some of them (`fields`). */
 export type AutomationConfig = {
@@ -307,6 +308,19 @@ export const AUTOMATION_DEFS: AutomationDef[] = [
     available: true,
     fields: ["notifyManagers", "notifyOwner", "dailySummary", "whatsappTo", "whatsappAlertTemplate", "whatsappTemplate"],
     defaults: { notifyManagers: true, notifyOwner: true, dailySummary: true, whatsappTo: "", whatsappAlertTemplate: "", whatsappTemplate: "" },
+  },
+  {
+    id: "resposta_whatsapp",
+    number: 18,
+    name: "Contato respondeu: aviso no WhatsApp",
+    trigger: "Um contato escreve no WhatsApp do CRM depois da última mensagem da equipe (ou pela primeira vez).",
+    condition: "Um aviso por resposta: as mensagens seguidas do mesmo contato não repetem o aviso. “SAIR” e “Não quero” não avisam.",
+    action:
+      "Mensagem no WhatsApp de avisos (o mesmo da automação 17, com a mesma regra da janela de 24h) com o nome, o telefone e o começo do que o contato escreveu.",
+    scheduled: false,
+    available: true,
+    fields: [],
+    defaults: {},
   },
 ];
 

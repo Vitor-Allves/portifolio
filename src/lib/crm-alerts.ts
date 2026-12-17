@@ -34,6 +34,9 @@ export async function newMessageAlerts(s: CrmSession, afterRaw: unknown): Promis
      JOIN crm_contacts c ON c.id = m.contact_id
      WHERE m.direction = 'in' AND m.created_at > now() - interval '${WINDOW}' AND m.seq > $1
        AND c.anonymized_at IS NULL
+       -- not the phone's own answer (v41), not the "SAIR" the CRM already answered
+       AND NOT m.auto_reply
+       AND NOT (c.opted_out_at IS NOT NULL AND m.created_at BETWEEN c.opted_out_at - interval '5 seconds' AND c.opted_out_at + interval '5 seconds')
        AND (c.owner_id = $2 OR c.attendant_id = $2 ${s.caps.sendWhatsApp ? "OR (c.owner_id IS NULL AND c.attendant_id IS NULL)" : ""})
      ORDER BY m.seq
      LIMIT ${MAX}`,

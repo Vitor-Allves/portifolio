@@ -309,6 +309,7 @@ export function MessageBubble({
   message,
   contactName,
   actions,
+  onNotAuto,
   highlighted,
   onJump,
 }: {
@@ -316,6 +317,8 @@ export function MessageBubble({
   contactName: string;
   /** Answer / react — only while the 24h window is open and the profile sends messages. */
   actions: BubbleActions | null;
+  /** Resposta automática (v41): "É de uma pessoa" — counts it as the contact's answer. */
+  onNotAuto?: ((m: CrmMessage) => void) | null;
   highlighted?: boolean;
   onJump?: (id: string) => void;
 }) {
@@ -340,13 +343,26 @@ export function MessageBubble({
           } ${highlighted ? "ring-2 ring-crm-accent ring-offset-2 ring-offset-crm-sunken" : ""}`}
         >
           {message.forwarded && <p className="mb-1 text-[11px] italic opacity-60">↪ Encaminhada</p>}
+          {message.autoReply && (
+            <p className="mb-1 text-[11px] opacity-70" title="Chegou segundos depois do nosso modelo ou tem texto de mensagem automática (saudação, ausência, robô). Não conta como resposta, não entra no Atendimento.">
+              <span className="italic">🤖 Resposta automática do WhatsApp dele</span>
+              {onNotAuto && (
+                <>
+                  {" · "}
+                  <button type="button" onClick={() => onNotAuto(message)} className="underline font-medium hover:opacity-100">
+                    É de uma pessoa
+                  </button>
+                </>
+              )}
+            </p>
+          )}
           {message.templateName && (
             <p className="text-[10.5px] tracking-[0.06em] uppercase opacity-60 mb-1">
               {message.campaignName ? `Campanha · ${message.campaignName}` : `Modelo · ${message.templateName}`}
             </p>
           )}
           {message.replyTo && <Quote quote={message.replyTo} contactName={contactName} onJump={onJump} out={out} />}
-          {mediaUrl && (message.type === "image" || message.type === "sticker") && (
+          {mediaUrl && (message.type === "image" || message.type === "sticker" || message.type === "template") && (
             <a href={mediaUrl} target="_blank" rel="noreferrer" className="block mb-1" title="Abrir a imagem">
               {/* eslint-disable-next-line @next/next/no-img-element -- streamed from the authenticated media proxy, not a static asset */}
               <img
@@ -358,7 +374,7 @@ export function MessageBubble({
           )}
           {mediaUrl && message.type === "audio" && <VoicePlayer src={mediaUrl} />}
           {mediaUrl && message.type === "video" && <video controls preload="metadata" src={mediaUrl} className="max-h-64 rounded-lg mb-1" />}
-          {mediaUrl && !["image", "sticker", "audio", "video"].includes(message.type) && (
+          {mediaUrl && !["image", "sticker", "audio", "video", "template"].includes(message.type) && (
             <a href={mediaUrl} target="_blank" rel="noreferrer" className="block text-[12.5px] underline mb-1 break-all">
               {message.fileName ? `📄 ${message.fileName}` : "Abrir arquivo"}
             </a>

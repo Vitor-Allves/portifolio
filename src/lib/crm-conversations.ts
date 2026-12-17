@@ -136,7 +136,7 @@ export async function responseStats(days: number, visible: string | null): Promi
          SELECT m.contact_id, m.direction, m.created_at,
                 lag(m.direction) OVER (PARTITION BY m.contact_id ORDER BY m.created_at, m.seq) AS prev_dir
          FROM crm_messages m JOIN crm_contacts c ON c.id = m.contact_id
-         WHERE m.created_at >= $1::timestamptz - interval '30 days' AND ($2::text IS NULL OR c.owner_id = $2 OR c.owner_id IS NULL)
+         WHERE NOT m.auto_reply AND m.created_at >= $1::timestamptz - interval '30 days' AND ($2::text IS NULL OR c.owner_id = $2 OR c.owner_id IS NULL)
        ), waits AS (
          SELECT contact_id, created_at AS asked FROM m WHERE direction = 'in' AND (prev_dir IS NULL OR prev_dir = 'out') AND created_at >= $1
        )

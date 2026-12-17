@@ -356,6 +356,8 @@ export type CrmMessage = {
   replyTo: CrmQuotedMessage | null;
   /** Forwarded from another chat ("Encaminhada"). */
   forwarded: boolean;
+  /** The phone answered on its own (greeting/away message, a bot): v41. Not unread, not a reply. */
+  autoReply: boolean;
   /** The contact's emoji on this message, and the team's. */
   reactionIn: string | null;
   reactionOut: string | null;
@@ -409,7 +411,9 @@ export type CrmEventKind =
   /** Encerramento (dez/2026): payload { action: ended|reopened|returned, group, reason, note, previousGroup, newDeal }. */
   | "ending"
   /** Base de prospecção (v38): payload { action: added|lead, via: importacao|botao|resposta, importId, fileName, newDeal }. */
-  | "prospect";
+  | "prospect"
+  /** Respostas automáticas (v41): payload { action: pessoa (someone said it was a person) | base (back to the base), messageId, dealRemoved }. */
+  | "auto_reply";
 
 export type CrmEvent = {
   id: string;

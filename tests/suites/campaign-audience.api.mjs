@@ -89,6 +89,8 @@ ok(tpl.map((s) => s.to).sort().join() === "5515990000011,5515990000012", `sent t
 
 // ---- interessados ----
 await json(await admin.patch(`${BASE}/api/crm/automations/resposta_campanha/`, { data: { status: "ativa" } }));
+// Minutes later (an answer seconds after the template is the phone's own, since v41).
+await sql(`UPDATE crm_messages SET created_at = created_at - interval '5 minutes' WHERE campaign_id IS NOT NULL AND direction = 'out'`);
 ok((await inbound("5515990000011", "Quero saber mais!", "Gabriela")) === 200, "Gabriela answers");
 ok((await inbound("5515990000012", "Obrigado", "Henrique")) === 200, "Henrique answers");
 det = (await json(await mkt.get(`${BASE}/api/crm/campaigns/${id}/`))).body.campaign;

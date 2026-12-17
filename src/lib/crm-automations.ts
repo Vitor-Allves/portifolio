@@ -20,7 +20,7 @@ import { loadStageLabels, requireOptionId } from "./crm-options";
 import { crmCapabilities, effectiveCrmAccess } from "./crm-permissions";
 import { auditClientCreated, createClientTx, currentMonthBr, todayBr, type ClientActor } from "./crm-clients";
 import { CAMPAIGN_REPLY_WINDOW } from "./crm-campaign-rules";
-import { TASK_REMINDERS_TIMED, isCrmTemperature, monthLabel, normalizePhone, phoneVariants, reminderLabel, stageLabel, temperatureLabel, type CrmLeadWhatsAppStatus, type CrmPage } from "./crm-types";
+import { TASK_REMINDERS_TIMED, formatPhone, isCrmTemperature, monthLabel, normalizePhone, phoneVariants, reminderLabel, stageLabel, temperatureLabel, type CrmLeadWhatsAppStatus, type CrmPage } from "./crm-types";
 import {
   AUTOMATION_DEFS,
   automationDef,
@@ -532,6 +532,46 @@ export async function onTaskCreated(taskId: string): Promise<void> {
     if (set.rowCount === 0) return { status: "ignorada", detail: "A reunião já tinha lembrete." };
     await addTaskEvent(client, taskId, "edited", { fields: ["lembrete"], automation: "reuniao_agendada" }, WRITER);
     return { detail: `"${t.title}": lembrete ${reminderLabel(minutes, t.all_day).toLowerCase()}`, taskId };
+  });
+}
+
+/** The WhatsApp of the notices (saved in automation 17, on or paused), or null when there's none. */
+async function noticesChannel(): Promise<(AutomationConfig & { whatsappTo: string }) | null> {
+  if (!isWhatsAppConfigured()) return null;
+  const db = await getDb();
+  const { rows } = await db.query<{ config: unknown }>(`SELECT config FROM crm_automations WHERE id = 'lead_cliente'`);
+  const cfg = mergedConfig(automationDef("lead_cliente")!, rows[0]?.config ?? {});
+  return cfg.whatsappTo ? { ...cfg, whatsappTo: cfg.whatsappTo } : null;
+}
+
+const NOTICE_OUTCOME: Record<LeadWhatsAppOutcome, string> = {
+  enviada: "aviso enviado no WhatsApp",
+  aviso: "aviso enviado pelo modelo de aviso",
+  modelo: "janela de 24h fechada: foi o modelo de abertura; o aviso segue quando você responder",
+  aguardando: "na fila: segue quando você responder no WhatsApp",
+  sem_modelo: "na fila: janela de 24h fechada e nenhum modelo escolhido na automação 17",
+};
+
+/**
+ * 18. Contato respondeu (asked by Vitor, dez/2026: "quando um cliente
+ * responder eu seja avisado no meu WhatsApp profissional"): the first message
+ * of each answer goes, in one line, to the WhatsApp of the notices — the same
+ * channel as automation 17, with its 24h window rule.
+ */
+export async function onContactReplied(contactId: string, messageId: string, text: string): Promise<void> {
+  const cfg = await activeConfig("resposta_whatsapp");
+  if (!cfg) return;
+  const db = await getDb();
+  const { rows } = await db.query<{ name: string; phone: string | null }>(`SELECT name, phone FROM crm_contacts WHERE id = $1`, [contactId]);
+  const c = rows[0];
+  if (!c) return;
+  const said = text.replace(/\s+/g, " ").trim();
+  const line = `💬 ${c.name} respondeu: “${said.length > 140 ? `${said.slice(0, 139)}…` : said}”${c.phone ? ` · ${formatPhone(c.phone)}` : ""}`;
+  await runOnce("resposta_whatsapp", `mensagem:${messageId}`, { contactId }, async () => {
+    const channel = await noticesChannel();
+    if (!channel) return { status: "ignorada", detail: `${c.name}: sem WhatsApp de avisos (salve o número na automação 17, em Ajustar).` };
+    const outcome = await deliverLeadWhatsApp(channel, [line]);
+    return { detail: `${c.name}: ${NOTICE_OUTCOME[outcome]}` };
   });
 }
 
@@ -1363,7 +1403,8 @@ async function toLeadWhatsAppNow(cfg: AutomationConfig & { whatsappTo: string },
  * record it as a contact.
  */
 export async function onLeadWhatsAppReply(from: string): Promise<boolean> {
-  const cfg = await activeConfig("lead_cliente");
+  // The channel serves the lead notices (17) and the answers' notices (18): either one on keeps it.
+  const cfg = (await activeConfig("lead_cliente")) ?? ((await activeConfig("resposta_whatsapp")) ? await noticesChannel() : null);
   if (!cfg?.whatsappTo || !phoneVariants(cfg.whatsappTo).some((p) => phoneVariants(from).includes(p))) return false;
   try {
     await withTransaction(async (q) => {

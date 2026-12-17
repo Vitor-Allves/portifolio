@@ -567,7 +567,7 @@ export async function importToProspects(
     if (imp.rows.length === 0) return null;
     const { rows } = await client.query<{ id: string; first_in: Date | null; worked: boolean }>(
       `SELECT c.id,
-              (SELECT min(m.created_at) FROM crm_messages m WHERE m.contact_id = c.id AND m.direction = 'in') AS first_in,
+              (SELECT min(m.created_at) FROM crm_messages m WHERE m.contact_id = c.id AND m.direction = 'in' AND NOT m.auto_reply) AS first_in,
               (EXISTS (SELECT 1 FROM crm_deals d WHERE d.contact_id = c.id AND (d.stage <> 'novo' OR d.import_id IS DISTINCT FROM $1))
                OR EXISTS (SELECT 1 FROM crm_tasks t WHERE t.contact_id = c.id)
                OR EXISTS (SELECT 1 FROM crm_events e WHERE e.contact_id = c.id AND e.kind = 'note' AND COALESCE(e.payload->>'imported', '') <> 'true')
@@ -585,7 +585,7 @@ export async function importToProspects(
     if (answered.length > 0) {
       await client.query(
         `UPDATE crm_contacts c SET prospect_since = (SELECT created_at FROM crm_imports WHERE id = $2),
-                lead_at = (SELECT min(m.created_at) FROM crm_messages m WHERE m.contact_id = c.id AND m.direction = 'in'), updated_at = now()
+                lead_at = (SELECT min(m.created_at) FROM crm_messages m WHERE m.contact_id = c.id AND m.direction = 'in' AND NOT m.auto_reply), updated_at = now()
          WHERE c.id = ANY($1)`,
         [answered.map((r) => r.id), importId]
       );

@@ -54,7 +54,7 @@ export function withExplicitSslMode(connectionString: string): string {
 // — on Vercel Hobby's 10s function timeout, running the whole sequence on
 // every cold start was enough by itself to time out requests (observed in
 // production as 504s on GET /analise/, no code involved past getDb()).
-const SCHEMA_VERSION = 39;
+const SCHEMA_VERSION = 41;
 
 /**
  * Whether this deployment may change the database structure. Vercel preview
@@ -1762,6 +1762,34 @@ async function ensureSchema(): Promise<void> {
     // Which template each recipient gets: 'a', 'b' or 'resto' (the winner); NULL in an ordinary campaign.
     await db.query(`ALTER TABLE crm_campaign_recipients ADD COLUMN IF NOT EXISTS variant TEXT`);
     await done(39);
+  }
+
+  if (current < 40) {
+    // v40 — Contato respondeu: aviso no WhatsApp (automação 18, asked by
+    // Vitor, dez/2026): the first message of each answer goes to the WhatsApp
+    // of the notices (automation 17's). It starts on (he asked for it). The
+    // rule's row only. (A database created from scratch already has it, off,
+    // from v27's loop: turned on unless someone changed it.)
+    await db.query(
+      `INSERT INTO crm_automations (id, status) VALUES ('resposta_whatsapp', 'ativa')
+       ON CONFLICT (id) DO UPDATE SET status = 'ativa' WHERE crm_automations.updated_by IS NULL AND crm_automations.status = 'desativada'`
+    );
+    await done(40);
+  }
+
+  if (current < 41) {
+    // v41 — Respostas automáticas (asked by Vitor, dez/2026): the phone's own
+    // answer to a campaign (greeting/away message, a bot) is kept in the
+    // conversation, marked, and counts for nothing — not unread, not in the
+    // Atendimento, not a reply, not a lead. delivered_at: when our message
+    // reached the phone (what such an answer is timed against). Then today's
+    // answers are sorted out the same way (crm-auto-reply-cleanup).
+    await db.query(`ALTER TABLE crm_messages ADD COLUMN IF NOT EXISTS auto_reply BOOLEAN NOT NULL DEFAULT false`);
+    await db.query(`ALTER TABLE crm_messages ADD COLUMN IF NOT EXISTS delivered_at TIMESTAMPTZ`);
+    const { cleanUpAutoReplies } = await import("./crm-auto-reply-cleanup");
+    const r = await cleanUpAutoReplies(db);
+    console.info("[db] v41 respostas automáticas", r);
+    await done(41);
   }
 }
 

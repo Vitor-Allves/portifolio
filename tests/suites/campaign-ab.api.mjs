@@ -113,6 +113,8 @@ const decideIn = Date.parse(c.abResults.decideAt) - Date.now();
 ok(decideIn > 55 * 60_000 && decideIn <= 60 * 60_000, `the winner comes 60 min after the last test message (${Math.round(decideIn / 60000)} min)`);
 
 // ---- answers: B gets two that keep the conversation going; A one, plus a "Não quero" ----
+// Minutes after the test went out (an answer seconds after it is the phone's own, since v41).
+await sql(`UPDATE crm_messages SET created_at = created_at - interval '5 minutes' WHERE campaign_id IS NOT NULL AND direction = 'out'`);
 ok((await inbound(phonesB[0], "Quero sim, pode mandar")) === 200 && (await inbound(phonesB[1], "Como funciona?")) === 200, "two of B answer");
 ok((await inbound(phonesA[0], "Me manda")) === 200, "one of A answers");
 ok((await tap(phonesA[1], "Não quero")) === 200 && (await tap(phonesA[2], "Não quero")) === 200, "two of A tap \"Não quero\" (they don't count as answers)");

@@ -47,6 +47,11 @@ export function afterProposalApproved(client: Client, proposalId: string): Promi
   return onCommit(client, async () => (await engine()).onProposalApproved(proposalId));
 }
 
+/** A contact wrote the first message of an answer (after the team's last one, or the very first): 18. aviso no WhatsApp. */
+export function afterContactReplied(client: Client, contactId: string, messageId: string, text: string): Promise<void> {
+  return onCommit(client, async () => (await engine()).onContactReplied(contactId, messageId, text));
+}
+
 /** A WhatsApp message arrived from an existing contact. */
 export function afterInbound(client: Client, contactId: string, at: Date): Promise<void> {
   return onCommit(client, async () => (await engine()).onInbound(contactId, at));

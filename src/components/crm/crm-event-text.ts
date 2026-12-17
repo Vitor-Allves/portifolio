@@ -91,6 +91,10 @@ export function describeEvent(e: Pick<CrmEvent, "kind" | "payload">, label: (kin
       return typeof p.leadAt === "string"
         ? `Importação "${String(p.fileName ?? "planilha")}" marcada como base de prospecção · já tinha respondido: lead desde ${shortDate(p.leadAt)}`
         : `Entrou na base de prospecção (importação "${String(p.fileName ?? "planilha")}") · vira lead quando responder`;
+    case "auto_reply":
+      return p.action === "pessoa"
+        ? "Mensagem marcada como de uma pessoa (não era resposta automática)"
+        : `Só respostas automáticas do WhatsApp dele: voltou para a base de prospecção${p.dealRemoved ? " · oportunidade em Novo lead removida" : ""}`;
     case "archived":
       return "Contato arquivado";
     case "restored":

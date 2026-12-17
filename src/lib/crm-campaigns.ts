@@ -817,7 +817,15 @@ export async function sendBatch(id: string, actor: CrmActor, budgetMs = 5000, or
       );
       await recordOutbound(
         target.contact_id,
-        { waMessageId, type: "template", body: cfg.templateBody ? fillTemplate(cfg.templateBody, values) : values.join(" · ") || null, templateName: cfg.templateName, campaignId: id },
+        {
+          waMessageId,
+          type: "template",
+          body: cfg.templateBody ? fillTemplate(cfg.templateBody, values) : values.join(" · ") || null,
+          templateName: cfg.templateName,
+          campaignId: id,
+          // The contact's own image on top: shown on the message in the conversation.
+          mediaId: headerImageId ?? null,
+        },
         actor
       );
       sentNow += 1;
@@ -906,6 +914,7 @@ type SummaryRow = {
   delivered: string;
   read: string;
   replied: string;
+  auto_replied: string;
   opted_out: string;
   new_deals: string;
   interested: string;
@@ -913,7 +922,12 @@ type SummaryRow = {
 
 /** The recipient replied within the window. */
 const REPLIED_SQL = `(r.sent_at IS NOT NULL AND EXISTS (
-  SELECT 1 FROM crm_messages i WHERE i.contact_id = r.contact_id AND i.direction = 'in'
+  SELECT 1 FROM crm_messages i WHERE i.contact_id = r.contact_id AND i.direction = 'in' AND NOT i.auto_reply
+    AND i.created_at >= date_trunc('second', r.sent_at) AND i.created_at <= r.sent_at + interval '${REPLY_WINDOW}'))`;
+
+/** Only the phone answered on its own (v41): no reply from the person in the window. */
+const AUTO_REPLIED_SQL = `(r.sent_at IS NOT NULL AND NOT ${REPLIED_SQL} AND EXISTS (
+  SELECT 1 FROM crm_messages i WHERE i.contact_id = r.contact_id AND i.direction = 'in' AND i.auto_reply
     AND i.created_at >= date_trunc('second', r.sent_at) AND i.created_at <= r.sent_at + interval '${REPLY_WINDOW}'))`;
 
 /**
@@ -943,8 +957,9 @@ const SUMMARY_SQL = `
          count(*) FILTER (WHERE m.status IN ('delivered', 'read')) AS delivered,
          count(*) FILTER (WHERE m.status = 'read') AS read,
          count(*) FILTER (WHERE r.sent_at IS NOT NULL AND EXISTS (
-           SELECT 1 FROM crm_messages i WHERE i.contact_id = r.contact_id AND i.direction = 'in'
+           SELECT 1 FROM crm_messages i WHERE i.contact_id = r.contact_id AND i.direction = 'in' AND NOT i.auto_reply
              AND i.created_at >= date_trunc('second', r.sent_at) AND i.created_at <= r.sent_at + interval '${REPLY_WINDOW}')) AS replied,
+         count(*) FILTER (WHERE ${AUTO_REPLIED_SQL}) AS auto_replied,
          count(*) FILTER (WHERE r.sent_at IS NOT NULL AND c.opted_out_at >= r.sent_at) AS opted_out,
          count(*) FILTER (WHERE r.sent_at IS NOT NULL AND EXISTS (
            SELECT 1 FROM crm_deals d WHERE d.contact_id = r.contact_id
@@ -997,6 +1012,7 @@ function mapSummary(r: SummaryRow): CampaignSummary {
       delivered: n(r.delivered),
       read: n(r.read),
       replied: n(r.replied),
+      autoReplied: n(r.auto_replied),
       optedOut: n(r.opted_out),
       newDeals: n(r.new_deals),
       interested: n(r.interested),
@@ -1029,11 +1045,12 @@ export async function getCampaign(id: string): Promise<CampaignDetail> {
       message_error: string | null;
       sent_at: Date | null;
       replied: boolean;
+      auto_replied: boolean;
       interested: boolean;
       variant: string | null;
     }>(
       `SELECT r.contact_id, c.name, c.phone, r.status, r.skip_reason, r.error, m.status AS message_status, m.error AS message_error, r.sent_at,
-              ${REPLIED_SQL} AS replied, ${INTERESTED_SQL} AS interested, r.variant
+              ${REPLIED_SQL} AS replied, ${AUTO_REPLIED_SQL} AS auto_replied, ${INTERESTED_SQL} AS interested, r.variant
        FROM crm_campaign_recipients r JOIN crm_contacts c ON c.id = r.contact_id
        LEFT JOIN crm_messages m ON m.wa_message_id = r.wa_message_id
        WHERE r.campaign_id = $1
@@ -1064,6 +1081,7 @@ export async function getCampaign(id: string): Promise<CampaignDetail> {
           : r.error ?? r.message_error ?? null,
       sentAt: iso(r.sent_at),
       replied: r.replied,
+      autoReplied: r.auto_replied,
       interested: r.interested,
       variant: r.variant === "a" || r.variant === "b" || r.variant === "resto" ? r.variant : null,
     })),
@@ -1102,7 +1120,7 @@ async function abNumbers(q: Q, id: string): Promise<NonNullable<CampaignDetail["
             count(*) FILTER (WHERE m.status IN ('delivered', 'read')) AS delivered,
             count(*) FILTER (WHERE m.status = 'read') AS read,
             count(*) FILTER (WHERE r.sent_at IS NOT NULL AND (c.opted_out_at IS NULL OR c.opted_out_at < r.sent_at) AND EXISTS (
-              SELECT 1 FROM crm_messages i WHERE i.contact_id = r.contact_id AND i.direction = 'in'
+              SELECT 1 FROM crm_messages i WHERE i.contact_id = r.contact_id AND i.direction = 'in' AND NOT i.auto_reply
                 AND i.created_at >= date_trunc('second', r.sent_at) AND i.created_at <= r.sent_at + interval '${REPLY_WINDOW}')) AS replies,
             count(*) FILTER (WHERE r.sent_at IS NOT NULL AND c.opted_out_at >= r.sent_at) AS opted_out,
             count(*) FILTER (WHERE r.status = 'aguardando') AS waiting,
