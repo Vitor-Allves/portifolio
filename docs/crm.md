@@ -646,6 +646,28 @@ WhatsApp está em [`whatsapp-crm-setup.md`](./whatsapp-crm-setup.md).
 
 ## Registro de alterações
 
+### Automação 18: aviso no WhatsApp quando um contato responde (schema v40)
+
+Pedido do Vitor (dez/2026): "quando um cliente responder eu seja avisado no
+meu WhatsApp profissional".
+
+- **Quando avisa:**
+  - na primeira mensagem de cada resposta: o contato escreve depois da última
+    mensagem da equipe, ou pela primeira vez (contato novo também);
+  - mensagens seguidas do mesmo contato não repetem o aviso;
+  - "SAIR" e "Não quero" não avisam.
+- **Para onde vai:** o WhatsApp de avisos da automação 17 (Lead novo de
+  cliente), com a mesma regra da janela de 24h. Com a janela fechada, vai
+  antes o modelo de abertura; os avisos ficam na fila e seguem quando o Vitor
+  responde. Funciona mesmo com a automação 17 pausada; sem número salvo nela,
+  o histórico da automação 18 diz o porquê.
+- **O que diz:** uma linha, *"💬 Nome respondeu: “começo da mensagem” ·
+  telefone"*, cortada em 140 caracteres.
+- **Banco v40:** a linha da regra, ligada (pedido dele). Quem a desligar
+  mantém a escolha.
+- **Testes:** `reply-notice-api` e `schema` (v39 → v40). As contagens de
+  `automations-api` e `automations-ev-api` passaram para 18.
+
 ### Teste A/B nas campanhas (schema v39)
 
 Pedido do Vitor (dez/2026): "10% da base em cada teste e, após uma hora, o que

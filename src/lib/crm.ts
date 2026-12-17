@@ -53,7 +53,7 @@ import {
 import { createDealTx, listContactDeals, setContactStageTx, updateDealTx } from "./crm-deals";
 import { createTaskTx, listContactTasks } from "./crm-tasks";
 import { contactReturnedTx } from "./crm-ending";
-import { afterContactCreated, afterInbound, afterOwnersAssigned } from "./crm-automation-hooks";
+import { afterContactCreated, afterContactReplied, afterInbound, afterOwnersAssigned } from "./crm-automation-hooks";
 import type { InboundMessage, InboundReaction, StatusUpdate } from "./whatsapp";
 import { effectiveCrmAccess } from "./crm-permissions";
 import type { StaffRole } from "./session-scope";
@@ -1236,6 +1236,18 @@ export async function recordInbound(msg: InboundMessage): Promise<{ optedOut: { 
     }
     // A real answer (not "SAIR", not from someone unsubscribed) may be a reply to a campaign.
     if (!isNew && !found.rows[0].opted_out_at) await afterInbound(client, contactId, at);
+    // 18. Contato respondeu (aviso no WhatsApp): only the first message of each
+    // answer — after the team's last message, or the very first — and never "SAIR".
+    if (!optingOut) {
+      const prev = await client.query<{ direction: string }>(
+        `SELECT direction FROM crm_messages WHERE contact_id = $1 AND wa_message_id IS DISTINCT FROM $2 AND type <> 'reaction'
+         ORDER BY created_at DESC, seq DESC LIMIT 1`,
+        [contactId, msg.waMessageId]
+      );
+      if (!prev.rows[0] || prev.rows[0].direction === "out") {
+        await afterContactReplied(client, contactId, msg.waMessageId, msg.body?.trim() ? msg.body.slice(0, 400) : preview(msg.type, null, null));
+      }
+    }
     return { optedOut: null };
   });
 }

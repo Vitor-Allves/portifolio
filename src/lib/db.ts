@@ -54,7 +54,7 @@ export function withExplicitSslMode(connectionString: string): string {
 // — on Vercel Hobby's 10s function timeout, running the whole sequence on
 // every cold start was enough by itself to time out requests (observed in
 // production as 504s on GET /analise/, no code involved past getDb()).
-const SCHEMA_VERSION = 39;
+const SCHEMA_VERSION = 40;
 
 /**
  * Whether this deployment may change the database structure. Vercel preview
@@ -1762,6 +1762,19 @@ async function ensureSchema(): Promise<void> {
     // Which template each recipient gets: 'a', 'b' or 'resto' (the winner); NULL in an ordinary campaign.
     await db.query(`ALTER TABLE crm_campaign_recipients ADD COLUMN IF NOT EXISTS variant TEXT`);
     await done(39);
+  }
+
+  if (current < 40) {
+    // v40 — Contato respondeu: aviso no WhatsApp (automação 18, asked by
+    // Vitor, dez/2026): the first message of each answer goes to the WhatsApp
+    // of the notices (automation 17's). It starts on (he asked for it). The
+    // rule's row only. (A database created from scratch already has it, off,
+    // from v27's loop: turned on unless someone changed it.)
+    await db.query(
+      `INSERT INTO crm_automations (id, status) VALUES ('resposta_whatsapp', 'ativa')
+       ON CONFLICT (id) DO UPDATE SET status = 'ativa' WHERE crm_automations.updated_by IS NULL AND crm_automations.status = 'desativada'`
+    );
+    await done(40);
   }
 }
 

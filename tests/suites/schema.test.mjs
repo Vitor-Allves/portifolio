@@ -54,7 +54,7 @@ async function structure(name) {
   const cons = await query(name, `SELECT conname, pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE connamespace = 'public'::regnamespace ORDER BY 1`);
   return JSON.stringify({ cols, idx, cons });
 }
-const LATEST = 39;
+const LATEST = 40;
 
 // The task types v9 seeded (the rest of DEFAULT_OPTIONS.task_kind came with v13).
 const V9_TASK_KINDS = ["ligacao", "reuniao", "whatsapp", "email", "tarefa"];
@@ -63,8 +63,14 @@ const V9_TASK_KINDS = ["ligacao", "reuniao", "whatsapp", "email", "tarefa"];
 const V21_REASONS = ["preco", "desistencia", "sem_interesse", "contato_invalido", "desqualificado", "duplicado", "retornar", "aguardando_decisao", "aguardando_orcamento", "retomar_data"];
 const V9_REASON_LABELS = { sem_orcamento: "Sem orçamento", concorrente: "Escolheu outra empresa", sem_resposta: "Parou de responder", sem_perfil: "Sem perfil para o serviço", adiou: "Adiou o projeto", outro: "Outro" };
 
-// Back to v38: undo exactly what v39 (teste A/B nas campanhas) added.
+// Back to v39: undo exactly what v40 (automação 18, aviso de resposta no WhatsApp) added.
+async function downgradeToV39(name) {
+  await query(name, `DELETE FROM crm_automations WHERE id = 'resposta_whatsapp'; DELETE FROM schema_migrations WHERE version = 40;`);
+}
+
+// Back to v38: undo exactly what v40 and v39 (teste A/B nas campanhas) added.
 async function downgradeToV38(name) {
+  await downgradeToV39(name);
   await query(
     name,
     `ALTER TABLE crm_campaigns DROP COLUMN ab_percent, DROP COLUMN ab_wait_minutes, DROP COLUMN ab_template_name, DROP COLUMN ab_template_language,
@@ -409,10 +415,10 @@ ok((await query(B, `SELECT count(*)::int AS n FROM crm_options WHERE kind NOT IN
 // v27 adds six; the two that only take over notices the CRM already gave start on.
 // v33 adds the 17th (lead novo de cliente), on — asked for.
 const autos = await query(B, `SELECT id, status FROM crm_automations ORDER BY id`);
-const onByDefault = ["lead_cliente", "proposta_aprovada", "transferencia_solicitada"];
+const onByDefault = ["lead_cliente", "proposta_aprovada", "resposta_whatsapp", "transferencia_solicitada"];
 ok(
-  autos.length === 17 && autos.every((r) => (r.status === "ativa") === onByDefault.includes(r.id)),
-  `v14 + v27 + v33: seventeen automations, all off but the two notices and lead de cliente (${autos.map((r) => `${r.id}:${r.status}`).join(",")})`
+  autos.length === 18 && autos.every((r) => (r.status === "ativa") === onByDefault.includes(r.id)),
+  `v14 + v27 + v33 + v40: eighteen automations, all off but the two notices, lead de cliente and the reply notice (${autos.map((r) => `${r.id}:${r.status}`).join(",")})`
 );
 ok((await query(B, `SELECT (SELECT count(*) FROM crm_automation_runs) + (SELECT count(*) FROM crm_notifications) AS n`))[0].n === "0", "v14: no runs and no notices yet");
 // v15 (Fase 4, entrega 1): Atendimento tags; no conversation starts with someone attending it.
@@ -542,7 +548,7 @@ await query(db25, `INSERT INTO internal_users (id, name, email, username, role, 
 await query(db25, `UPDATE crm_automations SET updated_by = 'u-adm' WHERE id = 'proposta_aprovada'`);
 ok(migrate(db25, { VERCEL_ENV: "production" }).version === LATEST, `production upgrades v26 → v${LATEST}`);
 const v27 = Object.fromEntries((await query(db25, `SELECT id, status FROM crm_automations`)).map((r) => [r.id, r.status]));
-ok(Object.keys(v27).length === 17, "v27 (+ v33): seventeen rules");
+ok(Object.keys(v27).length === 18, "v27 (+ v33, v40): eighteen rules");
 ok(v27.transferencia_solicitada === "ativa" && v27.proposta_aprovada === "desativada", "v27: the transfer notice starts on; the approval one an Administrador had turned off stays off");
 ok(v27.novo_lead === "ativa" && v27.proposta_vencendo === "desativada" && v27.oportunidade_sem_responsavel === "desativada", "v27: existing choices kept; the other new rules start off");
 ok((await query(db25, `SELECT count(*)::int AS n FROM crm_scheduled_messages`))[0].n === 0, "v27: no scheduled messages");
@@ -669,6 +675,13 @@ const k39 = (await query(db25, `SELECT ab_percent, ab_winner FROM crm_campaigns 
 ok(k39 && k39.ab_percent === null && k39.ab_winner === null, "v39: an older campaign isn't an A/B test");
 await query(db25, `DELETE FROM schema_migrations WHERE version = 39;`);
 ok(migrate(db25, { VERCEL_ENV: "production" }).version === LATEST, "v39 runs again without error");
+// v40: the 18th rule (aviso de resposta no WhatsApp) starts on — asked for; one someone turned off stays off.
+await downgradeToV39(db25);
+ok(migrate(db25, { VERCEL_ENV: "production" }).version === LATEST, "production upgrades v39 → v40");
+ok((await query(db25, `SELECT status FROM crm_automations WHERE id = 'resposta_whatsapp'`))[0]?.status === "ativa", "v40: the reply notice starts on");
+await query(db25, `UPDATE crm_automations SET status = 'desativada', updated_by = 'u-adm' WHERE id = 'resposta_whatsapp'; DELETE FROM schema_migrations WHERE version = 40;`);
+ok(migrate(db25, { VERCEL_ENV: "production" }).version === LATEST, "v40 runs again without error");
+ok((await query(db25, `SELECT status FROM crm_automations WHERE id = 'resposta_whatsapp'`))[0]?.status === "desativada", "v40: …and leaves alone one an Administrador turned off");
 await admin(`DROP DATABASE IF EXISTS ${db25} WITH (FORCE)`);
 
 await admin(`DROP DATABASE IF EXISTS ${A} WITH (FORCE)`);
