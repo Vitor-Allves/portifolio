@@ -54,7 +54,7 @@ async function structure(name) {
   const cons = await query(name, `SELECT conname, pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE connamespace = 'public'::regnamespace ORDER BY 1`);
   return JSON.stringify({ cols, idx, cons });
 }
-const LATEST = 42;
+const LATEST = 43;
 
 // The task types v9 seeded (the rest of DEFAULT_OPTIONS.task_kind came with v13).
 const V9_TASK_KINDS = ["ligacao", "reuniao", "whatsapp", "email", "tarefa"];
@@ -63,8 +63,14 @@ const V9_TASK_KINDS = ["ligacao", "reuniao", "whatsapp", "email", "tarefa"];
 const V21_REASONS = ["preco", "desistencia", "sem_interesse", "contato_invalido", "desqualificado", "duplicado", "retornar", "aguardando_decisao", "aguardando_orcamento", "retomar_data"];
 const V9_REASON_LABELS = { sem_orcamento: "Sem orçamento", concorrente: "Escolheu outra empresa", sem_resposta: "Parou de responder", sem_perfil: "Sem perfil para o serviço", adiou: "Adiou o projeto", outro: "Outro" };
 
-// Back to v41: undo exactly what v42 (tabulação "Só mensagem automática", origem dos da base de prospecção) added.
+// Back to v42: v43 only moved opportunities back to Novo lead (no structure).
+async function downgradeToV42(name) {
+  await query(name, `DELETE FROM schema_migrations WHERE version = 43;`);
+}
+
+// Back to v41: undo exactly what v43 and v42 (tabulação "Só mensagem automática", origem dos da base de prospecção) added.
 async function downgradeToV41(name) {
+  await downgradeToV42(name);
   await query(
     name,
     `DELETE FROM crm_options WHERE kind = 'lost_reason' AND id = 'resposta_automatica';
@@ -729,6 +735,25 @@ ok((await query(db25, `SELECT count(*)::int AS n FROM crm_events WHERE contact_i
 await query(db25, `DELETE FROM schema_migrations WHERE version = 42;`);
 ok(migrate(db25, { VERCEL_ENV: "production" }).version === LATEST, "v42 runs again without error");
 ok((await query(db25, `SELECT count(*)::int AS n FROM crm_events WHERE contact_id = 'c-v42' AND kind = 'tag'`))[0].n === 1, "v42: …and changes nothing the second time");
+
+// v43: moved to Primeiro contato on their own with no conversation → back to Novo lead; a real conversation stays.
+await downgradeToV42(db25);
+await query(
+  db25,
+  `INSERT INTO crm_contacts (id, phone, name, last_message_at) VALUES ('c-v43-auto', '5515990000431', 'Só robô', now() - interval '1 hour');
+   INSERT INTO crm_contacts (id, phone, name, last_message_at, last_inbound_at) VALUES ('c-v43-real', '5515990000432', 'Pessoa', now() - interval '30 minutes', now() - interval '30 minutes');
+   INSERT INTO crm_deals (id, contact_id, title, stage) VALUES ('d-v43-auto', 'c-v43-auto', 'Só robô', 'conversa'), ('d-v43-real', 'c-v43-real', 'Pessoa', 'conversa');
+   INSERT INTO crm_events (id, contact_id, kind, payload) VALUES
+     ('e-v43-auto', 'c-v43-auto', 'stage', '{"from": "novo", "to": "conversa", "dealId": "d-v43-auto", "auto": true}'),
+     ('e-v43-real', 'c-v43-real', 'stage', '{"from": "novo", "to": "conversa", "dealId": "d-v43-real", "auto": true}');`
+);
+ok(migrate(db25, { VERCEL_ENV: "production" }).version === LATEST, "production upgrades v42 → v43");
+const st43 = Object.fromEntries((await query(db25, `SELECT id, stage FROM crm_deals WHERE id LIKE 'd-v43-%'`)).map((r) => [r.id, r.stage]));
+ok(st43["d-v43-auto"] === "novo" && st43["d-v43-real"] === "conversa", `v43: no conversation → back to Novo lead; a real one stays (${JSON.stringify(st43)})`);
+ok((await query(db25, `SELECT stage FROM crm_contacts WHERE id = 'c-v43-auto'`))[0]?.stage === "novo", "v43: …the contact's stage follows");
+await query(db25, `DELETE FROM schema_migrations WHERE version = 43;`);
+ok(migrate(db25, { VERCEL_ENV: "production" }).version === LATEST, "v43 runs again without error");
+ok((await query(db25, `SELECT count(*)::int AS n FROM crm_events WHERE contact_id = 'c-v43-auto' AND kind = 'stage'`))[0].n === 2, "v43: …and changes nothing the second time");
 await admin(`DROP DATABASE IF EXISTS ${db25} WITH (FORCE)`);
 
 await admin(`DROP DATABASE IF EXISTS ${A} WITH (FORCE)`);

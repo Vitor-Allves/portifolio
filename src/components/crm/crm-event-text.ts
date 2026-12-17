@@ -14,7 +14,7 @@ export function describeEvent(e: Pick<CrmEvent, "kind" | "payload">, label: (kin
       return p.via === "anuncio" ? "Contato criado por um anúncio de clique para o WhatsApp" : p.via === "whatsapp" ? "Contato criado ao mandar mensagem" : "Contato criado";
     case "stage":
       return `Etapa${p.dealTitle ? ` de "${String(p.dealTitle)}"` : ""}: ${stageLabel(String(p.from))} → ${stageLabel(String(p.to))}${
-        p.auto ? " (automático, o lead respondeu)" : ""
+        p.why === "sem_conversa" ? " (automático: só resposta automática ou pedido para sair, sem conversa)" : p.auto ? " (automático, o lead respondeu)" : ""
       }${p.reopenReason ? ` · reaberta: ${String(p.reopenReason)}` : ""}${
         p.to === "perdido" && isLostCloseGroup(p.group) ? ` · ${closeGroupLabel(p.group)}` : ""
       }${p.lostReason ? ` · motivo: ${label("lost_reason", String(p.lostReason))}${p.lostNote ? ` (${String(p.lostNote)})` : ""}` : ""}${

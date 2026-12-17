@@ -22,7 +22,7 @@ import {
   type CrmDealCard,
   type CrmStage,
 } from "./crm-types";
-import { CrmDuplicateError, CrmInputError, addEvent, cleanText, duplicateText, iso, parseTemperature, type CrmActor, type CrmDuplicateInfo } from "./crm-core";
+import { CrmDuplicateError, CrmInputError, LISTED_SQL, addEvent, cleanText, duplicateText, iso, parseTemperature, type CrmActor, type CrmDuplicateInfo } from "./crm-core";
 import { loadStageLabels, optionLabel, requireOptionId } from "./crm-options";
 import { createTaskTx } from "./crm-tasks";
 import { isLostCloseGroup, isWonResult, type CloseGroup, type LostCloseGroup } from "./crm-catalog";
@@ -193,6 +193,35 @@ export async function listDealsForContacts(db: Db, contactIds: string[]): Promis
     [contactIds]
   );
   return rows.map(mapDeal);
+}
+
+/**
+ * v43 (Vitor, dez/2026: "22 em Primeiro contato, mas não aparecem nas
+ * conversas"): opportunities the CRM moved to "Primeiro contato" on its own
+ * when the contact "answered" — but the answer was the phone's automatic one
+ * (before v41 told them apart) or only "SAIR" / "Não quero" — go back to
+ * "Novo lead". Only when that automatic move is still their last stage change
+ * and there's no conversation (LISTED); one history line each.
+ */
+export async function revertEmptyFirstContacts(db: Db): Promise<number> {
+  const { rows } = await db.query<{ id: string; contact_id: string; title: string | null }>(
+    `UPDATE crm_deals d SET stage = 'novo', stage_changed_at = now(), updated_at = now()
+     FROM crm_contacts c
+     WHERE c.id = d.contact_id AND d.stage = 'conversa' AND NOT ${LISTED_SQL}
+       AND (SELECT e.payload->>'auto' FROM crm_events e
+            WHERE e.contact_id = d.contact_id AND e.kind = 'stage' AND e.payload->>'dealId' = d.id
+            ORDER BY e.created_at DESC, e.seq DESC LIMIT 1) = 'true'
+     RETURNING d.id, d.contact_id, d.title`
+  );
+  for (const r of rows) {
+    await db.query(
+      `INSERT INTO crm_events (id, contact_id, kind, payload)
+       VALUES (gen_random_uuid()::text, $1, 'stage', jsonb_build_object('from', 'conversa', 'to', 'novo', 'dealId', $2::text, 'dealTitle', $3::text, 'auto', true, 'why', 'sem_conversa'))`,
+      [r.contact_id, r.id, r.title]
+    );
+    await syncContactStage(db, r.contact_id);
+  }
+  return rows.length;
 }
 
 /** contact.stage = the stage of the contact's main opportunity (open first, most recently touched). */

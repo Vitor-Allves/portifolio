@@ -8,7 +8,7 @@
 import { randomUUID } from "crypto";
 import type { PoolClient } from "pg";
 import { getDb, withTransaction } from "./db";
-import { CrmConflictError, CrmForbiddenError, CrmInputError, CrmNotFoundError, addEvent } from "./crm-core";
+import { CrmConflictError, CrmForbiddenError, CrmInputError, CrmNotFoundError, LISTED_SQL, addEvent } from "./crm-core";
 import { crmSessionFor, type CrmSession } from "./crm-access";
 import type { CrmResponseStats } from "./crm-types";
 import type { StaffRole } from "./session-scope";
@@ -278,9 +278,13 @@ export async function responseStats(days: number, visible: string | null): Promi
        GROUP BY r.sent_by, u.name`,
       [from, visible]
     ),
+    // The same conversations as the "Aguardando" tab below it (Vitor, dez/2026:
+    // "fala que tem 10 aguardando resposta, mas cadê?" — it also counted people
+    // who only asked to leave and closed attendances, which no list shows).
     db.query<{ n: string }>(
       `SELECT count(*) AS n FROM crm_contacts c
-       WHERE c.archived_at IS NULL AND c.last_inbound_at IS NOT NULL AND c.last_inbound_at >= c.last_message_at
+       WHERE c.archived_at IS NULL AND c.ended_at IS NULL AND ${LISTED_SQL}
+         AND c.last_inbound_at IS NOT NULL AND c.last_inbound_at >= c.last_message_at
          AND ($1::text IS NULL OR c.owner_id = $1 OR c.owner_id IS NULL)`,
       [visible]
     ),

@@ -227,10 +227,15 @@ export default function CrmConversationsView({
               <span className="text-crm-dim">Resposta média ({stats.days} dias):</span> <strong>{minutesLabel(stats.team.avgMinutes)}</strong>
               <span className="text-crm-faint"> · {stats.team.answered} respondidas</span>
             </span>
-            <span>
+            <button
+              type="button"
+              onClick={() => changeFilter(() => setShow("waiting"))}
+              title="Ver essas conversas (aba Aguardando)"
+              className="rounded-md -mx-1 px-1 hover:bg-crm-hover"
+            >
               <span className="text-crm-dim">Aguardando resposta agora:</span>{" "}
               <strong className={stats.waitingNow > 0 ? "text-crm-amber" : ""}>{stats.waitingNow}</strong>
-            </span>
+            </button>
             <span className="ml-auto flex items-center gap-2">
               <span className={CRM_SEGMENT_TRACK} role="group" aria-label="Período do tempo de resposta">
                 {([7, 30] as const).map((d) => (

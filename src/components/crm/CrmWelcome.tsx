@@ -116,7 +116,8 @@ export default function CrmWelcome({
           <Kpi
             label="Negócios em aberto"
             value={open.length}
-            note={openValue > 0 ? `${formatBRL(openValue, { compact: true })} no funil` : null}
+            // Opportunities in the Funil de vendas, not conversations (Vitor, dez/2026: "não temos 27 conversas").
+            note={openValue > 0 ? `oportunidades do funil · ${formatBRL(openValue, { compact: true })}` : "oportunidades do funil"}
             noteTone="text-crm-dim"
             onOpen={onOpenList && (() => onOpenList({ metric: "open", title: "Negócios em aberto", from: today, to: today }))}
           />

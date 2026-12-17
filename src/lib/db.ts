@@ -54,7 +54,7 @@ export function withExplicitSslMode(connectionString: string): string {
 // — on Vercel Hobby's 10s function timeout, running the whole sequence on
 // every cold start was enough by itself to time out requests (observed in
 // production as 504s on GET /analise/, no code involved past getDb()).
-const SCHEMA_VERSION = 42;
+const SCHEMA_VERSION = 43;
 
 /**
  * Whether this deployment may change the database structure. Vercel preview
@@ -1819,6 +1819,16 @@ async function ensureSchema(): Promise<void> {
     );
     console.info("[db] v42 origem Prospecção manual", { contacts: tagged.rowCount });
     await done(42);
+  }
+
+  if (current < 43) {
+    // v43 (asked by Vitor, dez/2026) — no structure change: the opportunities
+    // the CRM moved to "Primeiro contato" by itself on an automatic answer or a
+    // "SAIR" / "Não quero", with no conversation, go back to "Novo lead".
+    const { revertEmptyFirstContacts } = await import("./crm-deals");
+    const n = await revertEmptyFirstContacts(db);
+    console.info("[db] v43 Primeiro contato sem conversa → Novo lead", { deals: n });
+    await done(43);
   }
 }
 
