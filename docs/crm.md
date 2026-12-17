@@ -914,6 +914,37 @@ valor `atendente` (a coluna é texto livre) e as exceções de permissão ganhar
   `conversations-e2e`, `whatsapp-web-e2e`, `scheduled-messages-e2e`, `ending`,
   `security-e2e` e `payments`.
 
+### Atendimento em aba própria, menu ampliável, descadastro e atalhos do Resumo
+
+Pedido do Vitor (dez/2026). Nenhuma mudança no banco.
+
+- **Endereço próprio:** `/crm/atendimento/` abre direto no Atendimento.
+  - Ao lado da chave "Central | Atendimento" há um ícone que abre o
+    Atendimento em outra aba do navegador.
+  - O endereço acompanha a tela: no Atendimento fica `/crm/atendimento/`; ao
+    escolher outra tela, volta para `/crm/`.
+  - A página está em `src/app/crm/atendimento/page.tsx` e usa a mesma função
+    de `src/app/crm/crm-page.tsx` que a página `/crm/`.
+- **Menu ampliável:** no Atendimento o menu fica só com ícones. O botão
+  "Expandir menu" abre o menu completo por cima da tela; escolher uma tela
+  fecha o menu e vai para ela.
+- **Descadastrado:**
+  - o selo no painel do contato tem **remover** (quem pode editar contatos);
+  - quando quem pediu para sair escreve de novo (mais de 1 minuto depois),
+    aparece acima da caixa de mensagem o aviso "Pediu para sair e escreveu de
+    novo", com o botão **Remover descadastro**.
+- **Resumo do dia (página inicial):** os números viram botões e abrem a lista
+  por trás deles:
+  - Negócios em aberto, Tarefas para hoje (e as atrasadas), Reuniões de hoje e
+    Ganhos no mês;
+  - o Administrador vê os de todos; os outros, os seus;
+  - clicar numa linha abre a conversa, a tarefa ou o cliente.
+  - "Reuniões hoje" conta as tarefas do tipo Reunião com prazo hoje. Antes
+    contava os negócios na etapa de id `reuniao`, que hoje se chama "Em
+    qualificação".
+  - Métricas novas em `crm-dashboard.ts`: `due` e `meetingsToday`.
+- **Testes:** `dashboard-e2e` e `atendimento-e2e`.
+
 ### Conversas: painel lateral do contato
 
 Pedido do Vitor (dez/2026): etiquetas, tabulação, ações e dados do contato

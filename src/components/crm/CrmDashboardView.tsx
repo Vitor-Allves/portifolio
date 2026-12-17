@@ -88,23 +88,28 @@ const METRIC_TITLE: Record<string, string> = {
   stalled: "Oportunidades paradas",
   overdue: "Tarefas e follow-ups atrasados",
   today: "Tarefas para hoje",
+  due: "Tarefas para hoje (e as atrasadas)",
+  meetingsToday: "Reuniões de hoje",
   recurring: "Clientes com contrato mensal vigente",
   campaigns: "Campanhas iniciadas no período",
 };
 
 /** The records behind a number, each one opening its contact / client / task; CSV when allowed. */
-function RecordsDialog({
+export function RecordsDialog({
   metric,
   query,
   canExport,
   onClose,
   onOpen,
+  title,
 }: {
   metric: string;
   query: URLSearchParams;
   canExport: boolean;
   onClose: () => void;
   onOpen: (r: CrmDashboardRecord) => void;
+  /** Instead of the metric's own title (the day's summary: "Ganhos no mês"). */
+  title?: string;
 }) {
   const [data, setData] = useState<{ total: number; rows: CrmDashboardRecord[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -142,12 +147,12 @@ function RecordsDialog({
       <div
         role="dialog"
         aria-modal="true"
-        aria-label={METRIC_TITLE[metric] ?? "Registros"}
+        aria-label={title ?? METRIC_TITLE[metric] ?? "Registros"}
         className="fixed z-50 inset-x-3 top-[8vh] bottom-[8vh] sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 sm:w-[680px] rounded-2xl border border-crm-line bg-crm-raised shadow-[var(--crm-shadow-lg)] flex flex-col"
       >
         <header className="px-5 py-3.5 border-b border-crm-line flex items-start gap-3">
           <div className="min-w-0 flex-1">
-            <h2 className="text-[15px] font-semibold">{METRIC_TITLE[metric] ?? "Registros"}</h2>
+            <h2 className="text-[15px] font-semibold">{title ?? METRIC_TITLE[metric] ?? "Registros"}</h2>
             <p className="text-[12px] text-crm-dim">
               {data ? `${data.total} ${data.total === 1 ? "registro" : "registros"}${data.total > data.rows.length ? ` (mostrando ${data.rows.length})` : ""}` : "Carregando..."}
             </p>

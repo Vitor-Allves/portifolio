@@ -815,7 +815,23 @@ export default function CrmContactPanel({
             Voltou
           </span>
         )}
-        {detail.optedOutAt && <span className="text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-crm-red/10 text-crm-red border border-crm-red/25">Descadastrado</span>}
+        {detail.optedOutAt && (
+          <span className="inline-flex items-center gap-1.5 text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-crm-red/10 text-crm-red border border-crm-red/25">
+            Descadastrado
+            {/* Asked by Vitor, dez/2026: someone said "não quero" and then wanted it — undone right here, in the Atendimento too. */}
+            {caps.editContacts && (
+              <button
+                type="button"
+                onClick={() => void patch({ optedOut: false })}
+                aria-label="Remover descadastro"
+                title="A pessoa voltou a querer contato: tira o descadastro (volta a poder receber campanhas)"
+                className="underline underline-offset-2 hover:opacity-80"
+              >
+                remover
+              </button>
+            )}
+          </span>
+        )}
         {detail.archivedAt && <span className="text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-crm-sunken text-crm-dim border border-crm-line">Arquivado</span>}
       </>
     ) : null;
@@ -1214,6 +1230,17 @@ export default function CrmContactPanel({
         </div>
       ) : (
         <div className="border-t border-crm-line px-5 py-2.5 space-y-2">
+          {/* Asked to leave, then wrote again (not the "SAIR" itself): ask whoever answers whether to undo it. */}
+          {detail.optedOutAt && detail.lastInboundAt && Date.parse(detail.lastInboundAt) - Date.parse(detail.optedOutAt) > 60_000 && caps.editContacts && (
+            <div role="note" aria-label="Pediu para sair e escreveu de novo" className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl border border-crm-amber/40 bg-crm-amber/10 px-3 py-2 text-[12.5px]">
+              <span className="min-w-0 flex-1 basis-56">
+                {detail.name.split(" ")[0]} tinha pedido para sair em {shortDate(detail.optedOutAt)} e escreveu de novo. Se voltou a querer contato, remova o descadastro.
+              </span>
+              <button type="button" onClick={() => void patch({ optedOut: false })} className={CRM_BTN_OUTLINE}>
+                Remover descadastro
+              </button>
+            </div>
+          )}
           {!caps.sendWhatsApp ? (
             <p className="text-[12px] text-crm-dim">Seu perfil acompanha as conversas, mas não envia mensagens pelo CRM.</p>
           ) : !detail.phone ? (

@@ -97,7 +97,27 @@ await sw.getByRole("button", { name: "Central" }).click();
 await g.getByRole("heading", { name: "Funil de vendas", level: 1 }).waitFor();
 ok(true, "…and Central goes back to where he was (Funil de vendas)");
 
+// ---- the Atendimento at its own address (asked by Vitor, dez/2026) ----
+ok((await g.getByRole("link", { name: "Abrir o Atendimento em outra aba" }).getAttribute("href")) === "/crm/atendimento/", "a link opens the Atendimento in another browser tab");
+const { ctx: vitorCtx } = await login(browser, "vitor", { errors, open: false });
+const g2 = await vitorCtx.newPage();
+g2.on("pageerror", (e) => errors.push(`vitor (/crm/atendimento/): ${e.message}`));
+await g2.goto(`${process.env.CRM_TEST_BASE ?? "http://localhost:3100"}/crm/atendimento/`);
+await g2.getByRole("region", { name: "Tela de atendimento" }).waitFor();
+ok((await g2.getByRole("group", { name: "Tela do CRM" }).getByRole("button", { name: "Atendimento" }).getAttribute("aria-pressed")) === "true", "/crm/atendimento/ opens straight on the Atendimento");
+// The menu stays as icons there, and opens over the conversation to pick another screen.
+await g2.getByRole("button", { name: "Expandir menu" }).first().click();
+const wide = g2.getByRole("complementary", { name: "Menu ampliado" });
+await wide.getByText("Funil de vendas").waitFor();
+ok(true, "…its menu opens wide (Expandir menu)");
+await wide.getByRole("button", { name: /Funil de vendas/ }).click();
+await g2.getByRole("heading", { name: "Funil de vendas", level: 1 }).waitFor();
+ok((await wide.count()) === 0 && new URL(g2.url()).pathname === "/crm/", `…choosing a screen closes it and goes there (the address follows: ${new URL(g2.url()).pathname})`);
+await g2.close();
+
 // ---- Equipe: the Gestor follows what the others are attending ----
+// Bruno had asked to leave ten minutes ago; now he writes again.
+await sql(`UPDATE crm_contacts SET opted_out_at = now() - interval '10 minutes' WHERE id = 'c2'`);
 ok((await inbound("5515990000002", "Ainda está aí?", "Bruno")) === 200, "Bruno (João's) writes again");
 await sw.getByRole("button", { name: "Atendimento" }).click();
 const gs = g.getByRole("region", { name: "Tela de atendimento" });
@@ -114,6 +134,12 @@ await shot(g, "atendimento-equipe");
 await g.getByRole("button", { name: "Responder", exact: true }).click();
 await g.getByLabel("Mensagem", { exact: true }).waitFor();
 ok(true, "Responder: the Gestor steps into the conversation");
+// He had asked to leave, then wrote again: whoever answers can undo it right there.
+const back = g.getByRole("note", { name: "Pediu para sair e escreveu de novo" });
+await back.waitFor();
+await back.getByRole("button", { name: "Remover descadastro" }).click();
+await back.waitFor({ state: "detached" });
+ok((await sql(`SELECT (opted_out_at IS NULL)::text FROM crm_contacts WHERE id = 'c2'`)) === "true", "Pediu para sair e escreveu de novo → Remover descadastro, in the Atendimento");
 
 ok(errors.length === 0, `no page errors (${errors.join(" | ")})`);
 await browser.close();

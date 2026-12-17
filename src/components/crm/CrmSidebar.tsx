@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
 import type { CrmTheme } from "./crm-theme";
 import CrmThemeToggle from "./CrmThemeToggle";
@@ -449,7 +450,12 @@ function SidebarContent({
 export default function CrmSidebar(props: SidebarProps) {
   const { mobileOpen, onCloseMobile, onSelect, ...rest } = props;
   // The Atendimento needs the width for the conversation: the menu stays as icons there.
-  const iconsOnly = props.collapsed || props.active === "atendimento";
+  const inAtendimento = props.active === "atendimento";
+  const iconsOnly = props.collapsed || inAtendimento;
+  // …and opens over it to pick another screen (asked by Vitor, dez/2026), closing
+  // again on the choice. Tied to the screen it was opened on, so leaving closes it.
+  const [openOn, setOpenOn] = useState<CrmView | null>(null);
+  const peek = inAtendimento && openOn === props.active;
   return (
     <>
       <aside
@@ -457,8 +463,32 @@ export default function CrmSidebar(props: SidebarProps) {
           iconsOnly ? "w-[76px]" : "w-64"
         }`}
       >
-        <SidebarContent {...rest} collapsed={iconsOnly} onSelect={onSelect} showCollapseToggle={props.active !== "atendimento"} />
+        <SidebarContent
+          {...rest}
+          collapsed={iconsOnly}
+          onSelect={onSelect}
+          showCollapseToggle
+          onToggleCollapsed={inAtendimento ? () => setOpenOn(props.active) : props.onToggleCollapsed}
+        />
       </aside>
+
+      {peek && (
+        <div className="hidden lg:block fixed inset-0 z-40">
+          <button type="button" aria-label="Fechar menu" onClick={() => setOpenOn(null)} className="absolute inset-0 bg-black/30" />
+          <aside aria-label="Menu ampliado" className="absolute inset-y-0 left-0 w-64 flex flex-col bg-crm-header text-crm-header-text shadow-2xl">
+            <SidebarContent
+              {...rest}
+              collapsed={false}
+              showCollapseToggle
+              onToggleCollapsed={() => setOpenOn(null)}
+              onSelect={(view) => {
+                setOpenOn(null);
+                onSelect(view);
+              }}
+            />
+          </aside>
+        </div>
+      )}
 
       {mobileOpen && (
         <div className="lg:hidden fixed inset-0 z-50">

@@ -132,13 +132,16 @@ const SETS = {
        AND NOT EXISTS (SELECT 1 FROM crm_tasks tt WHERE tt.contact_id = c.id AND tt.done_at >= now() - make_interval(days => ${STALLED_DAYS}))
        ${ownerIs(b, f, "d.owner_id")}${dims(b, f, "deal")}${stageIs(b, f)}`,
   /** Tarefas pendentes com data (atrasadas / de hoje decided by `when`). */
-  pendingTasks: (when: "overdue" | "today") => (b: B, f: DashboardFilters) => {
+  /** "due" = today's and the late ones together (the "Tarefas para hoje" of the day's summary). */
+  pendingTasks: (when: "overdue" | "today" | "due") => (b: B, f: DashboardFilters) => {
     const day = `(t.due_at AT TIME ZONE '${TZ}')::date`;
     const today = `(now() AT TIME ZONE '${TZ}')::date`;
     const cond =
       when === "overdue"
         ? `(${day} < ${today} OR (${day} = ${today} AND NOT t.all_day AND t.due_at < now()))`
-        : `(${day} = ${today} AND (t.all_day OR t.due_at >= now()))`;
+        : when === "due"
+          ? `${day} <= ${today}`
+          : `(${day} = ${today} AND (t.all_day OR t.due_at >= now()))`;
     return `FROM ${FROM_TASK} WHERE (t.contact_id IS NULL OR c.archived_at IS NULL) AND t.done_at IS NULL AND t.canceled_at IS NULL AND t.due_at IS NOT NULL
       AND ${cond}${ownerIs(b, f, "t.owner_id")}${dims(b, f, "contact")}`;
   },
@@ -599,6 +602,9 @@ export const DASHBOARD_METRICS = [
   "stalled",
   "overdue",
   "today",
+  // The day's summary on top of the Painel (dez/2026): today's + late tasks, today's meetings.
+  "due",
+  "meetingsToday",
   "recurring",
   "campaigns",
 ] as const;
@@ -720,9 +726,16 @@ export async function listDashboardRecords(
       break;
     case "tasksDone":
     case "overdue":
-    case "today": {
+    case "today":
+    case "due":
+    case "meetingsToday": {
       kind = "task";
-      const base = metric === "tasksDone" ? SETS.tasksDone(b, f, s, e) : SETS.pendingTasks(metric)(b, f);
+      const base =
+        metric === "tasksDone"
+          ? SETS.tasksDone(b, f, s, e)
+          : metric === "meetingsToday"
+            ? `${SETS.pendingTasks("today")(b, f)} AND t.kind = 'reuniao'`
+            : SETS.pendingTasks(metric)(b, f);
       sql = `SELECT t.id, t.contact_id, t.company_id, t.title, COALESCE(c.name, co.name) AS detail, u.name AS owner_name, NULL::bigint AS value_cents,
                     ${metric === "tasksDone" ? "t.done_at" : "t.due_at"} AS at
              ${withOwner(base, "LEFT JOIN internal_users u ON u.id = t.owner_id")}`;

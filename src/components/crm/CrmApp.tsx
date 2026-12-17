@@ -15,7 +15,7 @@ import {
 } from "@/lib/crm-types";
 import { CRM_BTN_PRIMARY, CRM_INPUT, CRM_SEGMENT_TRACK, crmSegment, taskKindIcon } from "./crm-styles";
 import { CRM_SIDEBAR_COOKIE, type CrmTheme } from "./crm-theme";
-import CrmWelcome from "./CrmWelcome";
+import CrmWelcome, { type WelcomeList } from "./CrmWelcome";
 import { OwnerAvatar } from "./CrmOwnerAvatar";
 import { Mascot } from "./crm-brand";
 import { TASK_STATE_TONE, relativeTime, shortDate, taskDueLabel, taskState, windowLabel } from "./crm-format";
@@ -24,7 +24,7 @@ import CrmConversationsView from "./CrmConversationsView";
 import CrmAtendimentoView from "./CrmAtendimentoView";
 import CrmTeamView from "./CrmTeamView";
 import CrmCampaignsView from "./CrmCampaignsView";
-import CrmDashboardView from "./CrmDashboardView";
+import CrmDashboardView, { RecordsDialog } from "./CrmDashboardView";
 import { crmAccessLabel, type CrmCapabilities, type CrmRole } from "@/lib/crm-permissions";
 import CrmContactPanel from "./CrmContactPanel";
 import CrmNewContactDialog from "./CrmNewContactDialog";
@@ -69,6 +69,8 @@ type CrmAppProps = {
   currentUserName: string;
   initialTheme: CrmTheme | null;
   initialSidebarCollapsed: boolean;
+  /** /crm/atendimento/: opens on the Atendimento (who answers on WhatsApp). */
+  initialView?: "atendimento";
   /** The CRM profile — the server enforces it; the screens hide what it can't do. */
   role: CrmRole;
   /** What this person may do: the profile plus their individual exceptions (Fase 2). */
@@ -298,6 +300,7 @@ function CrmAppInner({
   currentUserName,
   initialTheme,
   initialSidebarCollapsed,
+  initialView,
   role,
   caps,
   showIntelligenceLink,
@@ -311,13 +314,21 @@ function CrmAppInner({
   const [inbox, setInbox] = useState(initialInbox);
   const [quickReplies, setQuickReplies] = useState(initialQuickReplies);
   // Who works only in the Atendimento opens straight into it (dez/2026).
-  const [view, setView] = useState<CrmView>(caps.useCentral ? "dashboard" : "atendimento");
+  const [view, setView] = useState<CrmView>(caps.useCentral && !(initialView === "atendimento" && caps.sendWhatsApp) ? "dashboard" : "atendimento");
   /** The Central screen to go back to from the Atendimento. */
   const [lastCentral, setLastCentral] = useState<CrmView>("dashboard");
   const goTo = useCallback((next: CrmView) => {
     setView(next);
     if (next !== "atendimento") setLastCentral(next);
   }, []);
+  // The address follows the screen: /crm/atendimento/ in the Atendimento, /crm/ in the
+  // Central — a reload stays where it was, and the link can be opened in another tab.
+  useEffect(() => {
+    const want = view === "atendimento" && caps.useCentral ? "/crm/atendimento/" : "/crm/";
+    if (window.location.pathname !== want && (window.location.pathname === "/crm/" || window.location.pathname === "/crm/atendimento/")) {
+      window.history.replaceState(window.history.state, "", want);
+    }
+  }, [view, caps.useCentral]);
   // A newer release went live while this tab was open: offer a reload (never forced: someone may be typing).
   const [newRelease, setNewRelease] = useState(false);
   useEffect(() => {
@@ -347,6 +358,8 @@ function CrmAppInner({
   const [conversationId, setConversationId] = useState<string | null>(null);
   // The conversation open in the Atendimento, beside its list (wide screens only).
   const [atendimentoId, setAtendimentoId] = useState<string | null>(null);
+  /** The day's summary on the Painel: the list behind one of its numbers. */
+  const [welcomeList, setWelcomeList] = useState<WelcomeList | null>(null);
   /** Atendimento → Equipe: the open conversation is only followed (someone else's). */
   const [atendimentoFollow, setAtendimentoFollow] = useState(false);
   /** Conversas (desktop): the contact's side panel stays open from one conversation to the next. */
@@ -703,6 +716,18 @@ function CrmAppInner({
                       </span>
                     )}
                   </button>
+                  <a
+                    href="/crm/atendimento/"
+                    target="_blank"
+                    rel="noopener"
+                    aria-label="Abrir o Atendimento em outra aba"
+                    title="Abrir o Atendimento em outra aba do navegador (para deixar aberto ao lado da Central)"
+                    className="hidden sm:inline-flex items-center justify-center px-2 text-crm-dim hover:text-crm-text"
+                  >
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                      <path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />
+                    </svg>
+                  </a>
                 </div>
               )}
             <div className="flex items-center gap-2 shrink-0">
@@ -752,7 +777,28 @@ function CrmAppInner({
             </button>
           </div>
         )}
-        {view === "dashboard" && <CrmWelcome userName={currentUserName} deals={deals} tasks={tasks} unread={unread} now={now} />}
+        {view === "dashboard" && (
+          <CrmWelcome userName={currentUserName} deals={deals} tasks={tasks} unread={unread} now={now} onOpenList={setWelcomeList} />
+        )}
+        {welcomeList && (
+          // The day's summary: each number opens the list behind it (dez/2026), for an
+          // Administrador or Gestor the whole team's. A row opens its conversation / task.
+          <RecordsDialog
+            metric={welcomeList.metric}
+            title={welcomeList.title}
+            query={new URLSearchParams({ from: welcomeList.from, to: welcomeList.to, owner: caps.seeAllLeads ? "all" : currentUserId })}
+            canExport={caps.exportReports}
+            onClose={() => setWelcomeList(null)}
+            onOpen={(r) => {
+              if (r.kind === "client") {
+                if (caps.viewClients) openClient(r.id);
+              } else if (r.kind === "task") openTask(r.id);
+              else if (r.contactId) openContact(r.contactId, "negocio");
+              else return;
+              setWelcomeList(null);
+            }}
+          />
+        )}
 
         {view === "board" && (
           <div className="flex flex-wrap items-center gap-2">
