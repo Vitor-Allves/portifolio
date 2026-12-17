@@ -1802,7 +1802,7 @@ async function ensureSchema(): Promise<void> {
     //   one history line each.
     await db.query(
       `INSERT INTO crm_options (kind, id, label, locked, meta, sort)
-       VALUES ('lost_reason', 'resposta_automatica', 'Só mensagem automática (robô ou ausência)', false, '{"group": "sem_conversao"}'::jsonb,
+       VALUES ('lost_reason', 'resposta_automatica', 'Só mensagem automática', false, '{"group": "sem_conversao"}'::jsonb,
                (SELECT COALESCE(max(sort), -1) + 1 FROM crm_options WHERE kind = 'lost_reason'))
        ON CONFLICT (kind, id) DO NOTHING`
     );

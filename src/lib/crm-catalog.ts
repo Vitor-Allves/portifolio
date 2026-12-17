@@ -113,7 +113,7 @@ export const DEFAULT_OPTIONS: Record<OptionKind, Seed[]> = {
     // v31: the client stopped answering after the proposal — a loss with contact, not "não respondeu".
     { id: "parou_apos_proposta", label: "Parou de responder depois da proposta", meta: { group: "negativo" } },
     // v42 (Vitor, dez/2026): only the phone answered (greeting, away message, a bot) — to see how much it weighs on the campaigns.
-    { id: "resposta_automatica", label: "Só mensagem automática (robô ou ausência)", meta: { group: "sem_conversao" } },
+    { id: "resposta_automatica", label: "Só mensagem automática", meta: { group: "sem_conversao" } },
   ],
   won_reason: [
     { id: "resultado", label: "Confiança nos resultados apresentados" },

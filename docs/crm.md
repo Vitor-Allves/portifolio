@@ -971,7 +971,7 @@ prospecção.
 - **Lida:** os tracinhos azuis ficam com cor cheia, maiores e com a palavra
   "Lida".
 - **Mensagem automática:**
-  - nova tabulação "Só mensagem automática (robô ou ausência)", no grupo
+  - nova tabulação "Só mensagem automática", no grupo
     Sem contato;
   - no relatório da campanha, um quadro próprio "Só mensagem automática",
     com a parte das enviadas.
