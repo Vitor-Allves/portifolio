@@ -162,6 +162,20 @@ ok(Number(await sql(`SELECT count(*) FROM crm_events WHERE contact_id = 'c5' AND
 const again = await fetch(`${BASE}/api/cron/scheduled-messages/`, { headers: { Authorization: `Bearer ${CRON}` } }).then((r) => r.json());
 ok(again.backToQueue === 0, "running again changes nothing");
 
+// ---- a badge counts only what the lists show (Vitor, dez/2026: "mostra uma não lida, mas não tem nenhuma") ----
+const unreadNow = async () => ({
+  inbox: (await get(vitor, "/api/crm/inbox/")).body.contacts.length,
+  total: (await get(vitor, "/api/crm/conversations/")).body.unreadTotal,
+});
+const unread0 = await unreadNow();
+ok((await inbound("5515990000777", "Quem é você?", "Zé")) === 200, "someone new writes");
+let unread1 = await unreadNow();
+ok(unread1.inbox === unread0.inbox + 1 && unread1.total === unread0.total + 1, `…unread: in the badges (${JSON.stringify(unread1)})`);
+ok((await inbound("5515990000777", "SAIR", "Zé")) === 200, "…then asks to leave");
+unread1 = await unreadNow();
+ok(unread1.inbox === unread0.inbox && unread1.total === unread0.total, `only asked to leave: out of the lists, and out of every unread badge too (${JSON.stringify(unread1)})`);
+ok((await get(vitor, "/api/crm/conversations/?q=Z%C3%A9")).body.rows.some((c) => c.unreadCount > 0), "…still found by a search, with the message unread");
+
 // ---- exceptions on the Usuários e permissões screen ----
 ok((await send(admin, "PATCH", "/api/crm/team/u-joao/", { permissions: { useCentral: true } })).status === 200, "the Administrador grants the Central to João");
 ok((await get(joao, "/api/crm/deals/")).status === 200, "…and the funnel opens for him");
