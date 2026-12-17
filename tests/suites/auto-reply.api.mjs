@@ -34,14 +34,16 @@ for (const t of [
 for (const t of ["Quero receber", "Não temos interesse, muito obrigado", "Olá, quem é?", "Pode mandar sim! Agradeço", "Tenho 2 lojas, 1 em Sorocaba", "Agradeço, mas já temos agência"])
   ok(!looksAutomatic(t), `reads as a person: ${JSON.stringify(t)}`);
 const at = (s) => new Date(Date.UTC(2026, 11, 17, 12, 0, s));
-const tpl = { type: "template", at: at(0), deliveredAt: null };
+const tpl = { type: "template", at: at(0), deliveredAt: null, campaign: true };
 const base = { type: "text", body: "Oi", optingOut: false, lastOut: tpl, since: [] };
 ok(isAutoReply({ ...base, at: at(5) }), "5 s after our template: automatic");
 ok(!isAutoReply({ ...base, at: at(90) }), "90 s after: a person");
 ok(isAutoReply({ ...base, at: at(90), lastOut: { ...tpl, deliveredAt: at(80) } }), "…counted from when it reached the phone (it was off)");
 ok(!isAutoReply({ ...base, at: at(5), type: "button" }), "a tapped button is always a person");
 ok(!isAutoReply({ ...base, at: at(5), optingOut: true }), "\"SAIR\" is the opt-out, not automatic");
-ok(!isAutoReply({ ...base, at: at(5), lastOut: { ...tpl, type: "text" } }), "after the team's text (a chat in progress): a person");
+ok(!isAutoReply({ ...base, at: at(5), lastOut: { ...tpl, type: "text", campaign: false } }), "after the team's text (a chat in progress): a person");
+ok(!isAutoReply({ ...base, at: at(5), lastOut: { ...tpl, campaign: false } }), "seconds after a template the team sent from the conversation: a person (maybe expecting it)");
+ok(isAutoReply({ ...base, at: at(5), body: "Obrigado pelo contato! Em breve retornaremos.", lastOut: { ...tpl, campaign: false } }), "…but a greeting's text after it is automatic");
 ok(!isAutoReply({ ...base, at: at(5), lastOut: null }), "writing first: a person");
 ok(isAutoReply({ ...base, at: at(300), since: [{ autoReply: true, at: at(295) }] }), "right after an automatic one (the bot's burst): automatic");
 ok(!isAutoReply({ ...base, at: at(8), body: "Agradecemos o contato", since: [{ autoReply: false, at: at(6) }] }), "once the person answered, the rest is theirs");

@@ -72,6 +72,8 @@ ok((await num("Enviadas")) === "2" && (await num("Interessados")) === "0", "2 se
 ok((await g.getByRole("table", { name: "Quem recebeu" }).getByRole("button", { name: "Lucas Erro" }).count()) === 0, "Lucas isn't in the recipients");
 
 // ---- Gabriela answers: interested ----
+// Minutes later (an answer seconds after the campaign is the phone's own, since v41).
+await sql(`UPDATE crm_messages SET created_at = created_at - interval '5 minutes' WHERE campaign_id IS NOT NULL AND direction = 'out'`);
 ok((await inbound("5515990000011", "Quero saber mais!", "Gabriela")) === 200, "Gabriela answers");
 await g.getByRole("button", { name: "← Todas as campanhas" }).click();
 await g.getByRole("button", { name: /BNI sem o Lucas/ }).getByText(/1 interessado/).waitFor();

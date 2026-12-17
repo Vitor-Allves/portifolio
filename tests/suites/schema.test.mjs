@@ -688,13 +688,13 @@ ok((await query(db25, `SELECT status FROM crm_automations WHERE id = 'resposta_w
 await query(db25, `UPDATE crm_automations SET status = 'desativada', updated_by = 'u-adm' WHERE id = 'resposta_whatsapp'; DELETE FROM schema_migrations WHERE version = 40;`);
 ok(migrate(db25, { VERCEL_ENV: "production" }).version === LATEST, "v40 runs again without error");
 ok((await query(db25, `SELECT status FROM crm_automations WHERE id = 'resposta_whatsapp'`))[0]?.status === "desativada", "v40: …and leaves alone one an Administrador turned off");
-// v41: today's answers sorted out — a greeting 3 s after our template is automatic; the person's answer later isn't.
+// v41: today's answers sorted out — a greeting after our template is automatic; the person's answer later isn't.
 await downgradeToV40(db25);
 await query(
   db25,
   `INSERT INTO crm_messages (id, contact_id, wa_message_id, direction, type, body, template_name, status, created_at) VALUES
    ('m41-tpl', 'c-v37', 'wamid.m41.tpl', 'out', 'template', 'Olá', 'boas_vindas', 'delivered', now() - interval '1 hour'),
-   ('m41-auto', 'c-v37', 'wamid.m41.auto', 'in', 'text', 'Olá! Em que posso ajudar?', NULL, 'received', now() - interval '1 hour' + interval '3 seconds'),
+   ('m41-auto', 'c-v37', 'wamid.m41.auto', 'in', 'text', 'Obrigado pelo contato! Em breve retornaremos.', NULL, 'received', now() - interval '1 hour' + interval '3 seconds'),
    ('m41-person', 'c-v37', 'wamid.m41.person', 'in', 'text', 'Quero saber mais', NULL, 'received', now() - interval '30 minutes');
    UPDATE crm_contacts SET unread_count = 2 WHERE id = 'c-v37';`
 );

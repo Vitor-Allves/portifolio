@@ -656,9 +656,10 @@ respostas".
 - **O que é resposta automática** (`src/lib/crm-auto-reply.ts`):
   - só vale para a resposta a um modelo nosso (campanha, ou modelo enviado da
     conversa), e só até a pessoa responder de verdade;
-  - chega até 20 s depois do modelo. O tempo conta a partir da entrega no
-    celular, quando o WhatsApp avisa (`delivered_at`; o aparelho podia estar
-    desligado);
+  - chega até 20 s depois de uma **campanha** (só campanha: um modelo
+    mandado da conversa pode ser respondido rápido por quem o esperava). O
+    tempo conta a partir da entrega no celular, quando o WhatsApp avisa
+    (`delivered_at`; o aparelho podia estar desligado);
   - ou tem texto de saudação, ausência ou robô: "agradece seu contato", "em
     breve retornaremos", "horário de atendimento", "mensagem automática",
     "seja bem-vindo", menu "1 - … 2 - …", "digite 1";

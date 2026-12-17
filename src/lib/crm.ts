@@ -1225,8 +1225,8 @@ export async function recordInbound(msg: InboundMessage): Promise<{ optedOut: { 
 /** Whether this message answers our template on its own (see crm-auto-reply). */
 async function looksLikeAutoReply(client: PoolClient, contactId: string, msg: InboundMessage, at: Date, optingOut: boolean): Promise<boolean> {
   if (optingOut || msg.type === "button" || msg.type === "interactive" || msg.type === "reaction") return false;
-  const out = await client.query<{ type: string; created_at: Date; delivered_at: Date | null }>(
-    `SELECT type, created_at, delivered_at FROM crm_messages
+  const out = await client.query<{ type: string; created_at: Date; delivered_at: Date | null; campaign: boolean }>(
+    `SELECT type, created_at, delivered_at, campaign_id IS NOT NULL AS campaign FROM crm_messages
      WHERE contact_id = $1 AND direction = 'out' AND type <> 'reaction' AND created_at <= $2
      ORDER BY created_at DESC, seq DESC LIMIT 1`,
     [contactId, at]
@@ -1245,7 +1245,7 @@ async function looksLikeAutoReply(client: PoolClient, contactId: string, msg: In
     body: msg.body,
     at,
     optingOut,
-    lastOut: { type: lastOut.type, at: lastOut.created_at, deliveredAt: lastOut.delivered_at },
+    lastOut: { type: lastOut.type, at: lastOut.created_at, deliveredAt: lastOut.delivered_at, campaign: lastOut.campaign },
     since: since.rows.map((r) => ({ autoReply: r.auto_reply, at: r.created_at })),
   });
 }

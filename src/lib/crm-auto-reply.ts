@@ -9,12 +9,14 @@
  * Only an answer to one of our templates (a campaign, a template sent from
  * the conversation) can be automatic, and only until the person answers for
  * real: once they write themselves, everything after is theirs until we
- * send another template. A tapped button is always a person.
+ * send another template. By its text or as part of a bot's burst after any
+ * template; by how fast it came only after a campaign. A tapped button is
+ * always a person.
  *
  * Pure: no database here (the webhook and the v41 cleanup both use it).
  */
 
-/** An answer this soon after our template arrived is the phone's, not a person typing. */
+/** An answer this soon after a campaign arrived is the phone's, not a person typing. */
 export const AUTO_REPLY_SECONDS = 20;
 /** A message this soon after an automatic one (the bot's menu, then its link) is part of the same burst. */
 export const AUTO_BURST_SECONDS = 10;
@@ -68,8 +70,8 @@ export type AutoReplyContext = {
   at: Date;
   /** "SAIR" / "Não quero": handled as the unsubscribe it is. */
   optingOut: boolean;
-  /** Our last message before this one (reactions aside); null = they wrote first. */
-  lastOut: { type: string; at: Date; deliveredAt: Date | null } | null;
+  /** Our last message before this one (reactions aside); null = they wrote first. `campaign`: it went in a campaign. */
+  lastOut: { type: string; at: Date; deliveredAt: Date | null; campaign: boolean } | null;
   /** Their messages after lastOut and before this one, oldest first. */
   since: { autoReply: boolean; at: Date }[];
 };
@@ -84,6 +86,9 @@ export function isAutoReply(c: AutoReplyContext): boolean {
   if (looksAutomatic(c.body)) return true;
   const prev = c.since[c.since.length - 1];
   if (prev && c.at.getTime() - prev.at.getTime() <= AUTO_BURST_SECONDS * 1000) return true;
+  // Seconds after a campaign: the phone's. (A template someone of the team sent from
+  // the conversation may be answered that fast by a person who's expecting it.)
+  if (!c.lastOut.campaign) return false;
   // Counted from when it reached the phone, when WhatsApp told us (it may have been off).
   const reached = Math.max(c.lastOut.at.getTime(), c.lastOut.deliveredAt?.getTime() ?? 0);
   return c.at.getTime() - reached <= AUTO_REPLY_SECONDS * 1000;

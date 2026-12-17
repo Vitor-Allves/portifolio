@@ -31,6 +31,7 @@ type Row = {
   body: string | null;
   created_at: Date;
   delivered_at: Date | null;
+  campaign: boolean;
   auto_reply: boolean;
 };
 
@@ -38,7 +39,7 @@ export type AutoReplyCleanup = { messages: number; contacts: number; backToBase:
 
 export async function cleanUpAutoReplies(db: Q, days = 3): Promise<AutoReplyCleanup> {
   const { rows } = await db.query<Row>(
-    `SELECT m.id, m.contact_id, m.direction, m.type, m.body, m.created_at, m.delivered_at, m.auto_reply
+    `SELECT m.id, m.contact_id, m.direction, m.type, m.body, m.created_at, m.delivered_at, m.campaign_id IS NOT NULL AS campaign, m.auto_reply
      FROM crm_messages m
      WHERE m.type <> 'reaction'
        AND m.contact_id IN (SELECT DISTINCT contact_id FROM crm_messages
@@ -57,7 +58,7 @@ export async function cleanUpAutoReplies(db: Q, days = 3): Promise<AutoReplyClea
   const personAfter = new Set<string>();
 
   let contact = "";
-  let lastOut: { type: string; at: Date; deliveredAt: Date | null } | null = null;
+  let lastOut: { type: string; at: Date; deliveredAt: Date | null; campaign: boolean } | null = null;
   let answers: { autoReply: boolean; at: Date }[] = [];
   for (const m of rows) {
     if (m.contact_id !== contact) {
@@ -66,7 +67,7 @@ export async function cleanUpAutoReplies(db: Q, days = 3): Promise<AutoReplyClea
       answers = [];
     }
     if (m.direction === "out") {
-      lastOut = { type: m.type, at: m.created_at, deliveredAt: m.delivered_at };
+      lastOut = { type: m.type, at: m.created_at, deliveredAt: m.delivered_at, campaign: m.campaign };
       answers = [];
       continue;
     }
