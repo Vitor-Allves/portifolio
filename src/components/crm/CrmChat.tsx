@@ -358,7 +358,8 @@ export function MessageBubble({
           )}
           {message.templateName && (
             <p className="text-[10.5px] tracking-[0.06em] uppercase opacity-60 mb-1">
-              {message.campaignName ? `Campanha · ${message.campaignName}` : `Modelo · ${message.templateName}`}
+              {/* Which template went (a Teste A/B sends two in the same campaign). */}
+              {message.campaignName ? `Campanha · ${message.campaignName} · modelo ${message.templateName}` : `Modelo · ${message.templateName}`}
             </p>
           )}
           {message.replyTo && <Quote quote={message.replyTo} contactName={contactName} onJump={onJump} out={out} />}
