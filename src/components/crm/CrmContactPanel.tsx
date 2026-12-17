@@ -614,6 +614,18 @@ export default function CrmContactPanel({
     await load();
   }
 
+  async function notAuto(m: CrmMessage) {
+    const res = await fetch(`/api/crm/contacts/${contactId}/messages/not-auto/`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ messageId: m.id }),
+    }).catch(() => null);
+    if (!res) return setActionError("Sem conexão com o CRM agora. Confira a internet e tente de novo.");
+    if (!res.ok) return setActionError(await errorFrom(res, "Não foi possível marcar a mensagem."));
+    setActionError(null);
+    await load();
+  }
+
   function jumpTo(id: string) {
     const el = document.getElementById(`msg-${id}`);
     if (!el) return;
@@ -1167,6 +1179,7 @@ export default function CrmContactPanel({
                     }
                   : null
               }
+              onNotAuto={caps.sendWhatsApp ? (msg) => void notAuto(msg) : null}
             />
           ))
         )}

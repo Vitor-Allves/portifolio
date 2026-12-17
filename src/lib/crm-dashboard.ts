@@ -195,7 +195,7 @@ async function metrics(from: string, to: string, f: DashboardFilters): Promise<C
                 SELECT m.contact_id, m.direction, m.created_at,
                        lag(m.direction) OVER (PARTITION BY m.contact_id ORDER BY m.created_at, m.seq) AS prev_dir
                 FROM crm_messages m JOIN crm_contacts c ON c.id = m.contact_id
-                WHERE c.archived_at IS NULL AND m.created_at >= ${b.p(s)}::timestamptz - interval '30 days' AND m.created_at < ${b.p(e)}
+                WHERE NOT m.auto_reply AND c.archived_at IS NULL AND m.created_at >= ${b.p(s)}::timestamptz - interval '30 days' AND m.created_at < ${b.p(e)}
               ), waits AS (
                 SELECT contact_id, created_at AS asked FROM m
                 WHERE direction = 'in' AND (prev_dir IS NULL OR prev_dir = 'out') AND created_at >= ${b.p(s)}

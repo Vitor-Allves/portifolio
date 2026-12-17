@@ -646,6 +646,67 @@ WhatsApp está em [`whatsapp-crm-setup.md`](./whatsapp-crm-setup.md).
 
 ## Registro de alterações
 
+### Respostas automáticas e quem só pediu para sair (schema v41)
+
+Pedido do Vitor (dez/2026), depois da campanha de prospecção, com 350 envios e
+99 "respostas": "é muita resposta automática… lotou a tela de atendimento". E
+depois: "fazer isso já com as mensagens de hoje, para dar um número real de
+respostas".
+
+- **O que é resposta automática** (`src/lib/crm-auto-reply.ts`):
+  - só vale para a resposta a um modelo nosso (campanha, ou modelo enviado da
+    conversa), e só até a pessoa responder de verdade;
+  - chega até 20 s depois do modelo. O tempo conta a partir da entrega no
+    celular, quando o WhatsApp avisa (`delivered_at`; o aparelho podia estar
+    desligado);
+  - ou tem texto de saudação, ausência ou robô: "agradece seu contato", "em
+    breve retornaremos", "horário de atendimento", "mensagem automática",
+    "seja bem-vindo", menu "1 - … 2 - …", "digite 1";
+  - ou chega até 10 s depois de outra automática (o robô manda várias de uma
+    vez).
+- **O que nunca é automático:**
+  - um botão tocado ("Quero receber", "Não quero");
+  - "SAIR";
+  - quem escreveu primeiro;
+  - uma conversa já em andamento (a última mensagem da equipe foi texto);
+  - o que vem depois de a pessoa ter respondido.
+- **O que acontece com ela:** fica na conversa, marcada com "🤖 Resposta
+  automática do WhatsApp dele", e não conta para mais nada:
+  - não fica como não lida;
+  - não abre a janela de 24h no CRM;
+  - não entra em Meus, na Fila, nem no aviso de mensagem nova;
+  - não vira lead e não cria oportunidade;
+  - não conta como resposta da campanha nem no vencedor do teste A/B (a
+    campanha mostra "fora N respostas automáticas", e cada envio mostra
+    "Resposta automática");
+  - não aciona as automações 10 (Resposta de campanha) e 18 (aviso no
+    WhatsApp);
+  - não entra no tempo de resposta.
+- **"É de uma pessoa":** botão na própria mensagem, para quem atende o
+  WhatsApp. A mensagem passa a contar como resposta da pessoa: entra no
+  Atendimento, vira lead, conta na campanha. Fica no histórico.
+- **Quem só pediu para sair:** o CRM já respondeu, então não fica como não
+  lido e sai de Meus, da Fila e da Central. A busca ainda acha. Se a pessoa
+  escrever de novo, ou se alguém estiver atendendo, volta.
+- **Banco v41:** colunas `crm_messages.auto_reply` e `delivered_at`, mais uma
+  limpeza única das mensagens dos últimos 3 dias
+  (`src/lib/crm-auto-reply-cleanup.ts`):
+  - marca as automáticas pela mesma regra;
+  - refaz não lidas, janela de 24h e última mensagem;
+  - o contato da base de prospecção que só teve resposta automática volta
+    para a base: deixa de ser lead, sai a oportunidade intocada em Novo lead e
+    a tarefa e o registro da automação 1 (voltam quando a pessoa responder de
+    verdade);
+  - desfaz a automação 10 onde só o celular respondeu;
+  - quem a equipe já trabalhou (nota, mensagem, tarefa, mudança de etapa)
+    fica como está;
+  - rodar de novo não muda nada.
+- **A imagem do topo na conversa:** a mensagem da campanha enviada com a
+  imagem de cada contato passa a mostrar essa imagem na conversa (antes
+  ficava só o texto, e não dava para ver que ela tinha ido). As de hoje
+  também, pela limpeza do v41.
+- **Testes:** `auto-reply-api` e `schema` (v40 → v41).
+
 ### Automação 18: aviso no WhatsApp quando um contato responde (schema v40)
 
 Pedido do Vitor (dez/2026): "quando um cliente responder eu seja avisado no

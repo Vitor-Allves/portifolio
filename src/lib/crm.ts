@@ -33,6 +33,8 @@ import {
   type CrmTeamMember,
 } from "./crm-types";
 import { isOptOutButtonText, isOptOutText } from "./crm-campaign-rules";
+import { isAutoReply } from "./crm-auto-reply";
+import type { PoolClient } from "pg";
 import { listContactTags, optionLabel, requireOptionId, requireSegment } from "./crm-options";
 import {
   COLD_SQL,
@@ -415,6 +417,7 @@ export async function getContactDetail(id: string): Promise<CrmContactDetail | n
       wa_message_id: string | null;
       reply_to_wa_id: string | null;
       forwarded: boolean;
+      auto_reply: boolean;
       reaction_in: string | null;
       reaction_out: string | null;
       q_id: string | null;
@@ -429,7 +432,7 @@ export async function getContactDetail(id: string): Promise<CrmContactDetail | n
       `SELECT * FROM (
          SELECT m.id, m.direction, m.type, m.body, m.media_id, m.media_mime, m.file_id, m.file_name, m.template_name, m.status, m.error,
                 u.name AS sent_by_name, k.name AS campaign_name, m.created_at, m.seq,
-                m.wa_message_id, m.reply_to_wa_id, m.forwarded, m.reaction_in, m.reaction_out,
+                m.wa_message_id, m.reply_to_wa_id, m.forwarded, m.auto_reply, m.reaction_in, m.reaction_out,
                 q.id AS q_id, q.direction AS q_direction, q.type AS q_type, q.body AS q_body, q.file_name AS q_file_name, q.template_name AS q_template_name
          FROM crm_messages m LEFT JOIN internal_users u ON u.id = m.sent_by
          LEFT JOIN crm_campaigns k ON k.id = m.campaign_id
@@ -482,6 +485,7 @@ export async function getContactDetail(id: string): Promise<CrmContactDetail | n
               }
             : { missing: true },
         forwarded: m.forwarded,
+        autoReply: m.auto_reply,
         reactionIn: m.reaction_in,
         reactionOut: m.reaction_out,
         waActionable: isWaActionable(m),
@@ -525,9 +529,20 @@ export type ConversationFilters = Pick<ContactFilters, "q" | "owner" | "currentU
   scope?: "mine" | "queue";
 };
 
+/**
+ * Who only asked to leave ("SAIR", "Não quero") — the CRM already answered,
+ * nobody is attending, nothing came after — stays out of the Atendimento and
+ * the Conversas lists (asked by Vitor, dez/2026: they filled the screen). A
+ * search still finds them; writing again brings them back.
+ */
+const ONLY_LEFT = `(c.opted_out_at IS NOT NULL AND c.attendant_id IS NULL
+   AND COALESCE(c.last_inbound_at, '-infinity') <= c.opted_out_at + interval '5 seconds'
+   AND NOT EXISTS (SELECT 1 FROM crm_messages so WHERE so.contact_id = c.id AND so.direction = 'out' AND so.campaign_id IS NULL
+                     AND so.created_at > c.opted_out_at + interval '1 minute'))`;
+
 /** The contact's first message after our last one (null when we answered last, or nothing came from them). */
 const WAITING_SINCE = `(SELECT min(m.created_at) FROM crm_messages m
-   WHERE m.contact_id = x.id AND m.direction = 'in'
+   WHERE m.contact_id = x.id AND m.direction = 'in' AND NOT m.auto_reply
      AND m.created_at > COALESCE((SELECT max(o.created_at) FROM crm_messages o WHERE o.contact_id = x.id AND o.direction = 'out'), '-infinity'))`;
 
 /**
@@ -554,6 +569,7 @@ export async function listConversations(
     `(c.last_inbound_at IS NOT NULL OR EXISTS (
        SELECT 1 FROM crm_messages om WHERE om.contact_id = c.id AND om.direction = 'out' AND om.campaign_id IS NULL))`,
   ];
+  if (!f.q?.trim()) extra.push(`NOT ${ONLY_LEFT}`);
   if (f.unread) extra.push("c.unread_count > 0");
   if (f.attendant === "mine" && f.currentUserId) {
     values.push(f.currentUserId);
@@ -622,7 +638,7 @@ export async function atendimentoCounts(userId: string, visibleTo: string | null
   const db = await getDb();
   const { rows } = await db.query<{ mine_unread: string; queue: string }>(
     `SELECT count(*) FILTER (WHERE (c.attendant_id = ${me} OR c.owner_id = ${me}) AND c.unread_count > 0) AS mine_unread,
-            count(*) FILTER (WHERE c.attendant_id IS NULL AND c.owner_id IS NULL AND c.last_inbound_at IS NOT NULL) AS queue
+            count(*) FILTER (WHERE c.attendant_id IS NULL AND c.owner_id IS NULL AND c.last_inbound_at IS NOT NULL AND NOT ${ONLY_LEFT}) AS queue
      FROM crm_contacts c ${scope.sql} AND c.last_message_at IS NOT NULL`,
     values
   );
@@ -1171,84 +1187,196 @@ export async function recordInbound(msg: InboundMessage): Promise<{ optedOut: { 
       await afterContactCreated(client, contactId, msg.referral ? "anuncio" : "whatsapp");
     }
 
-    const inserted = await client.query(
-      `INSERT INTO crm_messages (id, contact_id, wa_message_id, direction, type, body, media_id, media_mime, status, created_at, reply_to_wa_id, forwarded)
-       VALUES ($1, $2, $3, 'in', $4, $5, $6, $7, 'received', $8, $9, $10)
-       ON CONFLICT (wa_message_id) DO NOTHING`,
-      [randomUUID(), contactId, msg.waMessageId, msg.type, msg.body, msg.mediaId, msg.mediaMime, at, msg.replyTo, msg.forwarded]
-    );
-    if (inserted.rowCount === 0) return { optedOut: null };
-
-    await client.query(
-      `UPDATE crm_contacts
-       SET last_message_at = GREATEST(COALESCE(last_message_at, $2), $2),
-           last_inbound_at = GREATEST(COALESCE(last_inbound_at, $2), $2),
-           -- a late retry of an older message must not replace the preview
-           last_message_preview = CASE WHEN last_message_at IS NULL OR $2 >= last_message_at THEN $3 ELSE last_message_preview END,
-           unread_count = unread_count + 1,
-           ad_referral = COALESCE(ad_referral, $4),
-           archived_at = NULL,
-           updated_at = now()
-       WHERE id = $1`,
-      [contactId, at, preview(msg.type, msg.body, null), msg.referral ? JSON.stringify(msg.referral) : null]
-    );
-    if (!isNew && found.rows[0].archived_at) {
-      await addEvent(client, contactId, "restored", { auto: true }, null);
-    }
-
-    // A lead answering the team: its opportunities still in "Novo lead" move to "Primeiro contato".
-    if (!isNew) {
-      const fresh = await client.query<{ id: string }>(`SELECT id FROM crm_deals WHERE contact_id = $1 AND stage = 'novo'`, [contactId]);
-      if (fresh.rows.length > 0) {
-        const outbound = await client.query(`SELECT 1 FROM crm_messages WHERE contact_id = $1 AND direction = 'out' LIMIT 1`, [contactId]);
-        if (outbound.rows.length > 0) {
-          for (const d of fresh.rows) await updateDealTx(client, d.id, { stage: "conversa" }, null, { auto: true });
-        }
-      }
-    }
-
     // "SAIR" (and similar, as the whole message) unsubscribes from campaigns.
     // A tapped template button ("Não quero") counts too; typed, only the clear opt-outs.
     const optingOut = msg.type === "button" ? isOptOutButtonText(msg.body) : isOptOutText(msg.body);
+    // Resposta automática (v41): the phone answering our template on its own.
+    const autoReply = !isNew && (await looksLikeAutoReply(client, contactId, msg, at, optingOut));
 
-    // Base de prospecção (v38): answering makes the contact a lead, today —
-    // it enters the Painel and the reports on this day, with an opportunity in
-    // Novo lead. Not on "SAIR" / "Não quero" (still only in the base). After
-    // the move above, so the new one starts in Novo lead.
-    if (!isNew && found.rows[0].cold && !optingOut) {
-      await client.query(`UPDATE crm_contacts SET lead_at = $2, updated_at = now() WHERE id = $1`, [contactId, at]);
-      const open = await client.query(`SELECT 1 FROM crm_deals WHERE contact_id = $1 AND stage NOT IN ('ganho', 'perdido') LIMIT 1`, [contactId]);
-      if (open.rows.length === 0) await createDealTx(client, { contactId }, null);
-      await addEvent(client, contactId, "prospect", { action: "lead", via: "resposta", newDeal: open.rows.length === 0 }, null);
-      await afterContactCreated(client, contactId, "whatsapp");
-    }
+    const inserted = await client.query(
+      `INSERT INTO crm_messages (id, contact_id, wa_message_id, direction, type, body, media_id, media_mime, status, created_at, reply_to_wa_id, forwarded, auto_reply)
+       VALUES ($1, $2, $3, 'in', $4, $5, $6, $7, 'received', $8, $9, $10, $11)
+       ON CONFLICT (wa_message_id) DO NOTHING`,
+      [randomUUID(), contactId, msg.waMessageId, msg.type, msg.body, msg.mediaId, msg.mediaMime, at, msg.replyTo, msg.forwarded, autoReply]
+    );
+    if (inserted.rowCount === 0) return { optedOut: null };
+    // Kept in the conversation, marked, and nothing else: not unread, not in
+    // the Atendimento, not a reply to the campaign, not a lead, no notice.
+    if (autoReply) return { optedOut: null };
 
-    // Encerrado and writing again: back to the lists ("Voltou"), with a new
-    // opportunity in Novo lead unless it was a sale. After the move above, so
-    // the new one starts in Novo lead.
-    if (!isNew) await contactReturnedTx(client, contactId, (cl, id) => createDealTx(cl, { contactId: id }, null));
+    const prior = isNew ? null : found.rows[0];
+    await applyInboundTx(client, contactId, {
+      at,
+      type: msg.type,
+      body: msg.body,
+      waMessageId: msg.waMessageId,
+      referral: msg.referral ?? null,
+      optingOut,
+      wasArchived: Boolean(prior?.archived_at),
+      wasCold: Boolean(prior?.cold),
+      wasOptedOut: Boolean(prior?.opted_out_at),
+      isNew,
+    });
+    if (!isNew && !prior!.opted_out_at && optingOut) return { optedOut: { contactId, phone: msg.from } };
+    return { optedOut: null };
+  });
+}
 
-    // The webhook route sends the opt-out confirmation after this commits.
-    if (!isNew && !found.rows[0].opted_out_at && optingOut) {
-      await client.query(`UPDATE crm_contacts SET opted_out_at = now(), updated_at = now() WHERE id = $1`, [contactId]);
-      await addEvent(client, contactId, "opt_out", { value: true, auto: true, text: msg.body?.trim().slice(0, 60) }, null);
-      return { optedOut: { contactId, phone: msg.from } };
-    }
-    // A real answer (not "SAIR", not from someone unsubscribed) may be a reply to a campaign.
-    if (!isNew && !found.rows[0].opted_out_at) await afterInbound(client, contactId, at);
-    // 18. Contato respondeu (aviso no WhatsApp): only the first message of each
-    // answer — after the team's last message, or the very first — and never "SAIR".
-    if (!optingOut) {
-      const prev = await client.query<{ direction: string }>(
-        `SELECT direction FROM crm_messages WHERE contact_id = $1 AND wa_message_id IS DISTINCT FROM $2 AND type <> 'reaction'
-         ORDER BY created_at DESC, seq DESC LIMIT 1`,
-        [contactId, msg.waMessageId]
-      );
-      if (!prev.rows[0] || prev.rows[0].direction === "out") {
-        await afterContactReplied(client, contactId, msg.waMessageId, msg.body?.trim() ? msg.body.slice(0, 400) : preview(msg.type, null, null));
+/** Whether this message answers our template on its own (see crm-auto-reply). */
+async function looksLikeAutoReply(client: PoolClient, contactId: string, msg: InboundMessage, at: Date, optingOut: boolean): Promise<boolean> {
+  if (optingOut || msg.type === "button" || msg.type === "interactive" || msg.type === "reaction") return false;
+  const out = await client.query<{ type: string; created_at: Date; delivered_at: Date | null }>(
+    `SELECT type, created_at, delivered_at FROM crm_messages
+     WHERE contact_id = $1 AND direction = 'out' AND type <> 'reaction' AND created_at <= $2
+     ORDER BY created_at DESC, seq DESC LIMIT 1`,
+    [contactId, at]
+  );
+  const lastOut = out.rows[0];
+  if (!lastOut || lastOut.type !== "template") return false;
+  const since = await client.query<{ auto_reply: boolean; created_at: Date }>(
+    `SELECT auto_reply, created_at FROM crm_messages
+     WHERE contact_id = $1 AND direction = 'in' AND type <> 'reaction' AND created_at >= $2 AND created_at <= $3
+       AND wa_message_id IS DISTINCT FROM $4
+     ORDER BY created_at, seq`,
+    [contactId, lastOut.created_at, at, msg.waMessageId]
+  );
+  return isAutoReply({
+    type: msg.type,
+    body: msg.body,
+    at,
+    optingOut,
+    lastOut: { type: lastOut.type, at: lastOut.created_at, deliveredAt: lastOut.delivered_at },
+    since: since.rows.map((r) => ({ autoReply: r.auto_reply, at: r.created_at })),
+  });
+}
+
+type InboundEffects = {
+  at: Date;
+  type: string;
+  body: string | null;
+  waMessageId: string;
+  referral: InboundMessage["referral"] | null;
+  optingOut: boolean;
+  wasArchived: boolean;
+  wasCold: boolean;
+  wasOptedOut: boolean;
+  isNew: boolean;
+  /** Someone of the team is looking at it (Não é automática): not unread. */
+  seen?: boolean;
+};
+
+/**
+ * What a person's message does once stored: unread, the 24h window, back to
+ * the lists, the funnel, the prospect becoming a lead, the opt-out, the
+ * automations. Also run when someone says an "automatic" one was a person.
+ */
+async function applyInboundTx(client: PoolClient, contactId: string, e: InboundEffects): Promise<void> {
+  const { at, isNew, optingOut } = e;
+  await client.query(
+    `UPDATE crm_contacts
+     SET last_message_at = GREATEST(COALESCE(last_message_at, $2), $2),
+         last_inbound_at = GREATEST(COALESCE(last_inbound_at, $2), $2),
+         -- a late retry of an older message must not replace the preview
+         last_message_preview = CASE WHEN last_message_at IS NULL OR $2 >= last_message_at THEN $3 ELSE last_message_preview END,
+         -- "SAIR" is answered by the CRM itself: nothing for the team to read
+         unread_count = unread_count + $5,
+         ad_referral = COALESCE(ad_referral, $4),
+         archived_at = NULL,
+         updated_at = now()
+     WHERE id = $1`,
+    [contactId, at, preview(e.type, e.body, null), e.referral ? JSON.stringify(e.referral) : null, (optingOut && !isNew) || e.seen ? 0 : 1]
+  );
+  if (!isNew && e.wasArchived) {
+    await addEvent(client, contactId, "restored", { auto: true }, null);
+  }
+
+  // A lead answering the team: its opportunities still in "Novo lead" move to "Primeiro contato".
+  if (!isNew) {
+    const fresh = await client.query<{ id: string }>(`SELECT id FROM crm_deals WHERE contact_id = $1 AND stage = 'novo'`, [contactId]);
+    if (fresh.rows.length > 0) {
+      const outbound = await client.query(`SELECT 1 FROM crm_messages WHERE contact_id = $1 AND direction = 'out' LIMIT 1`, [contactId]);
+      if (outbound.rows.length > 0) {
+        for (const d of fresh.rows) await updateDealTx(client, d.id, { stage: "conversa" }, null, { auto: true });
       }
     }
-    return { optedOut: null };
+  }
+
+  // Base de prospecção (v38): answering makes the contact a lead, today —
+  // it enters the Painel and the reports on this day, with an opportunity in
+  // Novo lead. Not on "SAIR" / "Não quero" (still only in the base). After
+  // the move above, so the new one starts in Novo lead.
+  if (!isNew && e.wasCold && !optingOut) {
+    await client.query(`UPDATE crm_contacts SET lead_at = $2, updated_at = now() WHERE id = $1 AND lead_at IS NULL`, [contactId, at]);
+    const open = await client.query(`SELECT 1 FROM crm_deals WHERE contact_id = $1 AND stage NOT IN ('ganho', 'perdido') LIMIT 1`, [contactId]);
+    if (open.rows.length === 0) await createDealTx(client, { contactId }, null);
+    await addEvent(client, contactId, "prospect", { action: "lead", via: "resposta", newDeal: open.rows.length === 0 }, null);
+    await afterContactCreated(client, contactId, "whatsapp");
+  }
+
+  // Encerrado and writing again: back to the lists ("Voltou"), with a new
+  // opportunity in Novo lead unless it was a sale. After the move above, so
+  // the new one starts in Novo lead.
+  if (!isNew) await contactReturnedTx(client, contactId, (cl, id) => createDealTx(cl, { contactId: id }, null));
+
+  // The webhook route sends the opt-out confirmation after this commits.
+  if (!isNew && !e.wasOptedOut && optingOut) {
+    await client.query(`UPDATE crm_contacts SET opted_out_at = now(), updated_at = now() WHERE id = $1`, [contactId]);
+    await addEvent(client, contactId, "opt_out", { value: true, auto: true, text: e.body?.trim().slice(0, 60) }, null);
+    return;
+  }
+  // A real answer (not "SAIR", not from someone unsubscribed) may be a reply to a campaign.
+  if (!isNew && !e.wasOptedOut) await afterInbound(client, contactId, at);
+  // 18. Contato respondeu (aviso no WhatsApp): only the first message of each
+  // answer — after the team's last message, or the very first — and never "SAIR".
+  // The phone's own answers (auto_reply) don't count as the answer.
+  if (!optingOut) {
+    const prev = await client.query<{ direction: string }>(
+      `SELECT direction FROM crm_messages WHERE contact_id = $1 AND wa_message_id IS DISTINCT FROM $2 AND type <> 'reaction' AND NOT auto_reply
+       ORDER BY created_at DESC, seq DESC LIMIT 1`,
+      [contactId, e.waMessageId]
+    );
+    if (!prev.rows[0] || prev.rows[0].direction === "out") {
+      await afterContactReplied(client, contactId, e.waMessageId, e.body?.trim() ? e.body.slice(0, 400) : preview(e.type, null, null));
+    }
+  }
+}
+
+/**
+ * "Não é automática": a message taken for the phone's own answer was the
+ * person. It now counts as theirs — unread, in the Atendimento, a reply to
+ * the campaign, a lead — as if it had been read that way when it came.
+ */
+export async function markNotAutoReply(contactId: string, messageId: string, actor: CrmActor): Promise<boolean> {
+  return withTransaction(async (client) => {
+    const m = await client.query<{ type: string; body: string | null; created_at: Date; wa_message_id: string | null }>(
+      `UPDATE crm_messages SET auto_reply = false
+       WHERE id = $1 AND contact_id = $2 AND direction = 'in' AND auto_reply
+       RETURNING type, body, created_at, wa_message_id`,
+      [messageId, contactId]
+    );
+    const msg = m.rows[0];
+    if (!msg) return false;
+    const c = await client.query<{ archived_at: Date | null; opted_out_at: Date | null; cold: boolean }>(
+      `SELECT archived_at, opted_out_at, ${COLD_SQL("crm_contacts")} AS cold FROM crm_contacts WHERE id = $1 FOR UPDATE`,
+      [contactId]
+    );
+    const contact = c.rows[0];
+    if (!contact) return false;
+    await applyInboundTx(client, contactId, {
+      at: msg.created_at,
+      type: msg.type,
+      body: msg.body,
+      waMessageId: msg.wa_message_id ?? messageId,
+      referral: null,
+      optingOut: false,
+      wasArchived: Boolean(contact.archived_at),
+      wasCold: contact.cold,
+      wasOptedOut: Boolean(contact.opted_out_at),
+      isNew: false,
+      seen: true,
+    });
+    await addEvent(client, contactId, "auto_reply", { action: "pessoa", messageId }, actor);
+    return true;
   });
 }
 
@@ -1256,8 +1384,10 @@ export async function recordInbound(msg: InboundMessage): Promise<{ optedOut: { 
 export async function applyStatus(update: StatusUpdate): Promise<void> {
   const db = await getDb();
   // "played": the contact listened to a voice message the team sent.
+  // delivered_at (v41): when it reached the phone — what an automatic answer is timed against.
   await db.query(
-    `UPDATE crm_messages SET status = $2, error = COALESCE($3, error)
+    `UPDATE crm_messages SET status = $2, error = COALESCE($3, error),
+            delivered_at = CASE WHEN $2 IN ('delivered', 'read', 'played') THEN COALESCE(delivered_at, now()) ELSE delivered_at END
      WHERE wa_message_id = $1
        AND COALESCE(array_position(ARRAY['sent','delivered','read','played','failed'], status), 0)
            < array_position(ARRAY['sent','delivered','read','played','failed'], $2::text)`,

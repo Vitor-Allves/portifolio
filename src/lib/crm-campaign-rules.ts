@@ -349,8 +349,10 @@ export type CampaignCounts = {
   failed: number;
   delivered: number;
   read: number;
-  /** Wrote back within 3 days of receiving it. */
+  /** Wrote back within 3 days of receiving it (a person: the phone's own answers aside). */
   replied: number;
+  /** Only the phone answered on its own (greeting/away message, a bot): not counted in replied (v41). */
+  autoReplied: number;
   /** Unsubscribed after receiving it. */
   optedOut: number;
   /** Opportunities opened within 30 days of receiving it. */
@@ -492,6 +494,8 @@ export type CampaignRecipient = {
   detail: string | null;
   sentAt: string | null;
   replied: boolean;
+  /** Only an automatic answer came (v41). */
+  autoReplied: boolean;
   interested: boolean;
 };
 

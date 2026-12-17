@@ -54,7 +54,7 @@ async function structure(name) {
   const cons = await query(name, `SELECT conname, pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE connamespace = 'public'::regnamespace ORDER BY 1`);
   return JSON.stringify({ cols, idx, cons });
 }
-const LATEST = 40;
+const LATEST = 41;
 
 // The task types v9 seeded (the rest of DEFAULT_OPTIONS.task_kind came with v13).
 const V9_TASK_KINDS = ["ligacao", "reuniao", "whatsapp", "email", "tarefa"];
@@ -63,12 +63,18 @@ const V9_TASK_KINDS = ["ligacao", "reuniao", "whatsapp", "email", "tarefa"];
 const V21_REASONS = ["preco", "desistencia", "sem_interesse", "contato_invalido", "desqualificado", "duplicado", "retornar", "aguardando_decisao", "aguardando_orcamento", "retomar_data"];
 const V9_REASON_LABELS = { sem_orcamento: "Sem orçamento", concorrente: "Escolheu outra empresa", sem_resposta: "Parou de responder", sem_perfil: "Sem perfil para o serviço", adiou: "Adiou o projeto", outro: "Outro" };
 
-// Back to v39: undo exactly what v40 (automação 18, aviso de resposta no WhatsApp) added.
+// Back to v40: undo exactly what v41 (respostas automáticas) added.
+async function downgradeToV40(name) {
+  await query(name, `ALTER TABLE crm_messages DROP COLUMN auto_reply, DROP COLUMN delivered_at; DELETE FROM schema_migrations WHERE version = 41;`);
+}
+
+// Back to v39: undo exactly what v41 and v40 (automação 18, aviso de resposta no WhatsApp) added.
 async function downgradeToV39(name) {
+  await downgradeToV40(name);
   await query(name, `DELETE FROM crm_automations WHERE id = 'resposta_whatsapp'; DELETE FROM schema_migrations WHERE version = 40;`);
 }
 
-// Back to v38: undo exactly what v40 and v39 (teste A/B nas campanhas) added.
+// Back to v38: undo exactly what v41, v40 and v39 (teste A/B nas campanhas) added.
 async function downgradeToV38(name) {
   await downgradeToV39(name);
   await query(
@@ -677,11 +683,28 @@ await query(db25, `DELETE FROM schema_migrations WHERE version = 39;`);
 ok(migrate(db25, { VERCEL_ENV: "production" }).version === LATEST, "v39 runs again without error");
 // v40: the 18th rule (aviso de resposta no WhatsApp) starts on — asked for; one someone turned off stays off.
 await downgradeToV39(db25);
-ok(migrate(db25, { VERCEL_ENV: "production" }).version === LATEST, "production upgrades v39 → v40");
+ok(migrate(db25, { VERCEL_ENV: "production" }).version === LATEST, "production upgrades v39 → v41");
 ok((await query(db25, `SELECT status FROM crm_automations WHERE id = 'resposta_whatsapp'`))[0]?.status === "ativa", "v40: the reply notice starts on");
 await query(db25, `UPDATE crm_automations SET status = 'desativada', updated_by = 'u-adm' WHERE id = 'resposta_whatsapp'; DELETE FROM schema_migrations WHERE version = 40;`);
 ok(migrate(db25, { VERCEL_ENV: "production" }).version === LATEST, "v40 runs again without error");
 ok((await query(db25, `SELECT status FROM crm_automations WHERE id = 'resposta_whatsapp'`))[0]?.status === "desativada", "v40: …and leaves alone one an Administrador turned off");
+// v41: today's answers sorted out — a greeting 3 s after our template is automatic; the person's answer later isn't.
+await downgradeToV40(db25);
+await query(
+  db25,
+  `INSERT INTO crm_messages (id, contact_id, wa_message_id, direction, type, body, template_name, status, created_at) VALUES
+   ('m41-tpl', 'c-v37', 'wamid.m41.tpl', 'out', 'template', 'Olá', 'boas_vindas', 'delivered', now() - interval '1 hour'),
+   ('m41-auto', 'c-v37', 'wamid.m41.auto', 'in', 'text', 'Olá! Em que posso ajudar?', NULL, 'received', now() - interval '1 hour' + interval '3 seconds'),
+   ('m41-person', 'c-v37', 'wamid.m41.person', 'in', 'text', 'Quero saber mais', NULL, 'received', now() - interval '30 minutes');
+   UPDATE crm_contacts SET unread_count = 2 WHERE id = 'c-v37';`
+);
+ok(migrate(db25, { VERCEL_ENV: "production" }).version === LATEST, "production upgrades v40 → v41");
+const m41 = Object.fromEntries((await query(db25, `SELECT id, auto_reply FROM crm_messages WHERE id LIKE 'm41-%'`)).map((r) => [r.id, r.auto_reply]));
+ok(m41["m41-tpl"] === false && m41["m41-auto"] === true && m41["m41-person"] === false, `v41: the greeting is marked automatic, the person's answer isn't (${JSON.stringify(m41)})`);
+ok((await query(db25, `SELECT unread_count FROM crm_contacts WHERE id = 'c-v37'`))[0]?.unread_count === 1, "v41: …and it no longer counts as unread");
+await query(db25, `DELETE FROM schema_migrations WHERE version = 41;`);
+ok(migrate(db25, { VERCEL_ENV: "production" }).version === LATEST, "v41 runs again without error");
+ok((await query(db25, `SELECT unread_count FROM crm_contacts WHERE id = 'c-v37'`))[0]?.unread_count === 1, "v41: …and changes nothing the second time");
 await admin(`DROP DATABASE IF EXISTS ${db25} WITH (FORCE)`);
 
 await admin(`DROP DATABASE IF EXISTS ${A} WITH (FORCE)`);
