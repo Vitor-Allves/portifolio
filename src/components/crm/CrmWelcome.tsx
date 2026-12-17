@@ -47,12 +47,16 @@ export default function CrmWelcome({
   const openValue = open.reduce((sum, d) => sum + (d.valueCents ?? 0), 0);
   let dueToday = 0;
   let overdue = 0;
+  // Reuniões de hoje: tasks of the type Reunião due today. (It used to count the
+  // opportunities in the funnel stage whose id is still "reuniao" — renamed
+  // "Em qualificação" — and showed meetings nobody had: Vitor, dez/2026.)
+  let meetings = 0;
   for (const t of tasks) {
     const s = taskState(t.dueAt, t.allDay, now);
     if (s === "today") dueToday += 1;
     if (s === "overdue") overdue += 1;
+    if (s === "today" && t.kind === "reuniao") meetings += 1;
   }
-  const meetings = deals.filter((d) => d.stage === "reuniao").length;
   const won = deals.filter((d) => d.stage === "ganho" && d.closedAt && spDate(d.closedAt).startsWith(month));
   const wonValue = won.reduce((sum, d) => sum + (d.valueCents ?? 0), 0);
 
@@ -86,7 +90,7 @@ export default function CrmWelcome({
             noteTone="text-crm-dim"
           />
           <Kpi label="Tarefas para hoje" value={dueToday + overdue} tone="text-crm-accent" note={overdue > 0 ? `${overdue} atrasada${overdue === 1 ? "" : "s"}` : null} />
-          <Kpi label="Reuniões" value={meetings} tone="text-crm-violet" />
+          <Kpi label="Reuniões hoje" value={meetings} tone="text-crm-violet" note="tarefas do tipo Reunião" noteTone="text-crm-faint" />
           <Kpi
             label="Ganhos no mês"
             value={won.length}

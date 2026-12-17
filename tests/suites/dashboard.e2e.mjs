@@ -39,6 +39,17 @@ ok((await fetch(`${BASE}/api/crm/dashboard/?from=2026-10-01&to=2026-10-31`)).sta
 const { page: g, api } = await open("vitor");
 await g.getByRole("heading", { level: 1, name: "Painel" }).waitFor();
 ok(true, "the CRM opens on the Painel");
+// The day's summary: "Reuniões hoje" are tasks of the type Reunião due today (it used to count the
+// opportunities in the stage whose id is still "reuniao", now "Em qualificação" — Vitor saw 4 meetings he didn't have).
+const hero = g.getByRole("region", { name: "Resumo do dia" });
+const meetingsToday = async () => Number((await hero.getByText("Reuniões hoje", { exact: true }).locator("xpath=following-sibling::p[1]").textContent()).trim());
+const m0 = await meetingsToday();
+const todaySP = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date());
+const newMeeting = await api.post(`${BASE}/api/crm/tasks/`, { data: { contactId: "c1", title: "Reunião de apresentação", kind: "reuniao", dueDate: todaySP } });
+ok(newMeeting.status() === 201, `a meeting for today (${newMeeting.status()})`);
+await g.reload();
+await hero.getByText("Reuniões hoje", { exact: true }).waitFor();
+ok((await meetingsToday()) === m0 + 1, `"Reuniões hoje" counts it (${m0} → ${await meetingsToday()})`);
 const nav = g.getByRole("navigation", { name: "Seções do CRM" });
 // Since dez/2026 the menu starts with the Atendimento; the Central starts with the Painel.
 ok((await nav.getByRole("button").first().textContent()).startsWith("Atendimento"), "the menu starts with the Atendimento");
