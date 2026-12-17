@@ -24,6 +24,7 @@ export type AuditAction =
   | "consultant.whatsapp_click"
   | "crm.import"
   | "crm.import_undo"
+  | "crm.import_prospect"
   | "crm.export"
   | "crm.role_change"
   | "crm.campaign_send"

@@ -313,6 +313,9 @@ export type CrmContactCard = {
   endedNote: string | null;
   /** Wrote again after being encerrado ("Voltou"). */
   returnedAt: string | null;
+  /** Base de prospecção (v38): since when it's in the base; and when it became a lead by answering (null = still cold). */
+  prospectSince: string | null;
+  leadAt: string | null;
 };
 
 /** A WhatsApp conversation in the Conversas list: the contact plus the funnel stages of its opportunities (the "tags"). */
@@ -404,7 +407,9 @@ export type CrmEventKind =
   /** LGPD (evolução v1.0): payload { action: anonymized }. */
   | "lgpd"
   /** Encerramento (dez/2026): payload { action: ended|reopened|returned, group, reason, note, previousGroup, newDeal }. */
-  | "ending";
+  | "ending"
+  /** Base de prospecção (v38): payload { action: added|lead, via: importacao|botao|resposta, importId, fileName, newDeal }. */
+  | "prospect";
 
 export type CrmEvent = {
   id: string;
@@ -657,6 +662,11 @@ export type CrmImportDefaults = {
   consentSource?: string;
   /** Open an opportunity in "Novo" for each imported contact (default true). */
   createDeals?: boolean;
+  /**
+   * Base de prospecção (v38): the contacts aren't leads yet — no opportunity,
+   * out of the Painel and reports — and become one when they answer.
+   */
+  prospect?: boolean;
 };
 
 export type CrmImportRowResult = {
@@ -688,6 +698,8 @@ export type CrmImportSummary = {
   skippedCount: number;
   errorCount: number;
   undoneAt: string | null;
+  /** When its contacts went into the prospecting base (at import or by the button); null = imported as leads. */
+  prospectAt: string | null;
 };
 
 export type CrmTeamMember = { id: string; name: string };

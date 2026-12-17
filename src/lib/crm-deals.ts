@@ -368,6 +368,13 @@ export async function createDealTx(client: PoolClient, input: NewDealInput, acto
       stage === "ganho" ? actor?.userName ?? null : null,
     ]
   );
+  // Base de prospecção (v38): an opportunity opened by hand for one still in
+  // the base makes it a lead now (it's being worked on: Painel, Contatos).
+  const converted = await client.query(
+    `UPDATE crm_contacts SET lead_at = now(), updated_at = now() WHERE id = $1 AND prospect_since IS NOT NULL AND lead_at IS NULL RETURNING id`,
+    [contactId]
+  );
+  if (converted.rows.length > 0) await addEvent(client, contactId, "prospect", { action: "lead", via: "oportunidade" }, actor);
   await addEvent(
     client,
     contactId,

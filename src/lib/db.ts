@@ -54,7 +54,7 @@ export function withExplicitSslMode(connectionString: string): string {
 // — on Vercel Hobby's 10s function timeout, running the whole sequence on
 // every cold start was enough by itself to time out requests (observed in
 // production as 504s on GET /analise/, no code involved past getDb()).
-const SCHEMA_VERSION = 37;
+const SCHEMA_VERSION = 38;
 
 /**
  * Whether this deployment may change the database structure. Vercel preview
@@ -1724,6 +1724,22 @@ async function ensureSchema(): Promise<void> {
     await db.query(`ALTER TABLE crm_campaigns ADD COLUMN IF NOT EXISTS started_by TEXT REFERENCES internal_users (id) ON DELETE SET NULL`);
     await db.query(`CREATE INDEX IF NOT EXISTS crm_campaigns_due_idx ON crm_campaigns (scheduled_for) WHERE status = 'rascunho' AND scheduled_for IS NOT NULL`);
     await done(37);
+  }
+
+  if (current < 38) {
+    // v38 — Base de prospecção (asked by Vitor, dez/2026): contacts imported
+    // to receive a campaign are not leads. They stay out of the Painel, the
+    // Funil and the reports until they answer on WhatsApp; then they become a
+    // lead on the day of the answer. prospect_since = when the contact went
+    // into the prospecting base; lead_at = when it became a lead by answering
+    // (null while it hasn't). A contact with prospect_since and no lead_at is
+    // "cold". Only adds columns; nothing existing changes.
+    await db.query(`ALTER TABLE crm_contacts ADD COLUMN IF NOT EXISTS prospect_since TIMESTAMPTZ`);
+    await db.query(`ALTER TABLE crm_contacts ADD COLUMN IF NOT EXISTS lead_at TIMESTAMPTZ`);
+    await db.query(`CREATE INDEX IF NOT EXISTS crm_contacts_cold_idx ON crm_contacts (prospect_since) WHERE prospect_since IS NOT NULL AND lead_at IS NULL`);
+    // When an import's contacts went into the prospecting base (at import, or later by the button).
+    await db.query(`ALTER TABLE crm_imports ADD COLUMN IF NOT EXISTS prospect_at TIMESTAMPTZ`);
+    await done(38);
   }
 }
 

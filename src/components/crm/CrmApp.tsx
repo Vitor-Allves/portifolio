@@ -83,7 +83,21 @@ type CrmAppProps = {
 type PanelTab = "conversa" | "negocio" | "detalhes";
 type Selection = { contactId: string; dealId?: string | null; tab?: PanelTab; fromConversation?: boolean; /** Opened from the Atendimento (answers). */ reply?: boolean };
 
-const BOARD_REFRESH_MS = 10_000;
+/**
+ * How often the open CRM tab refreshes (pending tasks, unread inbox, the
+ * screen on view). Only while the tab is visible: a tab in the background
+ * costs nothing, and coming back refreshes at once. The new-message pop-ups
+ * (CrmMessageAlerts) keep their own check, background included.
+ */
+const BOARD_REFRESH_MS = 15_000;
+/**
+ * The whole funnel (every open opportunity) is the heaviest download: only
+ * the screens that show it fetch it — the Funil on every refresh, the
+ * Painel's welcome at most once a minute (dez/2026: the funnel downloaded
+ * every 10s in every tab used up the database's monthly data transfer).
+ */
+const DEAL_VIEWS: ReadonlySet<CrmView> = new Set<CrmView>(["board", "dashboard"]);
+const WELCOME_DEALS_MS = 60_000;
 
 const BOARD_EDGE = 96;
 const BOARD_SCROLL_STEP = 22;
@@ -376,31 +390,67 @@ function CrmAppInner({
     if (celebrationTimer.current) clearTimeout(celebrationTimer.current);
   }, []);
 
-  const refresh = useCallback(async () => {
-    try {
-      const [d, t, i] = await Promise.all([
-        // Only the Atendimento: no funnel (its route is closed for them).
-        caps.useCentral ? getJson<{ deals: CrmDealCard[] }>("/api/crm/deals/") : Promise.resolve({ deals: [] as CrmDealCard[] }),
-        getJson<{ tasks: CrmTask[] }>("/api/crm/tasks/?status=pending&owner=all"),
-        getJson<{ contacts: CrmContactCard[] }>("/api/crm/inbox/"),
-      ]);
-      setDeals(d.deals);
-      setTasks(t.tasks);
-      setInbox(i.contacts);
-      setDataVersion((v) => v + 1);
-      setError(null);
-    } catch {
-      setError("Não foi possível atualizar o quadro agora.");
-    }
-    setNow(Date.now());
-  }, [caps.useCentral]);
+  const lastRefreshAt = useRef(0);
+  const dealsAt = useRef(0);
+  useEffect(() => {
+    // The page arrived with the funnel already in it.
+    lastRefreshAt.current = Date.now();
+    dealsAt.current = Date.now();
+  }, []);
+  /** `background`: the periodic one — skipped while the tab is hidden. */
+  const refresh = useCallback(
+    async (opts: { background?: boolean } = {}) => {
+      if (opts.background && document.visibilityState !== "visible") return;
+      lastRefreshAt.current = Date.now();
+      // Only the Atendimento: no funnel (its route is closed for them).
+      const withDeals =
+        caps.useCentral &&
+        DEAL_VIEWS.has(view) &&
+        (view === "board" || !opts.background || Date.now() - dealsAt.current >= WELCOME_DEALS_MS);
+      try {
+        const [d, t, i] = await Promise.all([
+          withDeals ? getJson<{ deals: CrmDealCard[] }>("/api/crm/deals/") : Promise.resolve(null),
+          getJson<{ tasks: CrmTask[] }>("/api/crm/tasks/?status=pending&owner=all"),
+          getJson<{ contacts: CrmContactCard[] }>("/api/crm/inbox/"),
+        ]);
+        if (d) {
+          setDeals(d.deals);
+          dealsAt.current = Date.now();
+        }
+        setTasks(t.tasks);
+        setInbox(i.contacts);
+        setDataVersion((v) => v + 1);
+        setError(null);
+      } catch {
+        setError("Não foi possível atualizar o quadro agora.");
+      }
+      setNow(Date.now());
+    },
+    [caps.useCentral, view]
+  );
 
   // New WhatsApp messages land through the webhook, not this page — the
-  // board polls so unread counts and new leads show up on their own.
+  // board polls (while visible) so unread counts and new leads show up on
+  // their own; back to the tab after a while, it refreshes right away.
   useEffect(() => {
-    const timer = setInterval(() => void refresh(), BOARD_REFRESH_MS);
-    return () => clearInterval(timer);
+    const timer = setInterval(() => void refresh({ background: true }), BOARD_REFRESH_MS);
+    const onVisible = () => {
+      if (document.visibilityState === "visible" && Date.now() - lastRefreshAt.current >= BOARD_REFRESH_MS) void refresh({ background: true });
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, [refresh]);
+
+  // Into the Funil (or the Painel) from another screen: its funnel may be old — fetch it now.
+  const prevView = useRef(view);
+  useEffect(() => {
+    const before = prevView.current;
+    prevView.current = view;
+    if (before !== view && DEAL_VIEWS.has(view) && (view === "board" || Date.now() - dealsAt.current >= WELCOME_DEALS_MS)) void refresh();
+  }, [view, refresh]);
 
   /** The Atendimento with this conversation open: where it is answered. */
   const openAtendimento = useCallback(

@@ -12,7 +12,7 @@
 // - archived contacts are left out, as on the Painel.
 
 import { getDb } from "./db";
-import { CrmForbiddenError, CrmInputError } from "./crm-core";
+import { COLD_SQL, CrmForbiddenError, CrmInputError, LEAD_AT_SQL } from "./crm-core";
 import { requireCap, type CrmSession } from "./crm-access";
 import { isDay, ownerMetrics, shiftDay } from "./crm-dashboard";
 import { getFinance } from "./crm-finance";
@@ -629,7 +629,8 @@ export async function runReport(s: CrmSession, id: CrmReportId, q: ReportQuery):
       const own = (col: string) => (q.ownerId ? ` AND ${col} = ${p(q.ownerId)}` : "");
       const { rows } = await db.query<{ source: string | null; leads: string; deals: string; sent: string; approved: string; won: string; value: string }>(
         `WITH l AS (
-           SELECT c.source, count(*) AS n FROM crm_contacts c WHERE c.archived_at IS NULL AND c.created_at >= ${ps} AND c.created_at < ${pe}${own("c.owner_id")} GROUP BY 1
+           SELECT c.source, count(*) AS n FROM crm_contacts c
+           WHERE c.archived_at IS NULL AND NOT ${COLD_SQL()} AND ${LEAD_AT_SQL()} >= ${ps} AND ${LEAD_AT_SQL()} < ${pe}${own("c.owner_id")} GROUP BY 1
          ), d AS (
            SELECT COALESCE(d.source, c.source) AS source,
                   count(*) FILTER (WHERE d.created_at >= ${ps} AND d.created_at < ${pe}) AS deals,

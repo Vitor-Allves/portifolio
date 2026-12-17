@@ -56,7 +56,10 @@ export default function CrmReminderBell({
       if (!cancelled) void load();
     };
     run();
-    const timer = setInterval(run, POLL_MS);
+    // The periodic check only while the tab is visible (the page's own refresh bumps `version` anyway).
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") run();
+    }, POLL_MS);
     return () => {
       cancelled = true;
       clearInterval(timer);

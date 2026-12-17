@@ -104,6 +104,8 @@ export default function CrmContactsView({
   const [archived, setArchived] = useState(false);
   /** Encerrados (dez/2026): contacts whose conversation ended with a tabulação. */
   const [ended, setEnded] = useState(false);
+  /** Base de prospecção (v38): imported for a campaign, not leads until they answer. */
+  const [prospects, setProspects] = useState(false);
   const [now] = useState(() => Date.now());
   const [sort, setSort] = useState("recent");
   const [page, setPage] = useState(1);
@@ -140,8 +142,9 @@ export default function CrmContactsView({
     if (returnDue) p.set("returnDue", returnDue);
     if (archived) p.set("archived", "1");
     if (ended) p.set("ended", "1");
+    if (prospects) p.set("prospects", "1");
     return p;
-  }, [q, stage, owner, source, segment, city, consent, tag, temperature, service, returnDue, archived, ended]);
+  }, [q, stage, owner, source, segment, city, consent, tag, temperature, service, returnDue, archived, ended, prospects]);
 
   const key = `${params.toString()}|${sort}|${page}|${version}|${reload}`;
 
@@ -174,7 +177,7 @@ export default function CrmContactsView({
     };
   }, [version]);
 
-  const activeFilters = [stage, owner !== "all" ? owner : "", source, segment, city, consent, tag, temperature, service, returnDue, archived ? "1" : "", ended ? "1" : ""].filter(Boolean).length;
+  const activeFilters = [stage, owner !== "all" ? owner : "", source, segment, city, consent, tag, temperature, service, returnDue, archived ? "1" : "", ended ? "1" : "", prospects ? "1" : ""].filter(Boolean).length;
   const services = options("service");
   const loading = result?.key !== key;
   const data = result?.data ?? null;
@@ -310,6 +313,7 @@ export default function CrmContactsView({
           aria-pressed={archived}
           onClick={() => {
             setEnded(false);
+            setProspects(false);
             resetPage(setArchived)(!archived);
           }}
           className={`text-[12.5px] px-3.5 py-1.5 rounded-full border transition-colors duration-200 ${
@@ -323,6 +327,7 @@ export default function CrmContactsView({
           aria-pressed={ended}
           onClick={() => {
             setArchived(false);
+            setProspects(false);
             resetPage(setEnded)(!ended);
           }}
           title="Atendimentos encerrados com tabulação: voltam sozinhos quando escrevem de novo"
@@ -331,6 +336,21 @@ export default function CrmContactsView({
           }`}
         >
           Encerrados
+        </button>
+        <button
+          type="button"
+          aria-pressed={prospects}
+          onClick={() => {
+            setArchived(false);
+            setEnded(false);
+            resetPage(setProspects)(!prospects);
+          }}
+          title="Contatos importados para campanhas que ainda não responderam: não são leads. Quem responde no WhatsApp vira lead nesse dia."
+          className={`text-[12.5px] px-3.5 py-1.5 rounded-full border transition-colors duration-200 ${
+            prospects ? "bg-crm-ink text-crm-on-ink border-transparent" : "bg-crm-card border-crm-line text-crm-dim hover:text-crm-text"
+          }`}
+        >
+          Base de prospecção
         </button>
         </div>
         <div className="ml-auto flex flex-wrap items-center gap-2">
@@ -357,7 +377,7 @@ export default function CrmContactsView({
 
       <div className="flex items-center justify-between gap-3 text-[12px] text-crm-dim">
         <span aria-live="polite">
-          {loading && !data ? "Carregando..." : `${total.toLocaleString("pt-BR")} contato${total === 1 ? "" : "s"}${archived ? " arquivado" + (total === 1 ? "" : "s") : ended ? " encerrado" + (total === 1 ? "" : "s") : ""}`}
+          {loading && !data ? "Carregando..." : `${total.toLocaleString("pt-BR")} contato${total === 1 ? "" : "s"}${archived ? " arquivado" + (total === 1 ? "" : "s") : ended ? " encerrado" + (total === 1 ? "" : "s") : prospects ? " na base de prospecção" : ""}`}
         </span>
         <label className="flex items-center gap-2">
           Ordenar
@@ -411,7 +431,9 @@ export default function CrmContactsView({
           <div className="pb-6">
             <p className="crm-display text-[17px] mb-1">{filtered || archived || ended ? "Nenhum contato encontrado" : "Sua base está vazia"}</p>
             <p className="text-[12.5px] text-crm-dim">
-              {ended && !filtered ? "Nenhum atendimento encerrado." : filtered || archived || ended ? "Tente outra busca ou limpe os filtros." : "Importe uma planilha ou cadastre o primeiro contato."}
+              {prospects && params.toString() === "prospects=1"
+                ? "Ninguém na base de prospecção. Importe uma planilha marcando \"Base de prospecção\"."
+                : ended && !filtered ? "Nenhum atendimento encerrado." : filtered || archived || ended ? "Tente outra busca ou limpe os filtros." : "Importe uma planilha ou cadastre o primeiro contato."}
             </p>
           </div>
           <Mascot name={filtered || archived || ended ? "legacyDoubt" : "legacyHello"} decorative className="h-28 w-auto shrink-0" />

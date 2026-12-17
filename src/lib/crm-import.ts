@@ -334,9 +334,11 @@ export async function commitImport(
     const checked = await checkRows(client, rows, defaults);
     const summary = summarize(checked);
     const importId = randomUUID();
+    // Base de prospecção (v38): not leads until they answer — no opportunity, no "leads atribuídos" notice.
+    const prospect = defaults.prospect === true;
     await client.query(
-      `INSERT INTO crm_imports (id, file_name, created_by, created_by_name, row_count, created_count, skipped_count, error_count)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+      `INSERT INTO crm_imports (id, file_name, created_by, created_by_name, row_count, created_count, skipped_count, error_count, prospect_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, CASE WHEN $9::boolean THEN now() END)`,
       [
         importId,
         cleanText(fileName, 200) ?? "planilha",
@@ -346,6 +348,7 @@ export async function commitImport(
         summary.counts.novo,
         summary.counts.duplicado,
         summary.counts.erro,
+        prospect,
       ]
     );
     if (checked.fresh.length === 0) return { ...summary, importId };
@@ -398,9 +401,10 @@ export async function commitImport(
     const col = <T,>(fn: (r: ParsedRow) => T) => checked.fresh.map(fn);
     await client.query(
       `INSERT INTO crm_contacts (id, name, phone, email, job_title, company_id, segment, city, source, referred_by,
-                                 consent_status, consent_source, consent_at, owner_id, import_id)
+                                 consent_status, consent_source, consent_at, owner_id, import_id, prospect_since)
        SELECT t.id, t.name, t.phone, t.email, t.job_title, t.company_id, t.segment, t.city, t.source, t.referred_by,
-              t.consent_status, t.consent_source, CASE WHEN t.consent_status = 'sim' THEN now() END, $13, $14
+              t.consent_status, t.consent_source, CASE WHEN t.consent_status = 'sim' THEN now() END, $13, $14,
+              CASE WHEN $15::boolean THEN now() END
        FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::text[],
                    $9::text[], $10::text[], $11::text[], $12::text[])
          AS t(id, name, phone, email, job_title, company_id, segment, city, source, referred_by, consent_status, consent_source)`,
@@ -420,10 +424,11 @@ export async function commitImport(
         col((r) => r.consentSource),
         ownerId,
         importId,
+        prospect,
       ]
     );
 
-    if (ownerId) await afterOwnersAssigned(client, ids.map((contactId) => ({ contactId, ownerId })), actor, true);
+    if (ownerId && !prospect) await afterOwnersAssigned(client, ids.map((contactId) => ({ contactId, ownerId })), actor, true);
 
     // Tags from the sheet, recorded as applied by this import.
     const tagPairs = checked.fresh.flatMap((r, i) => r.tagIds.map((tagId) => ({ contactId: ids[i], tagId })));
@@ -444,7 +449,8 @@ export async function commitImport(
     }
 
     // One opportunity in "Novo" per imported contact (titled by company, else name).
-    if (defaults.createDeals !== false) {
+    // Not for the prospecting base: it gets one when the contact answers.
+    if (defaults.createDeals !== false && !prospect) {
       await client.query(
         `INSERT INTO crm_deals (id, contact_id, title, stage, owner_id, import_id, created_by)
          SELECT gen_random_uuid()::text, t.contact_id, t.title, 'novo', $3, $4, $5
@@ -454,7 +460,7 @@ export async function commitImport(
     }
 
     // History: "created via importação" for each, plus the sheet's observations as a note.
-    const created = JSON.stringify({ via: "importacao", importId, fileName: cleanText(fileName, 200) });
+    const created = JSON.stringify({ via: "importacao", importId, fileName: cleanText(fileName, 200), ...(prospect ? { prospect: true } : {}) });
     const noteRows = checked.fresh.map((r, i) => ({ id: ids[i], notes: r.notes })).filter((n) => n.notes);
     await client.query(
       `INSERT INTO crm_events (id, contact_id, kind, payload, user_id, user_name)
@@ -485,6 +491,7 @@ export async function listImports(limit = 20): Promise<CrmImportSummary[]> {
     skipped_count: number;
     error_count: number;
     undone_at: Date | null;
+    prospect_at: Date | null;
   }>(`SELECT * FROM crm_imports ORDER BY created_at DESC LIMIT $1`, [limit]);
   return rows.map((r) => ({
     id: r.id,
@@ -496,6 +503,7 @@ export async function listImports(limit = 20): Promise<CrmImportSummary[]> {
     skippedCount: r.skipped_count,
     errorCount: r.error_count,
     undoneAt: iso(r.undone_at),
+    prospectAt: iso(r.prospect_at),
   }));
 }
 
@@ -531,5 +539,81 @@ export async function undoImport(importId: string, actor: NonNullable<CrmActor>)
     );
     await client.query(`UPDATE crm_imports SET undone_at = now(), undone_by_name = $2 WHERE id = $1`, [importId, actor.userName]);
     return { removed: removed.rowCount ?? 0, kept: Number(kept.rows[0].n) };
+  });
+}
+
+/**
+ * Base de prospecção for an import made before the option existed (asked by
+ * Vitor, dez/2026: the 2.000 contacts imported for a campaign showed as 2.000
+ * new leads). Its contacts:
+ * - who already answered on WhatsApp stay leads, counted on the day of their
+ *   first answer (not the import day);
+ * - who someone already worked on (an opportunity moved or not from this
+ *   import, a task, a note, a message typed by the team) stay as they are;
+ * - the rest go into the base: out of the Painel, the Funil and the reports,
+ *   and the "Novo lead" opportunity the import opened for them (untouched) is
+ *   removed. They become leads when they answer.
+ * null = no such import (undone, or already in the base).
+ */
+export async function importToProspects(
+  importId: string,
+  actor: NonNullable<CrmActor>
+): Promise<{ prospects: number; leads: number; kept: number; dealsRemoved: number } | null> {
+  return withTransaction(async (client) => {
+    const imp = await client.query<{ file_name: string }>(
+      `SELECT file_name FROM crm_imports WHERE id = $1 AND undone_at IS NULL AND prospect_at IS NULL FOR UPDATE`,
+      [importId]
+    );
+    if (imp.rows.length === 0) return null;
+    const { rows } = await client.query<{ id: string; first_in: Date | null; worked: boolean }>(
+      `SELECT c.id,
+              (SELECT min(m.created_at) FROM crm_messages m WHERE m.contact_id = c.id AND m.direction = 'in') AS first_in,
+              (EXISTS (SELECT 1 FROM crm_deals d WHERE d.contact_id = c.id AND (d.stage <> 'novo' OR d.import_id IS DISTINCT FROM $1))
+               OR EXISTS (SELECT 1 FROM crm_tasks t WHERE t.contact_id = c.id)
+               OR EXISTS (SELECT 1 FROM crm_events e WHERE e.contact_id = c.id AND e.kind = 'note' AND COALESCE(e.payload->>'imported', '') <> 'true')
+               OR EXISTS (SELECT 1 FROM crm_messages m WHERE m.contact_id = c.id AND m.direction = 'out' AND m.campaign_id IS NULL)
+               OR EXISTS (SELECT 1 FROM crm_clients cl WHERE cl.company_id = c.company_id)) AS worked
+       FROM crm_contacts c
+       WHERE c.import_id = $1 AND c.prospect_since IS NULL
+       FOR UPDATE OF c`,
+      [importId]
+    );
+    const answered = rows.filter((r) => r.first_in);
+    const cold = rows.filter((r) => !r.first_in && !r.worked).map((r) => r.id);
+    const kept = rows.length - answered.length - cold.length;
+    // In the base since the import; who answered is a lead since the first answer (dates kept exactly, in SQL).
+    if (answered.length > 0) {
+      await client.query(
+        `UPDATE crm_contacts c SET prospect_since = (SELECT created_at FROM crm_imports WHERE id = $2),
+                lead_at = (SELECT min(m.created_at) FROM crm_messages m WHERE m.contact_id = c.id AND m.direction = 'in'), updated_at = now()
+         WHERE c.id = ANY($1)`,
+        [answered.map((r) => r.id), importId]
+      );
+    }
+    let dealsRemoved = 0;
+    if (cold.length > 0) {
+      await client.query(`UPDATE crm_contacts SET prospect_since = (SELECT created_at FROM crm_imports WHERE id = $2), updated_at = now() WHERE id = ANY($1)`, [cold, importId]);
+      // Only the import's own, never touched (still "Novo lead", nothing attached).
+      const removed = await client.query(
+        `DELETE FROM crm_deals d
+         WHERE d.contact_id = ANY($1) AND d.import_id = $2 AND d.stage = 'novo'
+           AND NOT EXISTS (SELECT 1 FROM crm_tasks t WHERE t.deal_id = d.id)`,
+        [cold, importId]
+      );
+      dealsRemoved = removed.rowCount ?? 0;
+    }
+    const marked = [...answered.map((r) => ({ id: r.id, leadAt: r.first_in!.toISOString() })), ...cold.map((id) => ({ id, leadAt: null }))];
+    if (marked.length > 0) {
+      await client.query(
+        `INSERT INTO crm_events (id, contact_id, kind, payload, user_id, user_name)
+         SELECT gen_random_uuid()::text, t.id, 'prospect',
+                jsonb_strip_nulls(jsonb_build_object('action', 'added', 'via', 'botao', 'importId', $3::text, 'fileName', $4::text, 'leadAt', t.lead_at)),
+                $5, $6
+         FROM unnest($1::text[], $2::text[]) AS t(id, lead_at)`,
+        [marked.map((m) => m.id), marked.map((m) => m.leadAt), importId, imp.rows[0].file_name, actor.userId, actor.userName]
+      );
+    }
+    await client.query(`UPDATE crm_imports SET prospect_at = now() WHERE id = $1`, [importId]);
+    return { prospects: cold.length, leads: answered.length, kept, dealsRemoved };
   });
 }

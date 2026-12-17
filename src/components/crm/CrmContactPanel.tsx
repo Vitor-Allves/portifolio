@@ -369,16 +369,25 @@ export default function CrmContactPanel({
     setNow(Date.now());
   }, [contactId, replying]);
 
+  // Refreshes only while the tab is visible (each refresh downloads the whole
+  // conversation); coming back to the tab refreshes at once.
   useEffect(() => {
     let cancelled = false;
     const tick = () => {
       if (!cancelled) void load();
     };
     tick();
-    const timer = setInterval(tick, PANEL_REFRESH_MS);
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") tick();
+    }, PANEL_REFRESH_MS);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") tick();
+    };
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       cancelled = true;
       clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, [load, tasksVersion]);
 
@@ -770,10 +779,21 @@ export default function CrmContactPanel({
   };
   const recentlyBack = Boolean(!detail.endedAt && detail.returnedAt && now - Date.parse(detail.returnedAt) < 7 * 86_400_000);
 
-  /** Encerrado · Voltou · Descadastrado · Arquivado. */
+  /** Base de prospecção (v38): imported for a campaign and hasn't answered — not a lead yet. */
+  const cold = Boolean(detail.prospectSince && !detail.leadAt);
+
+  /** Base de prospecção · Encerrado · Voltou · Descadastrado · Arquivado. */
   const statusBadges =
-    detail.endedAt || recentlyBack || detail.optedOutAt || detail.archivedAt ? (
+    cold || detail.endedAt || recentlyBack || detail.optedOutAt || detail.archivedAt ? (
       <>
+        {cold && (
+          <span
+            title="Importado para campanhas: ainda não é lead (fora do Painel, do Funil e dos relatórios). Vira lead quando responder no WhatsApp."
+            className="text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-crm-sunken text-crm-dim border border-crm-line"
+          >
+            Base de prospecção
+          </span>
+        )}
         {detail.endedAt && <span className="text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-crm-sunken text-crm-dim border border-crm-line">Encerrado</span>}
         {recentlyBack && (
           <span title="Escreveu de novo depois de encerrado" className="text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-crm-green/10 text-crm-green border border-crm-green/25">

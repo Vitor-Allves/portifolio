@@ -56,6 +56,29 @@ function ImportHistory({ refreshKey, onUndone }: { refreshKey: number; onUndone:
     };
   }, [refreshKey, reload]);
 
+  async function toProspects(imp: CrmImportSummary) {
+    if (
+      !window.confirm(
+        `Transformar "${imp.fileName}" em base de prospecção?\n\n` +
+          "Quem ainda não respondeu deixa de contar como lead (sai do Painel, do Funil e dos relatórios) e a oportunidade em Novo lead que a importação abriu é removida. " +
+          "Quem já respondeu continua lead, contado no dia da resposta. Quando alguém da base responder no WhatsApp, vira lead nesse dia."
+      )
+    )
+      return;
+    setBusy(imp.id);
+    const res = await fetch(`/api/crm/import/${imp.id}/prospect/`, { method: "POST" });
+    setBusy(null);
+    if (!res.ok) return setMessage(await errorFrom(res, "Não foi possível transformar em base de prospecção."));
+    const r = (await res.json()) as { prospects: number; leads: number; kept: number; dealsRemoved: number };
+    setMessage(
+      `${r.prospects} contato(s) na base de prospecção (${r.dealsRemoved} oportunidade(s) removida(s) do funil)` +
+        `${r.leads ? `; ${r.leads} já tinham respondido e continuam leads, no dia da resposta` : ""}` +
+        `${r.kept ? `; ${r.kept} mantido(s) como estavam porque já tinham sido trabalhados` : ""}.`
+    );
+    setReload((n) => n + 1);
+    onUndone();
+  }
+
   async function undo(imp: CrmImportSummary) {
     if (!window.confirm(`Desfazer a importação "${imp.fileName}"? Os contatos que ninguém mexeu desde então serão removidos.`)) return;
     setBusy(imp.id);
@@ -80,14 +103,22 @@ function ImportHistory({ refreshKey, onUndone }: { refreshKey: number; onUndone:
               <p className="truncate font-medium text-crm-text">{imp.fileName}</p>
               <p className="text-[11.5px] text-crm-faint">
                 {dateTime(imp.createdAt)} · {imp.createdByName} · {imp.createdCount} novo(s), {imp.skippedCount} duplicado(s), {imp.errorCount} com erro
+                {imp.prospectAt && !imp.undoneAt && <span className="text-crm-dim"> · Base de prospecção</span>}
               </p>
             </div>
             {imp.undoneAt ? (
               <span className="text-[11.5px] text-crm-faint">Desfeita</span>
             ) : imp.createdCount > 0 ? (
-              <button type="button" disabled={busy === imp.id} onClick={() => void undo(imp)} className={CRM_BTN_OUTLINE}>
-                {busy === imp.id ? "Desfazendo..." : "Desfazer"}
-              </button>
+              <div className="flex shrink-0 flex-wrap justify-end gap-2">
+                {!imp.prospectAt && (
+                  <button type="button" disabled={busy === imp.id} onClick={() => void toProspects(imp)} className={CRM_BTN_OUTLINE}>
+                    {busy === imp.id ? "Aguarde..." : "Transformar em base de prospecção"}
+                  </button>
+                )}
+                <button type="button" disabled={busy === imp.id} onClick={() => void undo(imp)} className={CRM_BTN_OUTLINE}>
+                  {busy === imp.id ? "Aguarde..." : "Desfazer"}
+                </button>
+              </div>
             ) : null}
           </li>
         ))}
@@ -117,6 +148,7 @@ function DialogBody({
   const [consentStatus, setConsentStatus] = useState("nao_informado");
   const [consentSource, setConsentSource] = useState("");
   const [createDeals, setCreateDeals] = useState(true);
+  const [prospect, setProspect] = useState(false);
   const [preview, setPreview] = useState<CrmImportPreview | null>(null);
   const [done, setDone] = useState<(CrmImportPreview & { importId: string }) | null>(null);
   const [undoResult, setUndoResult] = useState<string | null>(null);
@@ -168,7 +200,7 @@ function DialogBody({
     : !mapped.has("phone") && !mapped.has("email")
       ? "Indique a coluna de WhatsApp ou de e-mail."
       : null;
-  const defaults = { source: defaultSource, ownerId: ownerId || null, consentStatus, consentSource, createDeals };
+  const defaults = { source: defaultSource, ownerId: ownerId || null, consentStatus, consentSource, createDeals: createDeals && !prospect, prospect };
 
   async function runPreview() {
     setBusy(true);
@@ -374,15 +406,31 @@ function DialogBody({
                   />
                 </label>
               )}
-              <label className="sm:col-span-2 flex items-center gap-2.5 text-[13px] cursor-pointer">
+              <label className="sm:col-span-2 flex items-start gap-2.5 text-[13px] cursor-pointer">
                 <input
                   type="checkbox"
-                  checked={createDeals}
-                  onChange={(e) => setCreateDeals(e.target.checked)}
-                  className="h-4 w-4 accent-[var(--crm-accent)]"
+                  checked={prospect}
+                  onChange={(e) => setProspect(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 accent-[var(--crm-accent)]"
                 />
-                Criar uma oportunidade no funil (coluna Novo lead) para cada contato novo
+                <span>
+                  Base de prospecção (só vira lead quando responder)
+                  <span className="block text-[11.5px] text-crm-faint">
+                    Para contatos que vão receber uma campanha: não contam como leads no Painel, no Funil e nos relatórios. Quem responder no WhatsApp vira lead nesse dia, com oportunidade em Novo lead.
+                  </span>
+                </span>
               </label>
+              {!prospect && (
+                <label className="sm:col-span-2 flex items-center gap-2.5 text-[13px] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={createDeals}
+                    onChange={(e) => setCreateDeals(e.target.checked)}
+                    className="h-4 w-4 accent-[var(--crm-accent)]"
+                  />
+                  Criar uma oportunidade no funil (coluna Novo lead) para cada contato novo
+                </label>
+              )}
             </section>
 
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -465,8 +513,12 @@ function DialogBody({
                 {done.counts.novo} contato{done.counts.novo === 1 ? "" : "s"} importado{done.counts.novo === 1 ? "" : "s"}
               </p>
               <p className="text-[12.5px] text-crm-dim">
-                {done.counts.duplicado} já estavam no CRM ou repetidos e {done.counts.erro} tinham erro — esses ficaram de fora. Os novos estão
-                na coluna Novo lead do funil e na aba Contatos.
+                {done.counts.duplicado} já estavam no CRM ou repetidos e {done.counts.erro} tinham erro — esses ficaram de fora.{" "}
+                {prospect
+                  ? "Os novos estão na base de prospecção (Contatos → filtro Base de prospecção) e prontos para as campanhas; viram leads quando responderem."
+                  : createDeals
+                    ? "Os novos estão na coluna Novo lead do funil e na aba Contatos."
+                    : "Os novos estão na aba Contatos."}
               </p>
               {undoResult ? (
                 <p className="text-[12.5px] text-crm-dim">{undoResult}</p>

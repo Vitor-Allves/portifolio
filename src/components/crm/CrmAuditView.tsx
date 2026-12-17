@@ -22,6 +22,7 @@ type CommercialRow = { id: string; at: string; userName: string | null; kind: Cr
 const ACTION_LABEL: Record<string, string> = {
   "crm.import": "Importou planilha",
   "crm.import_undo": "Desfez importação",
+  "crm.import_prospect": "Importação virou base de prospecção",
   "crm.export": "Exportou contatos",
   "crm.role_change": "Mudou o perfil",
   "crm.permission_change": "Mudou permissões",

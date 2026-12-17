@@ -14,7 +14,7 @@
 // indicador") come from the same definition, so they always match.
 
 import { getDb } from "./db";
-import { iso } from "./crm-core";
+import { COLD_SQL, LEAD_AT_SQL, iso } from "./crm-core";
 import { listCampaigns } from "./crm-campaigns";
 import { listStages } from "./crm-options";
 import { isCrmStage, type CrmDashboard, type CrmDashboardMetrics, type CrmDashboardRecord, type CrmTeamMember } from "./crm-types";
@@ -62,9 +62,12 @@ const stageIs = (b: B, f: DashboardFilters) => (f.stage && isCrmStage(f.stage) ?
 
 /** `FROM … WHERE …` of each indicator's records. */
 const SETS = {
-  /** Leads cadastrados no período. */
+  /**
+   * Leads que entraram no período. One from the prospecting base (v38) counts
+   * on the day it answered; while it hasn't, it isn't a lead.
+   */
   leads: (b: B, f: DashboardFilters, from: Date, to: Date) =>
-    `FROM ${FROM_CONTACT} WHERE c.archived_at IS NULL AND c.created_at >= ${b.p(from)} AND c.created_at < ${b.p(to)}${ownerIs(b, f, "c.owner_id")}${dims(b, f, "contact")}`,
+    `FROM ${FROM_CONTACT} WHERE c.archived_at IS NULL AND NOT ${COLD_SQL()} AND ${LEAD_AT_SQL()} >= ${b.p(from)} AND ${LEAD_AT_SQL()} < ${b.p(to)}${ownerIs(b, f, "c.owner_id")}${dims(b, f, "contact")}`,
   /** Oportunidades abertas no período. */
   deals: (b: B, f: DashboardFilters, from: Date, to: Date) =>
     `FROM ${FROM_DEAL} WHERE c.archived_at IS NULL AND d.created_at >= ${b.p(from)} AND d.created_at < ${b.p(to)}${ownerIs(b, f, "d.owner_id")}${dims(b, f, "deal")}`,
@@ -298,7 +301,7 @@ export async function getDashboard(
                 WHERE c.archived_at IS NULL AND d.stage IN ('ganho', 'perdido') AND d.closed_at >= ${b.p(s)} AND d.closed_at < ${b.p(e)}${ownerIs(b, f, "d.owner_id")}${dims(b, f, "deal")}${stageIs(b, f)}
                 GROUP BY d.stage`
       ),
-      run<{ day: string; count: string }>((b) => `SELECT to_char(c.created_at AT TIME ZONE '${TZ}', 'YYYY-MM-DD') AS day, count(*) AS count ${SETS.leads(b, f, s, e)} GROUP BY 1`),
+      run<{ day: string; count: string }>((b) => `SELECT to_char(${LEAD_AT_SQL()} AT TIME ZONE '${TZ}', 'YYYY-MM-DD') AS day, count(*) AS count ${SETS.leads(b, f, s, e)} GROUP BY 1`),
       run<{ day: string; count: string }>((b) => `SELECT to_char(d.closed_at AT TIME ZONE '${TZ}', 'YYYY-MM-DD') AS day, count(*) AS count ${SETS.closed("ganho")(b, f, s, e)} GROUP BY 1`),
       run<{ reason: string | null; count: string; value: string }>(
         (b) => `SELECT d.lost_reason AS reason, count(*) AS count, COALESCE(sum(d.value_cents), 0) AS value ${SETS.closed("perdido")(b, f, s, e)} GROUP BY d.lost_reason`
@@ -536,7 +539,7 @@ export async function ownerMetrics(from: string, to: string, only: string | null
     run((b) => `SELECT c.owner_id AS owner, count(*) AS n ${SETS.worked(b, f, s, e)} GROUP BY 1`),
     run((b) => `SELECT t.owner_id AS owner, count(*) AS n ${SETS.tasksDone(b, f, s, e)} AND t.kind = ANY(${b.p(FOLLOW_UP_KINDS)}) GROUP BY 1`),
     run((b) => `SELECT d.owner_id AS owner, count(*) AS n ${SETS.approved(b, f, s, e)} GROUP BY 1`),
-    run((b) => `SELECT c.owner_id AS owner, count(*) AS n FROM crm_contacts c WHERE c.archived_at IS NULL${ownerIs(b, f, "c.owner_id")} GROUP BY 1`),
+    run((b) => `SELECT c.owner_id AS owner, count(*) AS n FROM crm_contacts c WHERE c.archived_at IS NULL AND NOT ${COLD_SQL()}${ownerIs(b, f, "c.owner_id")} GROUP BY 1`),
   ]);
   const out = new Map<string | null, OwnerMetrics>();
   const of = (owner: string | null) => {
@@ -649,7 +652,7 @@ export async function listDashboardRecords(
   switch (metric) {
     case "leads":
       kind = "contact";
-      sql = `SELECT c.id, c.id AS contact_id, c.name AS title, COALESCE(co.name, c.company) AS detail, u.name AS owner_name, NULL::bigint AS value_cents, c.created_at AS at
+      sql = `SELECT c.id, c.id AS contact_id, c.name AS title, COALESCE(co.name, c.company) AS detail, u.name AS owner_name, NULL::bigint AS value_cents, ${LEAD_AT_SQL()} AS at
              ${withOwner(SETS.leads(b, f, s, e), "LEFT JOIN internal_users u ON u.id = c.owner_id")}`;
       order = "at DESC, id";
       break;

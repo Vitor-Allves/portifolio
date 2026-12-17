@@ -54,7 +54,7 @@ async function structure(name) {
   const cons = await query(name, `SELECT conname, pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE connamespace = 'public'::regnamespace ORDER BY 1`);
   return JSON.stringify({ cols, idx, cons });
 }
-const LATEST = 37;
+const LATEST = 38;
 
 // The task types v9 seeded (the rest of DEFAULT_OPTIONS.task_kind came with v13).
 const V9_TASK_KINDS = ["ligacao", "reuniao", "whatsapp", "email", "tarefa"];
@@ -63,8 +63,20 @@ const V9_TASK_KINDS = ["ligacao", "reuniao", "whatsapp", "email", "tarefa"];
 const V21_REASONS = ["preco", "desistencia", "sem_interesse", "contato_invalido", "desqualificado", "duplicado", "retornar", "aguardando_decisao", "aguardando_orcamento", "retomar_data"];
 const V9_REASON_LABELS = { sem_orcamento: "Sem orçamento", concorrente: "Escolheu outra empresa", sem_resposta: "Parou de responder", sem_perfil: "Sem perfil para o serviço", adiou: "Adiou o projeto", outro: "Outro" };
 
-// Back to v36: undo exactly what v37 (campanhas agendadas e enviadas pelo servidor) added.
+// Back to v37: undo exactly what v38 (base de prospecção) added.
+async function downgradeToV37(name) {
+  await query(
+    name,
+    `DROP INDEX IF EXISTS crm_contacts_cold_idx;
+     ALTER TABLE crm_contacts DROP COLUMN prospect_since, DROP COLUMN lead_at;
+     ALTER TABLE crm_imports DROP COLUMN prospect_at;
+     DELETE FROM schema_migrations WHERE version = 38;`
+  );
+}
+
+// Back to v36: undo exactly what v38 and v37 (campanhas agendadas e enviadas pelo servidor) added.
 async function downgradeToV36(name) {
+  await downgradeToV37(name);
   await query(
     name,
     `DROP INDEX IF EXISTS crm_campaigns_due_idx;
@@ -630,6 +642,14 @@ const k37 = (await query(db25, `SELECT scheduled_for, scheduled_by, schedule_err
 ok(k37 && k37.scheduled_for === null && k37.scheduled_by === null && k37.schedule_error === null && k37.started_by === null, "v37: an older campaign isn't scheduled");
 await query(db25, `DELETE FROM schema_migrations WHERE version = 37;`);
 ok(migrate(db25, { VERCEL_ENV: "production" }).version === LATEST, "v37 runs again without error");
+// v38: contacts from before are leads as they always were (not in the prospecting base).
+await downgradeToV37(db25);
+await query(db25, `INSERT INTO crm_contacts (id, phone, name) VALUES ('c-v37', '5515990000038', 'Antes da v38')`);
+ok(migrate(db25, { VERCEL_ENV: "production" }).version === LATEST, "production upgrades v37 → v38");
+const c38 = (await query(db25, `SELECT prospect_since, lead_at FROM crm_contacts WHERE id = 'c-v37'`))[0];
+ok(c38 && c38.prospect_since === null && c38.lead_at === null, "v38: an older contact isn't in the prospecting base");
+await query(db25, `DELETE FROM schema_migrations WHERE version = 38;`);
+ok(migrate(db25, { VERCEL_ENV: "production" }).version === LATEST, "v38 runs again without error");
 await admin(`DROP DATABASE IF EXISTS ${db25} WITH (FORCE)`);
 
 await admin(`DROP DATABASE IF EXISTS ${A} WITH (FORCE)`);
