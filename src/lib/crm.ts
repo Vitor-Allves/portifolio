@@ -502,12 +502,16 @@ export async function getContactDetail(id: string): Promise<CrmContactDetail | n
   };
 }
 
-/** Contacts with messages nobody has opened yet — the inbox at the top of the Tarefas tab. */
+/**
+ * Contacts with messages nobody has opened yet — the menu's and the header's
+ * badges, the inbox at the top of the Tarefas tab. Only the ones the lists
+ * show (LISTED): a badge never counts a conversation nobody can open there.
+ */
 export async function listUnreadContacts(visibleTo: string | null = null): Promise<CrmContactCard[]> {
   const { sql, values } = contactWhere({ visibleTo, prospects: "include" });
   const db = await getDb();
   const { rows } = await db.query<CardRow>(
-    `${CARD_SELECT} ${sql} AND c.unread_count > 0 ORDER BY c.last_inbound_at DESC NULLS LAST LIMIT 50`,
+    `${CARD_SELECT} ${sql} AND c.unread_count > 0 AND ${LISTED} ORDER BY c.last_inbound_at DESC NULLS LAST LIMIT 50`,
     values
   );
   return rows.map(mapCard);
@@ -558,6 +562,17 @@ const ONLY_LEFT = `(c.opted_out_at IS NOT NULL AND c.attendant_id IS NULL
    AND COALESCE(c.last_inbound_at, '-infinity') <= c.opted_out_at + interval '5 seconds'
    AND NOT EXISTS (SELECT 1 FROM crm_messages so WHERE so.contact_id = c.id AND so.direction = 'out' AND so.campaign_id IS NULL
                      AND so.created_at > c.opted_out_at + interval '1 minute'))`;
+
+/**
+ * What the conversation lists show (without a search): someone wrote, or the
+ * team wrote outside a campaign, and it isn't only a request to leave. Every
+ * unread count uses it too (Vitor, dez/2026: "mostra uma não lida, mas não tem
+ * nenhuma" — someone who wrote and then asked to leave was counted, not listed).
+ */
+const LISTED = `(c.last_message_at IS NOT NULL
+   AND (c.last_inbound_at IS NOT NULL OR EXISTS (
+     SELECT 1 FROM crm_messages om WHERE om.contact_id = c.id AND om.direction = 'out' AND om.campaign_id IS NULL))
+   AND NOT ${ONLY_LEFT})`;
 
 /** The contact's first message after our last one (null when we answered last, or nothing came from them). */
 const waitingSince = (alias: string) => `(SELECT min(m.created_at) FROM crm_messages m
@@ -671,7 +686,7 @@ export async function listConversations(
        ORDER BY ${conversationOrder(sorted, "x")}`,
       values
     ),
-    db.query<{ n: string }>(`SELECT count(*) AS n FROM crm_contacts c ${unreadScope.sql} AND c.unread_count > 0`, unreadScope.values),
+    db.query<{ n: string }>(`SELECT count(*) AS n FROM crm_contacts c ${unreadScope.sql} AND c.unread_count > 0 AND ${LISTED}`, unreadScope.values),
   ]);
   const rows = list.rows.slice(0, limit).map((r) => ({
     ...mapCard(r),
@@ -697,7 +712,7 @@ export async function atendimentoCounts(userId: string, visibleTo: string | null
   const me = `$${values.length}`;
   const db = await getDb();
   const { rows } = await db.query<{ mine_unread: string; queue: string }>(
-    `SELECT count(*) FILTER (WHERE (c.attendant_id = ${me} OR c.owner_id = ${me}) AND c.unread_count > 0) AS mine_unread,
+    `SELECT count(*) FILTER (WHERE (c.attendant_id = ${me} OR c.owner_id = ${me}) AND c.unread_count > 0 AND ${LISTED}) AS mine_unread,
             count(*) FILTER (WHERE c.attendant_id IS NULL AND c.owner_id IS NULL AND c.last_inbound_at IS NOT NULL AND NOT ${ONLY_LEFT}) AS queue
      FROM crm_contacts c ${scope.sql} AND c.last_message_at IS NOT NULL`,
     values

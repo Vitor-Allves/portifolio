@@ -970,6 +970,10 @@ prospecção.
     banco (`recordOutbound` devolve o id).
 - **Lida:** os tracinhos azuis ficam com cor cheia, maiores e com a palavra
   "Lida".
+- **Contadores de não lidas = o que as listas mostram** (`LISTED` em
+  `crm.ts`): a bolinha do menu e do topo, a aba "Não lidas" e "Meus · N" não
+  contam quem só pediu para sair (escreveu e depois mandou SAIR / "Não quero"),
+  que não aparece nas listas. A busca continua achando o contato.
 - **Mensagem automática:**
   - nova tabulação "Só mensagem automática", no grupo
     Sem contato;
