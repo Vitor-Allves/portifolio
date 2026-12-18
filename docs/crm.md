@@ -977,8 +977,11 @@ prospecção.
 - **"Aguardando resposta agora"** (Conversas) conta as mesmas conversas da aba
   Aguardando, e clicar no número abre essa aba. Antes contava também quem só
   pediu para sair e atendimentos encerrados.
-- **"Negócios em aberto"** (Resumo do dia) diz "oportunidades do funil": são
-  as oportunidades do Funil de vendas, não conversas.
+- **"Negócios em aberto"** (Resumo do dia) conta as oportunidades abertas
+  **com conversa** (o contato aparece nas listas: `inConversation` no card do
+  funil, métrica `openTalking` na lista ao clicar). As do funil sem conversa
+  (ex.: "Novo lead" de quem só recebeu campanha) aparecem à parte na nota:
+  "+N no funil sem conversa". O Funil de vendas continua mostrando todas.
 - **Primeiro contato só com conversa:** SAIR / "Não quero" não move mais a
   oportunidade de "Novo lead" para "Primeiro contato". A v43 devolveu para
   "Novo lead" as que o CRM tinha movido sozinho sem haver conversa (resposta
