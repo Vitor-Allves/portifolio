@@ -22,10 +22,11 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   try {
     const { ownerId } = await requireContact(actor, id, "view");
     const conversation = canSeeConversation(actor, ownerId);
-    if (conversation && req.nextUrl.searchParams.get("peek") !== "1") await markRead(id);
-    const contact = await getContactDetail(id);
+    // Everything else at once (the panel reloads this after every message sent).
+    const read = conversation && req.nextUrl.searchParams.get("peek") !== "1";
+    const [contact, pendingTransfer] = await Promise.all([getContactDetail(id), pendingTransferFor(id), read ? markRead(id) : null]);
     if (!contact) return NextResponse.json({ error: "Contato não encontrado." }, { status: 404 });
-    const pendingTransfer = await pendingTransferFor(id);
+    if (read) contact.unreadCount = 0;
     if (!conversation) return NextResponse.json({ contact: { ...contact, messages: [], lastMessagePreview: null, conversationHidden: true, pendingTransfer } });
     return NextResponse.json({ contact: { ...contact, pendingTransfer } });
   } catch (err) {

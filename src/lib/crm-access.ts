@@ -49,10 +49,15 @@ export async function crmSessionFor(userId: string, userName: string, staffRole:
     `SELECT crm_role, crm_permissions FROM internal_users WHERE id = $1`,
     [userId]
   );
-  const access = effectiveCrmAccess(rows[0]?.crm_role ?? null, staffRole);
+  return crmSessionFromProfile(userId, userName, staffRole, rows[0]?.crm_role ?? null, rows[0]?.crm_permissions);
+}
+
+/** crmSessionFor with the profile columns already read (crmActorFromRequest reads them with the login). */
+export function crmSessionFromProfile(userId: string, userName: string, staffRole: StaffRole, crmRole: string | null, crmPermissions: unknown): CrmSession | null {
+  const access = effectiveCrmAccess(crmRole, staffRole);
   if (access === "sem_acesso") return null;
   // The general administrator is always a full Administrador: no exceptions apply.
-  const overrides = staffRole === "administrador_geral" ? {} : rows[0]?.crm_permissions;
+  const overrides = staffRole === "administrador_geral" ? {} : crmPermissions;
   return { userId, userName, role: access, caps: effectiveCapabilities(access, overrides) };
 }
 
@@ -132,6 +137,27 @@ export async function requireContact(s: CrmSession, contactId: string, access: A
   if (!rows[0] || !canSee(s, rows[0].owner_id)) throw new CrmNotFoundError("Contato não encontrado.");
   if (access === "act" && !canAct(s, rows[0].owner_id)) await refuseAct(rows[0].owner_id);
   return { ownerId: rows[0].owner_id };
+}
+
+/**
+ * Sending a WhatsApp message: requireContact's "act" check and what sending
+ * needs, in one query (each round trip to the database is felt when Enter
+ * is pressed). A contact without a phone (e-mail-only lead) can't be messaged.
+ */
+export async function requireContactForSending(
+  s: CrmSession,
+  contactId: string
+): Promise<{ ownerId: string | null; phone: string; lastInboundAt: string | null; attendantId: string | null }> {
+  const db = await getDb();
+  const { rows } = await db.query<{ owner_id: string | null; phone: string | null; last_inbound_at: Date | null; attendant_id: string | null }>(
+    `SELECT owner_id, phone, last_inbound_at, attendant_id FROM crm_contacts WHERE id = $1`,
+    [contactId]
+  );
+  const row = rows[0];
+  if (!row || !canSee(s, row.owner_id)) throw new CrmNotFoundError("Contato não encontrado.");
+  if (!canAct(s, row.owner_id)) await refuseAct(row.owner_id);
+  if (!row.phone) throw new CrmInputError("Este contato não tem WhatsApp cadastrado.");
+  return { ownerId: row.owner_id, phone: row.phone, lastInboundAt: row.last_inbound_at ? row.last_inbound_at.toISOString() : null, attendantId: row.attendant_id };
 }
 
 /**

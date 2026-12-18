@@ -117,8 +117,21 @@ await g.route("**/api/crm/contacts/*/messages/", async (route) => {
 await box.press("Enter");
 await panel.getByTitle("Enviando").waitFor();
 ok((await box.inputValue()) === "" && (await panel.getByText("amanhã às 10h").isVisible()), "Enter: the box clears and the message shows at once, with the clock (Enviando)");
+// Once WhatsApp takes it, the clock becomes the sent tick right away: it
+// doesn't wait for the whole conversation to reload (held here).
+const ticksBefore = await panel.getByTitle("Enviada", { exact: true }).count();
+let releaseReload;
+const reloadHeld = new Promise((r) => (releaseReload = r));
+const reload = /\/api\/crm\/contacts\/[^/?]+\/(\?.*)?$/;
+await g.route(reload, async (route) => {
+  if (route.request().method() === "GET") await reloadHeld;
+  await route.continue();
+});
 release();
 await panel.getByTitle("Enviando").waitFor({ state: "detached" });
+ok((await panel.getByTitle("Enviada", { exact: true }).count()) === ticksBefore + 1, "WhatsApp took it: the sent tick at once, while the conversation is still reloading");
+releaseReload();
+await g.unroute(reload);
 await g.unroute("**/api/crm/contacts/*/messages/");
 ok((await panel.getByText("amanhã às 10h").count()) === 1, "…then the real one takes its place (not twice)");
 ok(Number(await outbound()) === Number(sentBefore) + 1, "Enter sends the message (one message, with both lines)");

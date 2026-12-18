@@ -366,8 +366,9 @@ export default function CrmContactPanel({
   const [replyingTo, setReplyingTo] = useState<CrmMessage | null>(null);
   /**
    * Enter shows the message at once (Vitor, dez/2026: sending felt slow): it
-   * waits here, with a clock, until the conversation reloads with the real
-   * one (`realId`). The messages go out one after the other, in order.
+   * waits here with a clock until WhatsApp takes it (then the sent tick),
+   * and until the conversation reloads with the real one (`realId`). The
+   * messages go out one after the other, in order.
    */
   const [outbox, setOutbox] = useState<(CrmMessage & { realId?: string })[]>([]);
   const sendChain = useRef<Promise<unknown>>(Promise.resolve());
@@ -592,11 +593,12 @@ export default function CrmContactPanel({
         if (quoted) setReplyingTo((r) => r ?? quoted);
         return;
       }
+      // Sent: the clock becomes the sent tick at once; the conversation
+      // reloads behind it, and the next message in line doesn't wait for that.
       const { id: realId } = (await res.json().catch(() => ({}))) as { id?: string };
-      if (realId) setOutbox((o) => o.map((t) => (t.id === temp.id ? { ...t, realId } : t)));
+      if (realId) setOutbox((o) => o.map((t) => (t.id === temp.id ? { ...t, realId, status: "sent" } : t)));
       else setOutbox((o) => o.filter((t) => t.id !== temp.id));
-      await load();
-      onChanged();
+      void load().then(onChanged, () => {});
     });
   }
 

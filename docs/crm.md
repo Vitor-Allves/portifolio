@@ -646,6 +646,48 @@ WhatsApp está em [`whatsapp-crm-setup.md`](./whatsapp-crm-setup.md).
 
 ## Registro de alterações
 
+### Envio mais rápido e funil com a barra lateral sempre à vista
+
+Pedido do Vitor (dez/2026): "tá levando um tempo considerável para enviar a
+mensagem depois que eu clico no Enter" e "no funil de vendas não tem a barra
+de scroll na horizontal".
+
+- **O que foi medido em produção (16–18/dez):**
+  - o envio (`POST …/messages/`) levava ~2,7 s;
+  - depois disso, a tela ainda esperava a conversa inteira recarregar
+    (`GET /api/crm/contacts/<id>/`, ~2,3 s) para tirar o relógio;
+  - até a rota mais simples (`/api/crm/version/`, duas consultas) levava
+    ~0,9 s, e o WhatsApp responde em ~0,25 s. Ou seja, o tempo está nas idas
+    e voltas ao banco: as funções rodam em `iad1` (EUA) e cada consulta
+    custa ~130 ms.
+- **Tela:** o relógio vira o tique de enviada assim que o WhatsApp aceita a
+  mensagem. A conversa recarrega por trás, e a próxima mensagem da fila não
+  espera essa recarga.
+- **Servidor (menos idas ao banco):**
+  - **Todo pedido do CRM:** o login e o perfil do CRM vêm na mesma consulta
+    (`sessionScopeWithCrmFromRequest` + `crmSessionFromProfile`). Antes eram
+    duas.
+  - **Envio:** quem pode enviar e o que o envio precisa (dono, telefone,
+    janela de 24h, quem atende) saem de uma consulta só
+    (`requireContactForSending`).
+  - **Abrir/recarregar a conversa:** o cartão, as mensagens, o histórico, as
+    oportunidades, as tarefas, as etiquetas, a transferência pendente e o
+    "lida" vão ao banco ao mesmo tempo. Antes eram 8 etapas em sequência;
+    agora são 3.
+- **O que ainda falta (depende de aprovação):** levar as funções para a mesma
+  região do banco. Hoje cada consulta atravessa o continente.
+- **Funil (computador, tela de 1024 px ou mais):**
+  - O quadro passa a caber na altura da janela, e cada coluna rola por dentro.
+    Antes a barra horizontal ficava debaixo da coluna mais comprida, fora da
+    tela.
+  - A barra ganhou estilo próprio (`.crm-scrollbar`), que também aparece no
+    Mac, onde o sistema esconde a barra até você rolar.
+  - No celular, a página continua rolando como antes.
+- **Testes:**
+  - `conversations-e2e`: o tique aparece com a recarga ainda segurada.
+  - `funnel-e2e`: o quadro cabe na janela, rola de lado até a última coluna
+    e não tem altura fixa no celular.
+
 ### Atendimento → Equipe: acompanhar os atendimentos dos outros
 
 Pedido do Vitor (dez/2026): "como admin geral eu quero ter visão de todos os
