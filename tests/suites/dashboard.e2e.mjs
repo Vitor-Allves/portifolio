@@ -1,7 +1,7 @@
 // Painel (Fase 4) in the browser, on the base fixture: home page, period and
 // owner filters, October 2026 numbers, Comercial sees only their own, every
 // section still opens, dark theme and the phone.
-import { BASE, launchBrowser, loginRequest, ok, shot } from "../lib/helpers.mjs";
+import { BASE, inbound, launchBrowser, loginRequest, ok, shot } from "../lib/helpers.mjs";
 
 
 const browser = await launchBrowser();
@@ -47,6 +47,8 @@ const m0 = await meetingsToday();
 const todaySP = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date());
 const newMeeting = await api.post(`${BASE}/api/crm/tasks/`, { data: { contactId: "c1", title: "Reunião de apresentação", kind: "reuniao", dueDate: todaySP } });
 ok(newMeeting.status() === 201, `a meeting for today (${newMeeting.status()})`);
+// Eva writes: her open opportunity now has a conversation (the others in the fixture don't).
+ok((await inbound("5515990000005", "Oi! Quero saber dos planos", "Eva")) === 200, "Eva writes");
 await g.reload();
 await hero.getByText("Reuniões hoje", { exact: true }).waitFor();
 ok((await meetingsToday()) === m0 + 1, `"Reuniões hoje" counts it (${m0} → ${await meetingsToday()})`);
@@ -56,11 +58,16 @@ const meetingsDlg = g.getByRole("dialog", { name: "Reuniões de hoje" });
 await meetingsDlg.getByText("Reunião de apresentação").waitFor();
 ok(true, "…a shortcut: it opens today's meetings");
 await meetingsDlg.getByRole("button", { name: "Fechar lista" }).click();
-await hero.getByRole("button", { name: /Negócios em aberto/ }).click();
-const openDlg = g.getByRole("dialog", { name: "Negócios em aberto" });
+// "Negócios em aberto" = the open ones with a conversation; the rest of the funnel apart (Vitor: "27, mas só 5 abertos").
+const openCard = hero.getByRole("button", { name: /Negócios em aberto/ });
+const openValue = Number((await openCard.getByText("Negócios em aberto", { exact: true }).locator("xpath=following-sibling::p[1]").textContent()).trim());
+const openNote = (await openCard.textContent()) ?? "";
+ok(openValue >= 1 && /\+\d+ no funil sem conversa/.test(openNote), `"Negócios em aberto" counts the ones with a conversation, the rest of the funnel apart (${openValue}; ${openNote})`);
+await openCard.click();
+const openDlg = g.getByRole("dialog", { name: "Negócios em aberto com conversa" });
 await openDlg.getByText(/^\d+ registros?/).waitFor();
 const openRows = await openDlg.getByRole("list", { name: "Registros do indicador" }).getByRole("button").count();
-ok(openRows >= 1, `"Negócios em aberto" opens the open opportunities, everyone's (${openRows})`);
+ok(openRows === openValue && (await openDlg.getByText("Eva Prado").count()) > 0, `…and opens the same ones (${openRows}, Eva among them)`);
 const firstContact = (await openDlg.getByRole("list", { name: "Registros do indicador" }).getByRole("button").first().locator("span span").nth(1).textContent()) ?? "";
 await openDlg.getByRole("list", { name: "Registros do indicador" }).getByRole("button").first().click();
 await g.getByRole("dialog", { name: /^Contato / }).waitFor();

@@ -129,9 +129,10 @@ export async function listBoardDeals(visibleTo: string | null = null): Promise<C
       task_due_at: Date | null;
       task_all_day: boolean | null;
       tag_ids: string[];
+      in_conversation: boolean;
     }
   >(
-    `SELECT ${DEAL_COLS},
+    `SELECT ${DEAL_COLS}, ${LISTED_SQL} AS in_conversation,
             c.name AS contact_name, COALESCE(co.name, c.company) AS company, c.phone, c.email, c.referred_by,
             c.ad_referral IS NOT NULL AS has_ad_referral, c.unread_count, c.last_inbound_at, c.last_message_at, c.last_message_preview,
             nt.id AS task_id, nt.kind AS task_kind, nt.title AS task_title, nt.due_at AS task_due_at, nt.all_day AS task_all_day,
@@ -169,6 +170,7 @@ export async function listBoardDeals(visibleTo: string | null = null): Promise<C
         ? { id: r.task_id, kind: r.task_kind, title: r.task_title ?? "", dueAt: iso(r.task_due_at), allDay: r.task_all_day ?? true }
         : null,
     tagIds: r.tag_ids ?? [],
+    inConversation: r.in_conversation,
   }));
 }
 

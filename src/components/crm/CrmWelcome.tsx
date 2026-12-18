@@ -50,7 +50,7 @@ function Kpi({
 }
 
 /** What each number of the summary opens (a list of the Painel's, `from`/`to` in São Paulo days). */
-export type WelcomeList = { metric: "open" | "due" | "meetingsToday" | "won"; title: string; from: string; to: string };
+export type WelcomeList = { metric: "openTalking" | "due" | "meetingsToday" | "won"; title: string; from: string; to: string };
 
 /** The day at a glance: greeting, tasks due and the funnel in numbers, with Titan and Legacy. */
 export default function CrmWelcome({
@@ -74,7 +74,11 @@ export default function CrmWelcome({
   const today = spDate(now);
   const month = today.slice(0, 7);
   const open = deals.filter((d) => !isClosedStage(d.stage));
-  const openValue = open.reduce((sum, d) => sum + (d.valueCents ?? 0), 0);
+  // The ones someone is really talking to (Vitor, dez/2026: "27 negócios, mas só 5
+  // estão abertos"): the rest are in the funnel without a conversation yet.
+  const talking = open.filter((d) => d.inConversation);
+  const silent = open.length - talking.length;
+  const openValue = talking.reduce((sum, d) => sum + (d.valueCents ?? 0), 0);
   let dueToday = 0;
   let overdue = 0;
   // Reuniões de hoje: tasks of the type Reunião due today. (It used to count the
@@ -115,11 +119,16 @@ export default function CrmWelcome({
         <div className="mt-4 grid grid-cols-2 lg:grid-cols-4 gap-2 max-w-[780px]">
           <Kpi
             label="Negócios em aberto"
-            value={open.length}
-            // Opportunities in the Funil de vendas, not conversations (Vitor, dez/2026: "não temos 27 conversas").
-            note={openValue > 0 ? `oportunidades do funil · ${formatBRL(openValue, { compact: true })}` : "oportunidades do funil"}
+            value={talking.length}
+            note={
+              silent > 0
+                ? `+${silent} no funil sem conversa`
+                : openValue > 0
+                  ? `com conversa · ${formatBRL(openValue, { compact: true })}`
+                  : "com conversa"
+            }
             noteTone="text-crm-dim"
-            onOpen={onOpenList && (() => onOpenList({ metric: "open", title: "Negócios em aberto", from: today, to: today }))}
+            onOpen={onOpenList && (() => onOpenList({ metric: "openTalking", title: "Negócios em aberto com conversa", from: today, to: today }))}
           />
           <Kpi
             label="Tarefas para hoje"

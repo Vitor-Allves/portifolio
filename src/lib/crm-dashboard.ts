@@ -14,7 +14,7 @@
 // indicador") come from the same definition, so they always match.
 
 import { getDb } from "./db";
-import { COLD_SQL, LEAD_AT_SQL, iso } from "./crm-core";
+import { COLD_SQL, LEAD_AT_SQL, LISTED_SQL, iso } from "./crm-core";
 import { listCampaigns } from "./crm-campaigns";
 import { listStages } from "./crm-options";
 import { isCrmStage, type CrmDashboard, type CrmDashboardMetrics, type CrmDashboardRecord, type CrmTeamMember } from "./crm-types";
@@ -599,6 +599,8 @@ export const DASHBOARD_METRICS = [
   "noContact",
   "tasksDone",
   "open",
+  // Resumo do dia (Vitor, dez/2026: "27 negócios, mas só 5 abertos"): the open ones with a conversation in the lists.
+  "openTalking",
   "stalled",
   "overdue",
   "today",
@@ -676,7 +678,11 @@ export async function listDashboardRecords(
       order = "at DESC, id";
       break;
     case "open":
-      sql = `SELECT ${DEAL_COLS}, d.stage_changed_at AS at ${withOwner(SETS.open(b, f), DEAL_JOIN_OWNER)}`;
+    case "openTalking":
+      sql = `SELECT ${DEAL_COLS}, d.stage_changed_at AS at ${withOwner(
+        metric === "openTalking" ? `${SETS.open(b, f)} AND c.ended_at IS NULL AND ${LISTED_SQL}` : SETS.open(b, f),
+        DEAL_JOIN_OWNER
+      )}`;
       order = "at, id";
       break;
     case "stalled":

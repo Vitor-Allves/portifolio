@@ -85,6 +85,7 @@ const METRIC_TITLE: Record<string, string> = {
   noContact: "Encerrados sem contato (não responderam) no período",
   tasksDone: "Tarefas concluídas no período",
   open: "Oportunidades abertas agora",
+  openTalking: "Negócios em aberto com conversa",
   stalled: "Oportunidades paradas",
   overdue: "Tarefas e follow-ups atrasados",
   today: "Tarefas para hoje",

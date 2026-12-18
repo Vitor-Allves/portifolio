@@ -493,6 +493,8 @@ export type CrmDealCard = CrmDeal & {
   nextTask: CrmTaskSummary | null;
   /** The contact's tags. */
   tagIds: string[];
+  /** The contact's conversation shows in the lists (someone wrote; not only a campaign, an automatic answer or "SAIR"). */
+  inConversation: boolean;
 };
 
 export type CrmTask = CrmTaskSummary & {
