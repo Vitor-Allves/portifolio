@@ -103,6 +103,9 @@ const WELCOME_DEALS_MS = 60_000;
 
 const BOARD_EDGE = 96;
 const BOARD_SCROLL_STEP = 22;
+/** Where the funnel fits the window (see boardHeight); below this the page scrolls as before. */
+const BOARD_FIT_QUERY = "(min-width: 1024px) and (min-height: 560px)";
+const BOARD_MIN_HEIGHT = 320;
 
 // Wide enough for the Conversas list and the open chat side by side.
 const WIDE_QUERY = "(min-width: 1024px)";
@@ -394,6 +397,38 @@ function CrmAppInner({
   const [celebration, setCelebration] = useState<{ name: string; mascot: "titanWin" | "legacyWin" } | null>(null);
   const celebrationTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const boardRef = useRef<HTMLDivElement | null>(null);
+  /**
+   * On a computer the funnel fits the screen (Vitor, dez/2026: the sideways
+   * scrollbar sat under the longest column, out of sight): its height runs
+   * to the bottom of the window, each column scrolls on its own and the
+   * sideways bar stays in view. null = phones and tablets, the page scrolls.
+   */
+  const [boardHeight, setBoardHeight] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (view !== "board") return;
+    const el = boardRef.current;
+    if (!el) return;
+    const wide = window.matchMedia(BOARD_FIT_QUERY);
+    const fit = () => {
+      if (!wide.matches) return setBoardHeight(null);
+      const top = el.getBoundingClientRect().top + window.scrollY;
+      // Down to the page's own bottom padding, so the page itself doesn't scroll.
+      const below = el.parentElement ? parseFloat(getComputedStyle(el.parentElement).paddingBottom) || 0 : 0;
+      setBoardHeight(Math.max(BOARD_MIN_HEIGHT, Math.floor(window.innerHeight - top - below)));
+    };
+    fit();
+    // What sits above the board (notices, the empty-funnel card) can change its place.
+    const watch = new ResizeObserver(fit);
+    if (el.parentElement) watch.observe(el.parentElement);
+    window.addEventListener("resize", fit);
+    wide.addEventListener("change", fit);
+    return () => {
+      watch.disconnect();
+      window.removeEventListener("resize", fit);
+      wide.removeEventListener("change", fit);
+    };
+  }, [view]);
 
   // "Conquista!" toast when a deal is won — Titan and Legacy take turns.
   const celebrate = useCallback((name: string) => {
@@ -1108,7 +1143,9 @@ function CrmAppInner({
             )}
             <div
               ref={boardRef}
-              className="flex gap-3 overflow-x-auto pb-4 items-start"
+              data-board
+              className="crm-scrollbar flex gap-3 overflow-x-auto pb-3 items-start"
+              style={boardHeight ? { height: boardHeight } : undefined}
               onDragOver={(e) => {
                 // Dragging a card near the board's edge scrolls it, so the
                 // columns off screen (Venda fechada, Venda perdida) can still take the drop.
@@ -1135,11 +1172,11 @@ function CrmAppInner({
                       if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropStage(null);
                     }}
                     onDrop={(e) => handleDrop(e, stage.id)}
-                    className={`w-[248px] shrink-0 rounded-2xl border transition-colors duration-150 ${
+                    className={`w-[248px] shrink-0 rounded-2xl border transition-colors duration-150 ${boardHeight ? "flex flex-col max-h-full" : ""} ${
                       dropStage === stage.id ? "border-crm-accent bg-crm-accent/[0.06]" : "border-transparent bg-crm-column"
                     }`}
                   >
-                    <header className="px-3.5 pt-3 pb-2">
+                    <header className="px-3.5 pt-3 pb-2 shrink-0">
                       <div className="flex items-center justify-between">
                         <h2 className="flex items-center gap-2 text-[12.5px] font-semibold text-crm-text">
                           <span className={`h-2 w-2 rounded-full ${catalog.stageDot(stage.id)}`} aria-hidden="true" />
@@ -1160,7 +1197,10 @@ function CrmAppInner({
                         {isClosedStage(stage.id) && items.length > 0 ? <span className="text-crm-faint">{total > 0 ? " · " : ""}últimos 30 dias</span> : null}
                       </p>
                     </header>
-                    <div className="px-2.5 pb-3 space-y-2 min-h-[96px]">
+                    <div
+                      data-column-cards
+                      className={`px-2.5 pb-3 space-y-2 min-h-[96px] ${boardHeight ? "crm-scrollbar overflow-y-auto" : ""}`}
+                    >
                       {items.map((d) => (
                         <DealCard
                           key={d.id}

@@ -35,6 +35,24 @@ await go(g, "Funil de vendas");
 for (const name of ["Novo lead", "Primeiro contato", "Em qualificação", "Diagnóstico realizado", "Proposta em elaboração", "Proposta enviada", "Em negociação", "Aguardando aprovação", "Venda fechada", "Venda perdida"])
   await g.getByRole("region", { name, exact: true }).waitFor({ state: "attached" });
 ok(true, "the board has the ten columns");
+// The sideways scrollbar sat under the longest column, out of sight (Vitor,
+// dez/2026): on a computer the board fits the window, so it's always in view.
+const boardFit = () =>
+  g.evaluate(() => {
+    const b = document.querySelector("[data-board]");
+    const r = b.getBoundingClientRect();
+    const cards = [...b.querySelectorAll("[data-column-cards]")].map((c) => getComputedStyle(c).overflowY);
+    return { fixed: Boolean(b.style.height), bottom: Math.round(r.bottom), height: window.innerHeight, sideways: b.scrollWidth > b.clientWidth, columnsScroll: cards.every((o) => o === "auto") };
+  });
+const fit = await boardFit();
+ok(fit.fixed && fit.bottom <= fit.height && fit.sideways && fit.columnsScroll, `computer: the funnel fits the window, scrolls sideways with its bar in view, each column on its own (${JSON.stringify(fit)})`);
+await g.setViewportSize({ width: 1600, height: 640 });
+await g.waitForFunction(() => document.querySelector("[data-board]").getBoundingClientRect().bottom <= window.innerHeight);
+ok(true, "…and follows the window when it gets shorter");
+await g.locator("[data-board]").evaluate((b) => (b.scrollLeft = b.scrollWidth));
+ok(await g.getByRole("region", { name: "Venda perdida", exact: true }).isVisible(), "scrolling sideways reaches the last column");
+await g.locator("[data-board]").evaluate((b) => (b.scrollLeft = 0));
+await g.setViewportSize({ width: 1600, height: 900 });
 ok(await g.getByRole("region", { name: "Em negociação", exact: true }).getByTitle("Probabilidade de fechamento em Em negociação").textContent() === "75%", "a column shows its stage's probability");
 await shot(g, "ev1-funil-dez-etapas");
 
@@ -114,6 +132,10 @@ await p.getByRole("button", { name: "Abrir menu" }).click();
 await go(p, "Relatórios");
 await p.getByRole("region", { name: "Tabulação comercial" }).getByRole("group", { name: "Encerramentos por grupo" }).waitFor();
 ok((await p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0, "phone: no horizontal scroll on the report");
+await p.getByRole("button", { name: "Abrir menu" }).click();
+await go(p, "Funil de vendas");
+await p.getByRole("region", { name: "Novo lead", exact: true }).waitFor();
+ok(await p.evaluate(() => !document.querySelector("[data-board]").style.height), "phone: the funnel keeps the page's own scroll (no fixed height)");
 await shot(p, "ev2-relatorio-celular-escuro");
 
 ok(errors.length === 0, `no page errors (${errors.join(" | ")})`);

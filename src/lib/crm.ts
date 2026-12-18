@@ -398,11 +398,9 @@ function isWaActionable(m: { wa_message_id: string | null; status: string | null
 
 export async function getContactDetail(id: string): Promise<CrmContactDetail | null> {
   const db = await getDb();
-  const { rows } = await db.query<CardRow>(`${CARD_SELECT} WHERE c.id = $1`, [id]);
-  const row = rows[0];
-  if (!row) return null;
-
-  const [messages, events, deals, tasks] = await Promise.all([
+  // All at once (one wait for the database instead of three); a missing contact just finds nothing.
+  const [card, messages, events, deals, tasks, tagLinks] = await Promise.all([
+    db.query<CardRow>(`${CARD_SELECT} WHERE c.id = $1`, [id]),
     db.query<{
       id: string;
       direction: "in" | "out";
@@ -451,8 +449,10 @@ export async function getContactDetail(id: string): Promise<CrmContactDetail | n
     ),
     listContactDeals(db, id),
     listContactTasks(db, id),
+    listContactTags(id),
   ]);
-  const tagLinks = await listContactTags(id);
+  const row = card.rows[0];
+  if (!row) return null;
 
   return {
     ...mapCard(row),

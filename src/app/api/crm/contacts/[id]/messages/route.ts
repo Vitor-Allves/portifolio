@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { crmActorFromRequest, crmErrorResponse } from "@/lib/crm-auth";
-import { CrmInputError, actionableMessage, getContactForSending, recordOutbound } from "@/lib/crm";
+import { CrmInputError, actionableMessage, recordOutbound } from "@/lib/crm";
 import { serviceWindowRemainingMs } from "@/lib/crm-types";
-import { requireCap, requireContact } from "@/lib/crm-access";
+import { requireCap, requireContactForSending } from "@/lib/crm-access";
 import { sendTemplate, sendText } from "@/lib/whatsapp";
 import { claimForSending } from "@/lib/crm-conversations";
 
@@ -22,12 +22,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
   try {
     requireCap(actor, "sendWhatsApp");
-    // Both lookups at once (Enter should feel instant); who may see it decides first.
-    const [access, found] = await Promise.allSettled([requireContact(actor, id), getContactForSending(id)]);
-    if (access.status === "rejected") throw access.reason;
-    if (found.status === "rejected") throw found.reason;
-    const contact = found.value;
-    if (!contact) return NextResponse.json({ error: "Contato não encontrado." }, { status: 404 });
+    // Who may send and what sending needs, in one query (Enter should feel instant).
+    const contact = await requireContactForSending(actor, id);
     // Atendimento: answering takes a free conversation; someone else's needs an explicit takeover (409 otherwise).
     // Already this person's: nothing to claim (saves a transaction on every message).
     const claim = () => (contact.attendantId === actor.userId ? Promise.resolve() : claimForSending(actor, id, body.takeover === true));

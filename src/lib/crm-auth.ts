@@ -3,13 +3,13 @@
 // under a CRM profile (crm-permissions.ts) that every route enforces.
 
 import { NextResponse, type NextRequest } from "next/server";
-import { sessionScopeFromRequest, hasDataAccess } from "./auth-context";
+import { sessionScopeWithCrmFromRequest, hasDataAccess } from "./auth-context";
 import { resolveAllowedAccountIds } from "./session-scope";
 import { MetaApiError, MetaConfigError } from "./meta-ads";
 import { DbConfigError } from "./db";
 import { CrmInputError } from "./crm";
 import { CrmConflictError, CrmDuplicateError, CrmForbiddenError, CrmNotFoundError } from "./crm-core";
-import { crmSessionFor, type CrmSession } from "./crm-access";
+import { crmSessionFromProfile, type CrmSession } from "./crm-access";
 import { isAtendimentoRoute } from "./crm-permissions";
 import { WhatsAppApiError, WhatsAppConfigError } from "./whatsapp";
 import { InvalidUsernameError, UsernameTakenError } from "./username-registry";
@@ -20,10 +20,10 @@ export type { CrmSession } from "./crm-access";
 
 /** The acting staff member with their CRM profile, or the response to return right away (401/403). */
 export async function crmActorFromRequest(req: NextRequest): Promise<CrmSession | NextResponse> {
-  const scope = await sessionScopeFromRequest(req);
+  const { scope, crm } = await sessionScopeWithCrmFromRequest(req);
   if (!hasDataAccess(scope)) return NextResponse.json({ error: "Não autenticado." }, { status: 401 });
   if (scope.kind !== "staff") return NextResponse.json({ error: "O CRM é exclusivo da equipe Legado." }, { status: 403 });
-  const session = await crmSessionFor(scope.userId, scope.userName, scope.role);
+  const session = crmSessionFromProfile(scope.userId, scope.userName, scope.role, crm?.crmRole ?? null, crm?.crmPermissions);
   if (!session) return NextResponse.json({ error: "Seu perfil não tem acesso ao CRM." }, { status: 403 });
   // Only the Atendimento (dez/2026): every route of the Central is closed, whatever it would check next.
   if (!session.caps.useCentral && !isAtendimentoRoute(req.method, req.nextUrl.pathname)) {
