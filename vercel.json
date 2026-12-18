@@ -2,6 +2,7 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "nextjs",
   "installCommand": "npm install",
+  "regions": ["gru1"],
   "redirects": [
     {
       "source": "/analise",

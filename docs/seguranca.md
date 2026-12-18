@@ -8,7 +8,7 @@ regras que valem para todas as fases. Atualizar a cada fase.
 | Parte | Como é |
 | --- | --- |
 | Aplicação | Next.js 16 (App Router), React 19, TypeScript. Um único projeto serve o site, o Intelligence (`/intelligence`) e o CRM (`/crm`). |
-| Hospedagem | Vercel. As funções rodam em `iad1` (EUA). Prévias de cada branch/PR são publicadas automaticamente. |
+| Hospedagem | Vercel. As funções rodam em `gru1` (São Paulo), a mesma região do banco (`regions` no `vercel.json`, dez/2026; antes `iad1`, EUA). Prévias de cada branch/PR são publicadas automaticamente. |
 | Banco | Postgres no Neon, acessado com `pg` (sem ORM), sempre com parâmetros (`$1`, `$2`…). CRM e Intelligence compartilham o banco e a tabela de usuários (`internal_users`). |
 | Estrutura do banco | `ensureSchema` em `src/lib/db.ts`, em versões (`schema_migrations`). Cada versão só acrescenta; roda uma vez e grava a versão. |
 | Integrações | Meta Ads (Intelligence, leitura), WhatsApp Business Platform (CRM; ainda sem número conectado em produção). |
@@ -143,7 +143,7 @@ inclusive valores e etapas das oportunidades.
 - Neon pago (Launch: restauração de até 7 dias).
 - Backup próprio diário criptografado fora do Neon, retenção de 30 diários e
   12 mensais, teste de restauração trimestral.
-- Banco em São Paulo (`aws-sa-east-1`) e funções em `gru1`, se aprovado.
+- Banco em São Paulo (`gru1`) e funções em `gru1`: feito (dez/2026).
 - Cópia do banco por prévia (integração Neon–Vercel) e prévias protegidas por
   login da Vercel.
 
@@ -176,8 +176,9 @@ inclusive valores e etapas das oportunidades.
 - Direitos dos titulares: corrigir, arquivar, exportar tudo de um contato
   (JSON) e anonimizar sob pedido — painel do contato, Detalhes e histórico,
   só Administrador, com auditoria (evolução v1.0).
-- Transferência internacional: dados processados nos EUA (Vercel `iad1`) e
-  na região do Neon; documentar ou mover para São Paulo.
+- Transferência internacional: banco (Neon) e funções (Vercel) em São Paulo
+  (`gru1`) desde dez/2026. Saem do país só as chamadas às APIs da Meta, do
+  Google e da Anthropic.
 
 ## Achados da auditoria (Fase 0) e situação
 

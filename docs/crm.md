@@ -674,8 +674,10 @@ de scroll na horizontal".
     oportunidades, as tarefas, as etiquetas, a transferência pendente e o
     "lida" vão ao banco ao mesmo tempo. Antes eram 8 etapas em sequência;
     agora são 3.
-- **O que ainda falta (depende de aprovação):** levar as funções para a mesma
-  região do banco. Hoje cada consulta atravessa o continente.
+- **Servidor em São Paulo (aprovado pelo Vitor):** a ficha do banco na Vercel
+  confirma que o banco (Neon) fica em `gru1`. As funções passam de `iad1` para
+  `gru1` (`"regions": ["gru1"]` no `vercel.json`), e cada consulta deixa de
+  atravessar o continente.
 - **Funil (computador, tela de 1024 px ou mais):**
   - O quadro passa a caber na altura da janela, e cada coluna rola por dentro.
     Antes a barra horizontal ficava debaixo da coluna mais comprida, fora da
