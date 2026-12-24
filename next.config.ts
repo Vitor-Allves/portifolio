@@ -14,6 +14,8 @@ const nextConfig: NextConfig = {
   // The "Estudo exclusivo" image (crm-prospect-card.tsx) reads its fonts and
   // logo from public/ at request time: make sure they ship with these routes.
   outputFileTracingIncludes: {
+    // The two pages /financeiro serves, read from disk at request time.
+    "/financeiro": ["./src/app/financeiro/*.html"],
     "/api/whatsapp/estudo/*/*": ["./public/fonts/*.ttf", "./public/brand/logo-legado-white.png"],
     "/api/crm/campaigns/estudo/*": ["./public/fonts/*.ttf", "./public/brand/logo-legado-white.png"],
   },
