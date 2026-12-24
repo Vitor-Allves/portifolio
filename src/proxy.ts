@@ -47,7 +47,9 @@ export async function proxy(req: NextRequest) {
 }
 
 export const config = {
+  // /financeiro is not here either: it shows its own entrance to who has no
+  // session, and decides who sees the panel itself (src/app/financeiro/route.ts).
   // /api/whatsapp/webhook is deliberately NOT here: Meta calls it with no
   // session, and it authenticates itself by signature.
-  matcher: ["/intelligence/:path*", "/api/analise/:path*", "/api/meta-ads/:path*", "/api/google-ads/:path*", "/crm/:path*", "/api/crm/:path*"],
+  matcher: ["/intelligence/:path*", "/api/analise/:path*", "/api/meta-ads/:path*", "/api/google-ads/:path*", "/crm/:path*", "/api/crm/:path*", "/api/financeiro/:path*"],
 };
