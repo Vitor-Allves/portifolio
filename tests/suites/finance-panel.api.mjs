@@ -12,7 +12,7 @@ const doc = (over = {}) => ({
   D: [{ id: "i1", cat: "mens", nome: "Cliente A", v: 150000, data: "2027-01-10", rep: true, prev: false, fim: "", ok: { "2027-01": 1 }, pula: [] }],
   K: [{ id: "k0", nome: "Cliente novo", v: 100000, e: 0, f: {} }],
   A: [{ id: "a0", nome: "Cliente A", s: "t", c: "f", l: 1, i: 100 }],
-  cfg: { cx: 10, lu: 25, s0: 0 },
+  cfg: { cx: 10, lu: 30, s0: 0 },
   pg: {},
   ...over,
 });
@@ -37,6 +37,9 @@ for (const who of ["vitor", "joao", "maria"]) {
 }
 
 // ---- the administrador geral ----
+// The fixture's admin is a plain "administrador": not enough, until promoted.
+ok((await admin.get(PAGE)).status() === 403 && (await admin.get(API)).status() === 403, "an administrador who isn't the geral doesn't get in either");
+await sql(`UPDATE internal_users SET role = 'administrador_geral' WHERE id = 'u-admin'`);
 ok((await (await admin.get(PAGE)).text()).includes('id="palco"'), "the administrador geral gets the panel");
 let r = await json(await admin.get(API));
 ok(r.status === 200 && r.body.data === null && r.body.rev === 0, "starts empty");
@@ -44,11 +47,11 @@ r = await json(await admin.put(API, { data: { rev: 0, data: doc() } }));
 ok(r.status === 200 && r.body.rev === 1, "first save");
 r = await json(await admin.put(API, { data: { rev: 0, data: doc({ D: [] }) } }));
 ok(r.status === 409 && r.body.rev === 1 && r.body.data.D.length === 1, "a second “first save” never replaces what is there");
-r = await json(await admin.put(API, { data: { rev: 1, data: doc({ cfg: { cx: 20, lu: 25, s0: 500 } }) } }));
+r = await json(await admin.put(API, { data: { rev: 1, data: doc({ cfg: { cx: 20, lu: 30, s0: 500 } }) } }));
 ok(r.status === 200 && r.body.rev === 2, "saves over the current version");
 r = await json(await admin.put(API, { data: { rev: 1, data: doc() } }));
 ok(r.status === 409 && r.body.rev === 2 && r.body.data.cfg.cx === 20, "an old version is refused and gets the current one back");
-const both = await Promise.all([1, 2, 3].map((n) => admin.put(API, { data: { rev: 2, data: doc({ cfg: { cx: n, lu: 25, s0: 0 } }) } })));
+const both = await Promise.all([1, 2, 3].map((n) => admin.put(API, { data: { rev: 2, data: doc({ cfg: { cx: n, lu: 30, s0: 0 } }) } })));
 ok(both.map((x) => x.status()).sort().join() === "200,409,409", "three saves at once: only one wins");
 r = await json(await admin.get(`${API}?rev=3`));
 ok(r.body.rev === 3 && !("data" in r.body), "?rev= with nothing new comes without the data");

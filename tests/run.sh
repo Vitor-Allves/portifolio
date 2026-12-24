@@ -166,7 +166,7 @@ run_suite() {
     operations-e2e) reset_db base campaigns && start_server && node tests/suites/operations.e2e.mjs ;;
     finance-api) reset_db base campaigns && start_server && node tests/suites/finance.api.mjs ;;
     finance-e2e) reset_db base campaigns && start_server && node tests/suites/finance.e2e.mjs ;;
-    finance-panel-api) reset_db base && start_server && node tests/suites/finance-panel.api.mjs ;;
+    finance-panel-api) reset_db base campaigns && start_server && node tests/suites/finance-panel.api.mjs ;;
     payments) reset_db base campaigns && start_server && node tests/suites/payments.api.mjs ;;
     alerts) reset_db base campaigns && start_server && node tests/suites/alerts.e2e.mjs ;;
     ending) reset_db base && start_server && node tests/suites/ending.e2e.mjs ;;
