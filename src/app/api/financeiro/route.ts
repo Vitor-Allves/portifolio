@@ -38,10 +38,10 @@ export async function PUT(req: NextRequest) {
   if ((site && site !== "same-origin") || !req.headers.get("content-type")?.startsWith("application/json")) {
     return reply({ error: "Requisição inválida." }, 403);
   }
-  const tooBig = () => reply({ error: "São dados demais para salvar de uma vez." }, 413);
-  if (Number(req.headers.get("content-length") ?? 0) > MAX_BYTES) return tooBig();
+  // Read to the end before refusing: answering mid-upload can drop the connection
+  // instead of showing the message (the host already caps the body's size).
   const text = await req.text();
-  if (Buffer.byteLength(text) > MAX_BYTES) return tooBig();
+  if (Buffer.byteLength(text) > MAX_BYTES) return reply({ error: "São dados demais para salvar de uma vez." }, 413);
   let body: { rev?: unknown; data?: unknown } | null;
   try {
     body = JSON.parse(text) as { rev?: unknown; data?: unknown } | null;

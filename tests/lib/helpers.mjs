@@ -13,6 +13,14 @@ export const PASSWORD = "crm-teste-123";
 /** Test-only TOTP secret of the fixture's Administrador (CRM Administradores log in with 2FA since Fase 2). */
 export const TEST_TOTP_SECRET = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP";
 
+// On CI, what broke shows up on the pull request itself, not only in the log.
+if (process.env.GITHUB_ACTIONS) {
+  process.on("uncaughtExceptionMonitor", (e) => {
+    const text = `${path.basename(process.argv[1] ?? "")}: ${e?.stack ?? e}`.slice(0, 1500);
+    console.log(`::error::${text.replace(/%/g, "%25").replace(/\r?\n/g, "%0A")}`);
+  });
+}
+
 let lastTotpStep = -1;
 /**
  * A 6-digit code for TEST_TOTP_SECRET the server hasn't accepted yet: it
