@@ -36,6 +36,13 @@ regras que valem para todas as fases. Atualizar a cada fase.
 
 - `src/proxy.ts` só barra quem não tem sessão; a decisão real é feita no
   servidor, em cada rota (`src/lib/auth-context.ts`, `src/lib/crm-auth.ts`).
+- **Legado Financeiro** (`/financeiro`, dez/2026): página própria, com entrada
+  própria e o mesmo login. Só o **administrador geral** (2FA obrigatório) vê o
+  painel e usa `/api/financeiro/` (`src/lib/finance-panel.ts`). Os números
+  ficam só no banco (`finance_panel`, um documento com versão; as últimas 300
+  versões em `finance_panel_versions`), nunca no código: este repositório é
+  público. O servidor confere o formato de tudo que é salvo, e quem salva em
+  cima de uma versão antiga recebe a atual em vez de sobrescrever.
 - CRM: perfis Administrador, Gestor, Comercial e Marketing
   (`src/lib/crm-permissions.ts`), conferidos em todas as rotas `/api/crm/**`.
   Desde a Fase 2, cada pessoa pode ter exceções por módulo e ação, aplicadas

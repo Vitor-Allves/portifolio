@@ -54,7 +54,7 @@ async function structure(name) {
   const cons = await query(name, `SELECT conname, pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE connamespace = 'public'::regnamespace ORDER BY 1`);
   return JSON.stringify({ cols, idx, cons });
 }
-const LATEST = 43;
+const LATEST = 44;
 
 // The task types v9 seeded (the rest of DEFAULT_OPTIONS.task_kind came with v13).
 const V9_TASK_KINDS = ["ligacao", "reuniao", "whatsapp", "email", "tarefa"];
@@ -63,8 +63,14 @@ const V9_TASK_KINDS = ["ligacao", "reuniao", "whatsapp", "email", "tarefa"];
 const V21_REASONS = ["preco", "desistencia", "sem_interesse", "contato_invalido", "desqualificado", "duplicado", "retornar", "aguardando_decisao", "aguardando_orcamento", "retomar_data"];
 const V9_REASON_LABELS = { sem_orcamento: "Sem orçamento", concorrente: "Escolheu outra empresa", sem_resposta: "Parou de responder", sem_perfil: "Sem perfil para o serviço", adiou: "Adiou o projeto", outro: "Outro" };
 
+// Back to v43: undo exactly what v44 (Legado Financeiro) added.
+async function downgradeToV43(name) {
+  await query(name, `DROP TABLE finance_panel, finance_panel_versions; DELETE FROM schema_migrations WHERE version = 44;`);
+}
+
 // Back to v42: v43 only moved opportunities back to Novo lead (no structure).
 async function downgradeToV42(name) {
+  await downgradeToV43(name);
   await query(name, `DELETE FROM schema_migrations WHERE version = 43;`);
 }
 
@@ -751,7 +757,7 @@ ok(migrate(db25, { VERCEL_ENV: "production" }).version === LATEST, "production u
 const st43 = Object.fromEntries((await query(db25, `SELECT id, stage FROM crm_deals WHERE id LIKE 'd-v43-%'`)).map((r) => [r.id, r.stage]));
 ok(st43["d-v43-auto"] === "novo" && st43["d-v43-real"] === "conversa", `v43: no conversation → back to Novo lead; a real one stays (${JSON.stringify(st43)})`);
 ok((await query(db25, `SELECT stage FROM crm_contacts WHERE id = 'c-v43-auto'`))[0]?.stage === "novo", "v43: …the contact's stage follows");
-await query(db25, `DELETE FROM schema_migrations WHERE version = 43;`);
+await query(db25, `DELETE FROM schema_migrations WHERE version >= 43;`);
 ok(migrate(db25, { VERCEL_ENV: "production" }).version === LATEST, "v43 runs again without error");
 ok((await query(db25, `SELECT count(*)::int AS n FROM crm_events WHERE contact_id = 'c-v43-auto' AND kind = 'stage'`))[0].n === 2, "v43: …and changes nothing the second time");
 await admin(`DROP DATABASE IF EXISTS ${db25} WITH (FORCE)`);

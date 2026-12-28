@@ -54,7 +54,7 @@ export function withExplicitSslMode(connectionString: string): string {
 // — on Vercel Hobby's 10s function timeout, running the whole sequence on
 // every cold start was enough by itself to time out requests (observed in
 // production as 504s on GET /analise/, no code involved past getDb()).
-const SCHEMA_VERSION = 43;
+const SCHEMA_VERSION = 44;
 
 /**
  * Whether this deployment may change the database structure. Vercel preview
@@ -1829,6 +1829,33 @@ async function ensureSchema(): Promise<void> {
     const n = await revertEmptyFirstContacts(db);
     console.info("[db] v43 Primeiro contato sem conversa → Novo lead", { deals: n });
     await done(43);
+  }
+
+  if (current < 44) {
+    // v44 — Legado Financeiro (/financeiro): the partners' panel, one JSON
+    // document with a version number, and its last versions to go back to.
+    await db.query(`
+      CREATE TABLE IF NOT EXISTS finance_panel (
+        id TEXT PRIMARY KEY,
+        data JSONB NOT NULL,
+        rev INTEGER NOT NULL,
+        updated_by TEXT,
+        updated_by_name TEXT,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      )
+    `);
+    await db.query(`
+      CREATE TABLE IF NOT EXISTS finance_panel_versions (
+        panel_id TEXT NOT NULL,
+        rev INTEGER NOT NULL,
+        data JSONB NOT NULL,
+        saved_by TEXT,
+        saved_by_name TEXT,
+        saved_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        PRIMARY KEY (panel_id, rev)
+      )
+    `);
+    await done(44);
   }
 }
 
